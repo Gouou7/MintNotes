@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 
 const VIEWPORT_PROPERTIES = ["--workspace-viewport-top", "--workspace-viewport-height", "--workspace-safe-area-bottom"] as const;
+const MIN_KEYBOARD_HEIGHT = 100;
 
 /** Keep the workspace inside the keyboard-adjusted viewport without rebuilding the editor. */
 export function useWorkspaceViewport(): void {
@@ -9,6 +10,9 @@ export function useWorkspaceViewport(): void {
     const previous = VIEWPORT_PROPERTIES.map((name) => [name, style.getPropertyValue(name)] as const);
     const viewport = window.visualViewport;
     let frame: number | null = null;
+    let restingLayoutWidth = 0;
+    let restingLayoutHeight = 0;
+    let keyboardResizedLayout = false;
     const measure = () => {
       frame = null;
       const layoutHeight = document.documentElement.clientHeight || window.innerHeight;
@@ -17,7 +21,24 @@ export function useWorkspaceViewport(): void {
         && Number.isFinite(viewport.height) && viewport.height > 0 ? viewport : null;
       const height = visible ? Math.min(layoutHeight, visible.height) : layoutHeight;
       const top = visible ? Math.max(0, visible.offsetTop) : 0;
-      const values = [`${top}px`, `${height}px`, visible && height < layoutHeight - 1 ? "0px" : "env(safe-area-inset-bottom, 0px)"];
+      if (visible) {
+        const layoutWidth = window.innerWidth;
+        const sameWidth = layoutWidth === restingLayoutWidth;
+        const focused = document.activeElement;
+        const editing = focused instanceof HTMLElement
+          && (focused.isContentEditable || focused.matches("input:read-write, textarea:read-write"));
+
+        // resizes-content can shrink both viewports to the same height. Keep the
+        // pre-keyboard height through the animation and until the keyboard closes.
+        keyboardResizedLayout = sameWidth && (editing || keyboardResizedLayout)
+          && restingLayoutHeight - layoutHeight >= MIN_KEYBOARD_HEIGHT;
+        if (!sameWidth || layoutHeight > restingLayoutHeight || (!editing && !keyboardResizedLayout)) {
+          restingLayoutWidth = layoutWidth;
+          restingLayoutHeight = layoutHeight;
+        }
+      }
+      const keyboardVisible = visible && (height < layoutHeight - 1 || keyboardResizedLayout);
+      const values = [`${top}px`, `${height}px`, keyboardVisible ? "0px" : "env(safe-area-inset-bottom, 0px)"];
       VIEWPORT_PROPERTIES.forEach((name, index) => {
         if (style.getPropertyValue(name) !== values[index]) style.setProperty(name, values[index]!);
       });

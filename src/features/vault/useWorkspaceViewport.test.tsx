@@ -10,6 +10,7 @@ async function setup(withViewport = true) {
   const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
   vi.stubGlobal("visualViewport", withViewport ? viewport : undefined);
   vi.stubGlobal("innerHeight", 800);
+  vi.stubGlobal("innerWidth", 390);
   let layoutHeight = 800;
   vi.spyOn(document.documentElement, "clientHeight", "get").mockImplementation(() => layoutHeight);
   let nextId = 0;
@@ -91,6 +92,38 @@ it("does not subtract the keyboard twice when Android resizes both viewports, in
     window.dispatchEvent(new Event("resize"));
     app.flush();
     expect(app.style.getPropertyValue("--workspace-viewport-height")).toBe("320px");
+  } finally { await app.unmount(); }
+});
+
+it("removes the bottom safe area when both viewports shrink during editing and restores it on dismissal", async () => {
+  const app = await setup();
+  const editor = document.createElement("div");
+  editor.contentEditable = "true";
+  app.host.querySelector(".app-shell")!.append(editor);
+  editor.focus();
+  const resize = (height: number) => {
+    app.setLayoutHeight(height);
+    app.viewport.height = height;
+    app.viewport.dispatchEvent(new Event("resize"));
+    app.flush();
+  };
+  const safeArea = () => app.style.getPropertyValue("--workspace-safe-area-bottom");
+  try {
+    expect(document.activeElement).toBe(editor);
+    resize(750);
+    expect(safeArea()).toBe("env(safe-area-inset-bottom, 0px)");
+    resize(700);
+    resize(440);
+    expect(app.style.getPropertyValue("--workspace-viewport-height")).toBe("440px");
+    expect(safeArea()).toBe("0px");
+
+    resize(800);
+    expect(document.activeElement).toBe(editor);
+    expect(safeArea()).toBe("env(safe-area-inset-bottom, 0px)");
+
+    vi.stubGlobal("innerWidth", 800);
+    resize(390);
+    expect(safeArea()).toBe("env(safe-area-inset-bottom, 0px)");
   } finally { await app.unmount(); }
 });
 
