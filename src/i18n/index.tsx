@@ -638,22 +638,17 @@ const messages = {
     "zh-CN": "登录状态尚未验证。系统将自动重试验证，验证后即可同步。",
     "zh-TW": "登入狀態尚未驗證。系統將自動重試驗證，驗證後即可同步。"
   },
-  "app.save.error": { en: "Sync failed", "zh-CN": "同步失败", "zh-TW": "同步失敗" },
+  "app.save.error": { en: "Unable to sync", "zh-CN": "暂时无法同步", "zh-TW": "暫時無法同步" },
   "app.save.syncingDetail": { en: "Synchronizing with the server…", "zh-CN": "正在与服务器同步…", "zh-TW": "正在與伺服器同步…" },
   "app.save.offlineDetail": {
-    en: "Offline. Saved changes will sync when you reconnect.",
-    "zh-CN": "当前离线。已保存的修改将在联网后同步。",
-    "zh-TW": "目前離線。已儲存的變更將在連網後同步。"
+    en: "Saved changes stay on this device. Sync retries when you reconnect.",
+    "zh-CN": "已保存的修改留在本机，联网后会自动重试同步",
+    "zh-TW": "已儲存的變更留在本機，連線後會自動重試同步"
   },
-  "app.save.unreachableDetail": {
-    en: "Sync is temporarily unavailable. Saved changes remain on this device. Sync will retry automatically.",
-    "zh-CN": "暂时无法同步。已保存的修改仍在本地，系统将自动重试。",
-    "zh-TW": "暫時無法同步。已儲存的變更仍在本機，系統將自動重試。"
-  },
-  "app.save.serverErrorDetail": {
-    en: "{reason}. Saved changes remain on this device. Sync will retry automatically.",
-    "zh-CN": "{reason}。已保存的修改仍在本地，系统将自动重试。",
-    "zh-TW": "{reason}。已儲存的變更仍在本機，系統將自動重試。"
+  "app.save.retryingDetail": {
+    en: "Saved changes stay on this device. Sync retries automatically.",
+    "zh-CN": "已保存的修改留在本机，稍后会自动重试同步",
+    "zh-TW": "已儲存的變更留在本機，稍後會自動重試同步"
   },
   "app.save.localFailureDetail": {
     en: "Could not save the latest changes to this device. Keep this page open and copy your changes as a backup.",
@@ -770,7 +765,6 @@ const messages = {
   "notice.activeRemoteDeleted": { en: "This note was deleted elsewhere. The deletion will appear when you leave the note.", "zh-CN": "此笔记已在其他设备上删除。离开笔记后，列表将更新。", "zh-TW": "此筆記已在其他裝置上刪除。離開筆記後，清單將更新。" },
   "notice.activeRemoteUpdated": { en: "This note was edited elsewhere. The server version will load when you leave the note.", "zh-CN": "此笔记已在其他设备上修改。离开笔记后将加载服务器版本。", "zh-TW": "此筆記已在其他裝置上修改。離開筆記後將載入伺服器版本。" },
   "notice.remoteIntegrity": { en: "Could not verify {count} items from the server. Readable local versions were kept.", "zh-CN": "服务器上的 {count} 项数据未通过校验。已保留本地可读取的版本。", "zh-TW": "伺服器上的 {count} 項資料未通過驗證。已保留本機可讀取的版本。" },
-  "notice.syncFailed": { en: "Sync failed. Saved changes remain on this device. Sync will retry automatically.", "zh-CN": "同步失败。已保存的修改仍在本地，系统将自动重试。", "zh-TW": "同步失敗。已儲存的變更仍在本機，系統將自動重試。" },
   "notice.localSaveFailed": {
     en: "Could not save the latest changes to this device. Keep this page open and copy your changes as a backup.",
     "zh-CN": "最新修改尚未保存到本地。请保留此页面，并复制修改内容作为备份。",
@@ -781,7 +775,6 @@ const messages = {
   "notice.ciphertextRetained": { en: "The original encrypted data has been retained.", "zh-CN": "原始加密数据已保留。", "zh-TW": "原始加密資料已保留。" },
   "notice.ignoreRevision": { en: "Do not show this version again", "zh-CN": "不再提示此版本", "zh-TW": "不再提示此版本" },
   "notice.remoteIntegrityOthers": { en: "Could not verify {count} items from the server. Readable local versions were kept.", "zh-CN": "服务器上的 {count} 项数据未通过校验。已保留本地可读取的版本。", "zh-TW": "伺服器上的 {count} 項資料未通過驗證。已保留本機可讀取的版本。" },
-  "notice.loadedOffline": { en: "Local notes loaded. Sync will resume when you reconnect.", "zh-CN": "已加载本地笔记。重新联网后将自动同步。", "zh-TW": "已載入本機筆記。重新連網後將自動同步。" },
   "notice.onlineSessionRequired": {
     en: "Connect to the server and verify your sign-in to continue.",
     "zh-CN": "连接服务器并完成登录验证后可继续。",

@@ -210,8 +210,6 @@ export function useVaultLoad(options: Options) {
           );
         } else if (failedRemoteIds.size) {
           showMessage(t("notice.remoteIntegrityOthers", { count: failedRemoteIds.size }), "critical");
-        } else if (openedOffline && opened.documents.some((entry) => entry.kind === "note" && !entry.deleted)) {
-          showMessage(t("notice.loadedOffline"), "warning");
         }
 
         const verifiedEmptyVault = shouldCreateWelcomeNote({

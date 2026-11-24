@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../../api";
 import { translateMessage, type Translate } from "../../i18n";
 import {
   createSyncStatus,
   reduceSyncStatus,
   settledSyncPhase,
   syncStatusDetailText,
+  synchronizationFailure,
   visibleSyncStatusText,
   type SaveState,
   type VisibleSyncStatus
@@ -30,7 +32,7 @@ describe("sync status presentation", () => {
     }
     expect(reduceSyncStatus(createSyncStatus(true), {
       type: "sync-error",
-      failure: { kind: "unreachable" }
+      failure: { kind: "retrying" }
     }).visible).toBe("error");
   });
 
@@ -73,14 +75,14 @@ describe("sync status presentation", () => {
     expect(recovered.failedLocalObjectIds.size).toBe(0);
   });
 
-  it("classifies browser offline separately from an unreachable online server", () => {
+  it("distinguishes offline status from a failed attempt awaiting retry", () => {
     const offline = phase(createSyncStatus(true), "offline");
-    const unreachable = reduceSyncStatus(createSyncStatus(true), {
+    const retrying = reduceSyncStatus(createSyncStatus(true), {
       type: "sync-error",
-      failure: { kind: "unreachable" }
+      failure: synchronizationFailure(new TypeError("Fetch failed"), zh)
     });
     expect(offline.visible).toBe("offline");
-    expect(unreachable.visible).toBe("error");
+    expect(retrying.visible).toBe("error");
   });
 
   it("does not call an unverified session offline when the browser reports a connection", () => {
@@ -105,20 +107,22 @@ describe("sync status presentation", () => {
     expect(visibleSyncStatusText(phase(online, "local"), zh)).toBe("等待同步");
     expect(visibleSyncStatusText(phase(online, "syncing"), zh)).toBe("正在同步…");
     expect(visibleSyncStatusText(phase(online, "synced"), zh)).toBe("已同步");
-    expect(visibleSyncStatusText(phase(online, "offline"), zh)).toBe("离线");
+    const offline = phase(online, "offline");
+    expect(visibleSyncStatusText(offline, zh)).toBe("离线");
+    expect(syncStatusDetailText(offline, zh)).toBe("已保存的修改留在本机，联网后会自动重试同步");
 
-    const unreachable = reduceSyncStatus(online, {
+    const retrying = reduceSyncStatus(online, {
       type: "sync-error",
-      failure: { kind: "unreachable" }
+      failure: synchronizationFailure(new ApiError("Service unavailable", 503), zh)
     });
-    expect(visibleSyncStatusText(unreachable, zh)).toBe("同步失败");
-    expect(syncStatusDetailText(unreachable, zh)).toBe("暂时无法同步。已保存的修改仍在本地，系统将自动重试。");
+    expect(visibleSyncStatusText(retrying, zh)).toBe("暂时无法同步");
+    expect(syncStatusDetailText(retrying, zh)).toBe("已保存的修改留在本机，稍后会自动重试同步");
 
     const rejected = reduceSyncStatus(online, {
       type: "sync-error",
-      failure: { kind: "server", reason: "服务器繁忙。" }
+      failure: synchronizationFailure(new ApiError("Client upgrade required", 426, { code: "BROWSER_UPGRADE_REQUIRED" }), zh)
     });
-    expect(syncStatusDetailText(rejected, zh)).toBe("服务器繁忙。已保存的修改仍在本地，系统将自动重试。");
+    expect(syncStatusDetailText(rejected, zh)).toBe("请更新 Mint Notes 后继续同步。本地数据已保留。");
   });
 
   it("never describes a local persistence failure as saved locally", () => {

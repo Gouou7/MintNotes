@@ -7,13 +7,15 @@ export type SaveState = "ready" | "saving" | "local" | "syncing" | "synced" | "o
 export type VisibleSyncStatus = "synced" | "syncing" | "error" | "offline";
 export type SyncFailure =
   | { kind: "unverified" }
-  | { kind: "unreachable" }
+  | { kind: "retrying" }
   | { kind: "server"; reason: string };
 
 export function synchronizationFailure(error: unknown, t: Translate): SyncFailure {
-  return error instanceof ApiError
-    ? { kind: "server", reason: translateError(error, t, "app.save.error") }
-    : { kind: "unreachable" };
+  if (error instanceof ApiError) {
+    const reason = translateError(error, t, "app.save.error");
+    if (reason !== t("app.save.error")) return { kind: "server", reason };
+  }
+  return { kind: "retrying" };
 }
 
 export interface SyncStatusState {
@@ -94,8 +96,8 @@ export function syncStatusDetailText(status: SyncStatusState, t: Translate): str
   if (status.phase === "error") {
     if (status.failure?.kind === "unverified") return t("app.save.unverifiedDetail");
     return status.failure?.kind === "server"
-      ? t("app.save.serverErrorDetail", { reason: status.failure.reason.replace(/[.。]$/, "") })
-      : t("app.save.unreachableDetail");
+      ? status.failure.reason
+      : t("app.save.retryingDetail");
   }
   if (status.phase === "offline") return t("app.save.offlineDetail");
   return t("app.save.synced");

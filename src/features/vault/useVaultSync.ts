@@ -106,6 +106,7 @@ export function useVaultSync(options: Options) {
   const executeSyncRef = useRef<(intent: SyncIntent) => Promise<void>>(async () => undefined);
 
   const syncStatusTimer = useRef<number | null>(null);
+  const reportedSyncFailures = useRef(new Set<string>());
 
   const deferredActiveRemote = useRef<OpenDocument | null>(null);
 
@@ -394,11 +395,20 @@ export function useVaultSync(options: Options) {
       window.dispatchEvent(new CustomEvent("webmd:storage-refresh"));
       if (intent.pull && !result.complete) requestFallbackPull();
       setSaveState(documentSaveQueue.pendingIds().length ? "saving" : result.pending || (intent.pull && !result.complete) ? "local" : "synced");
+      if (!result.pending && !result.failedObjectIds.size && (!intent.pull || result.complete)) {
+        reportedSyncFailures.current.clear();
+      }
     } catch (error) {
       if (logoutStarted.current) return;
       if (!(error instanceof ApiError) && !navigator.onLine) setSaveState("offline");
-      else setSyncError(synchronizationFailure(error, t));
-      showMessage(error instanceof ApiError ? translateError(error, t, "notice.syncFailed") : t("notice.syncFailed"));
+      else {
+        const failure = synchronizationFailure(error, t);
+        setSyncError(failure);
+        if (failure.kind === "server" && !reportedSyncFailures.current.has(failure.reason)) {
+          reportedSyncFailures.current.add(failure.reason);
+          showMessage(failure.reason);
+        }
+      }
       requestFallbackPull();
       throw error;
     } finally {

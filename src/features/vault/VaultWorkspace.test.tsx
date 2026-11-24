@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api";
 import { I18nProvider } from "../../i18n";
 import { chooseSelect } from "../../components/select.testSupport";
 import { ToastStack } from "../../components/Toast";
@@ -72,8 +73,9 @@ async function settle(ready: () => boolean | Promise<boolean>) {
   throw new Error("Workspace did not settle");
 }
 
-const warnings = () => [...document.querySelectorAll('[data-sonner-toast][data-type="warning"] [data-title]')]
+const warnings = () => [...document.querySelectorAll('[data-sonner-toast][data-type="warning"]:not(:has([data-toast-cleared])) [data-title]')]
   .map(element => element.textContent);
+const syncStatusRequests = () => mocks.api.mock.calls.filter(([path]) => path.startsWith("/api/sync/status?")).length;
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -151,16 +153,44 @@ describe("vault feature composition", () => {
     expect(warnings()).toEqual([]);
   });
 
-  it("warns when the immediate background sync also fails", async () => {
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  it("keeps connectivity failures in the status bar while background sync retries", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     mocks.api.mockRejectedValue(new TypeError("Fetch failed"));
 
     await mount(true);
-    await settle(() => mocks.api.mock.calls.some(([path]) => path.startsWith("/api/sync/status?")));
-    await settle(() => warnings().some(message => message?.startsWith("Sync failed.")));
+    await settle(() => syncStatusRequests() > 0 && Boolean(host.querySelector(".status-error")));
+    expect(host.querySelector(".status-error")?.textContent).toBe("Unable to sync");
+    expect(host.querySelector(".status-meta")?.getAttribute("title")).toContain("Sync retries automatically.");
+    expect(warnings()).toEqual([]);
 
-    expect(warnings()).toEqual(["Sync failed. Saved changes remain on this device. Sync will retry automatically."]);
-    expect(host.querySelector(".status-meta")?.getAttribute("title")).toContain("Sync is temporarily unavailable");
+    const attempts = syncStatusRequests();
+    await act(async () => {
+      await vi.waitFor(() => expect(syncStatusRequests()).toBeGreaterThan(attempts), { timeout: 3_000 });
+    });
+    expect(warnings()).toEqual([]);
+
+    online.mockReturnValue(false);
+    await act(async () => window.dispatchEvent(new Event("offline")));
+    await settle(() => Boolean(host.querySelector(".status-offline")));
+    expect(host.querySelector(".status-meta")?.getAttribute("title")).toContain("Sync retries when you reconnect.");
+    expect(warnings()).toEqual([]);
+  });
+
+  it("says when an update is needed without reopening a dismissed warning on retry", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    mocks.api.mockRejectedValue(new ApiError("Client upgrade required", 426, { code: "BROWSER_UPGRADE_REQUIRED" }));
+    await mount(true);
+    await settle(() => warnings().length > 0);
+    const message = "Update Mint Notes to resume syncing. Local data has been kept.";
+    expect(warnings()).toEqual([message]);
+    expect(host.querySelector(".status-meta")?.getAttribute("title")).toContain(message);
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-sonner-toast][data-type="warning"] [data-cancel]')!.click());
+    const attempts = syncStatusRequests();
+    await act(async () => window.dispatchEvent(new Event("webmd:retry-recoveries")));
+    await settle(() => syncStatusRequests() > attempts);
+    expect(warnings()).toEqual([]);
+    expect(host.querySelector(".status-meta")?.getAttribute("title")).toContain(message);
   });
 
   it("preserves modification times for every reordered note and updates time for a body edit", async () => {
@@ -200,7 +230,10 @@ describe("vault feature composition", () => {
   });
 
   it("loads under StrictMode and durably saves the previous draft before navigating offline", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await mount();
+    expect(host.querySelector(".status-offline")?.textContent).toBe("Offline");
+    expect(warnings()).toEqual([]);
     const editor = host.querySelector<HTMLTextAreaElement>('[aria-label="test-editor"]')!;
     await act(async () => {
       editor.value = "unsaved latest draft";
