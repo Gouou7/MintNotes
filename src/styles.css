@@ -355,8 +355,11 @@ body { color: var(--text); background: var(--surface); }
 .search-match-count { padding: 0 calc(var(--workspace-spacing) + 4px) 4px; font-size: 11px; color: var(--muted); }
 .sidebar-user-trigger { min-width: 0; flex: 1; background: transparent; border: 0; padding: 2px 4px; margin: -2px -4px; border-radius: 8px; text-align: left; cursor: pointer; }
 .sidebar-user-trigger:hover { background: var(--button-hover); }
-.font-size-stepper { display: inline-flex; align-items: center; gap: 8px; }
-.font-size-value { min-width: 44px; text-align: center; font-weight: 600; color: var(--text-strong); }
+.font-size-control { display: inline-flex; align-items: center; gap: 6px; }
+.font-size-reset { flex: 0 0 auto; color: var(--muted); }
+.font-size-stepper { height: 36px; display: inline-grid; grid-template-columns: 36px 56px 36px; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-input); overflow: hidden; }
+.font-size-step { width: 36px; height: 100%; border-radius: 0; }
+.font-size-value { text-align: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-strong); border-inline: 1px solid var(--border); line-height: 34px; user-select: none; }
 .quick-switcher-dialog, .shortcuts-dialog { max-width: 500px; }
 .quick-switcher-input-wrap { display: flex; align-items: center; gap: 8px; }
 .quick-switcher-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }

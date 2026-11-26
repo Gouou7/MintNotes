@@ -24,6 +24,7 @@ import {
   Notebook,
   Pencil,
   Plus,
+  RotateCcw,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -467,22 +468,45 @@ export function SettingsPanel({
                 { value: "light", label: t("settings.themeLight") },
                 { value: "dark", label: t("settings.themeDark") }
               ]} onValueChange={(theme) => onPreferences({ ...preferences, theme })} />}</SettingsItem>
-            <SettingsItem title={t("settings.fontSize")} description={t("settings.fontSizePreview", { size: currentFontSize })} className="font-size-setting">
-              <div className="font-size-stepper" role="group" aria-label={t("settings.fontSize")}>
-                <Button type="button" variant="secondary" size="icon" disabled={currentFontSize <= MIN_FONT_SIZE} aria-label={t("settings.fontSizeDecrease")}
-                  onClick={() => onPreferences({ ...preferences, fontSize: Math.max(MIN_FONT_SIZE, currentFontSize - 1) })}>
-                  <AppIcon icon={Minus} />
+            <SettingsItem title={t("settings.fontSize")} className="font-size-setting">
+              <div className="font-size-control" role="group" aria-label={t("settings.fontSize")}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="font-size-reset"
+                  disabled={currentFontSize === DEFAULT_FONT_SIZE}
+                  title={t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
+                  aria-label={t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
+                  onClick={() => onPreferences({ ...preferences, fontSize: DEFAULT_FONT_SIZE })}
+                >
+                  <AppIcon icon={RotateCcw} size={15} />
                 </Button>
-                <span className="font-size-value" style={{ fontSize: `${currentFontSize}px` }}>{currentFontSize}px</span>
-                <Button type="button" variant="secondary" size="icon" disabled={currentFontSize >= MAX_FONT_SIZE} aria-label={t("settings.fontSizeIncrease")}
-                  onClick={() => onPreferences({ ...preferences, fontSize: Math.min(MAX_FONT_SIZE, currentFontSize + 1) })}>
-                  <AppIcon icon={Plus} />
-                </Button>
-                {currentFontSize !== DEFAULT_FONT_SIZE && (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => onPreferences({ ...preferences, fontSize: DEFAULT_FONT_SIZE })}>
-                    {t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
+                <div className="font-size-stepper">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="font-size-step"
+                    disabled={currentFontSize <= MIN_FONT_SIZE}
+                    aria-label={t("settings.fontSizeDecrease")}
+                    onClick={() => onPreferences({ ...preferences, fontSize: Math.max(MIN_FONT_SIZE, currentFontSize - 1) })}
+                  >
+                    <AppIcon icon={Minus} size={15} />
                   </Button>
-                )}
+                  <span className="font-size-value">{currentFontSize}px</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="font-size-step"
+                    disabled={currentFontSize >= MAX_FONT_SIZE}
+                    aria-label={t("settings.fontSizeIncrease")}
+                    onClick={() => onPreferences({ ...preferences, fontSize: Math.min(MAX_FONT_SIZE, currentFontSize + 1) })}
+                  >
+                    <AppIcon icon={Plus} size={15} />
+                  </Button>
+                </div>
               </div>
             </SettingsItem>
           </SettingsSection>

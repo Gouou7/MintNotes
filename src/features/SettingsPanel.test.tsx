@@ -149,11 +149,12 @@ describe("SettingsPanel", () => {
   it("offers font size stepper controls within the supported range", async () => {
     const onPreferences = vi.fn();
     const container = await renderSettings(admin, vi.fn(), onPreferences);
-    const stepper = container.querySelector<HTMLElement>(".font-size-stepper")!;
-    expect(stepper.querySelector(".font-size-value")?.textContent).toBe("14px");
-    await act(async () => stepper.querySelector<HTMLButtonElement>("button[aria-label='减小字号']")!.click());
+    const control = container.querySelector<HTMLElement>(".font-size-control")!;
+    expect(control.querySelector(".font-size-value")?.textContent).toBe("14px");
+    expect((control.querySelector<HTMLButtonElement>(".font-size-reset"))?.disabled).toBe(true);
+    await act(async () => control.querySelector<HTMLButtonElement>("button[aria-label='减小字号']")!.click());
     expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 13 }));
-    await act(async () => stepper.querySelector<HTMLButtonElement>("button[aria-label='增大字号']")!.click());
+    await act(async () => control.querySelector<HTMLButtonElement>("button[aria-label='增大字号']")!.click());
     expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 15 }));
   });
 
