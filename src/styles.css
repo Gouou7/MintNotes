@@ -173,7 +173,18 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; over
 @media (display-mode: standalone) {
   html { height: 100dvh; }
 }
-body { color: var(--text); background: var(--surface); }
+/* Use the same selection default for the app and its portaled overlays. */
+body {
+  color: var(--text);
+  background: var(--surface);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:where(input, textarea, .live-editor-document, .activation-result > code, .import-result-issue) {
+  -webkit-user-select: text;
+  user-select: text;
+}
 /* 为系统状态栏背景取色提供实色顶边；安全区为零时仍保留 1px，不占布局空间。
    顶部工具栏另行固定到视口，不能靠此背景遮挡系统层。 */
 .pwa-status-surface { position: fixed; top: 0; right: 0; left: 0; height: max(1px, var(--safe-area-top)); background: var(--chrome-background); pointer-events: none; z-index: 6; }
@@ -349,17 +360,16 @@ body { color: var(--text); background: var(--surface); }
 .status-meta-trigger:hover { background: var(--button-hover); }
 .status-popover { width: min(300px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
 .status-popover-detail { color: var(--muted); line-height: 1.5; margin: 0; }
-.status-popover-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
-.status-popover-list dt { color: var(--muted); }
-.status-popover-list dd { margin: 0; text-align: right; color: var(--text); }
+.status-popover-list { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 12px; margin: 0; }
+.status-popover-list dt { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.status-popover-list dt svg { flex-shrink: 0; }
+.status-popover-list dd { margin: 0; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
 .search-match-count { padding: 0 calc(var(--workspace-spacing) + 4px) 4px; font-size: 11px; color: var(--muted); }
-.sidebar-user-trigger { min-width: 0; flex: 1; background: transparent; border: 0; padding: 2px 4px; margin: -2px -4px; border-radius: 8px; text-align: left; cursor: pointer; }
-.sidebar-user-trigger:hover { background: var(--button-hover); }
 .font-size-control { display: inline-flex; align-items: center; gap: 6px; }
 .font-size-reset { flex: 0 0 auto; color: var(--muted); }
 .font-size-stepper { height: 36px; display: inline-grid; grid-template-columns: 36px 56px 36px; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-input); overflow: hidden; }
 .font-size-step { width: 36px; height: 100%; border-radius: 0; }
-.font-size-value { text-align: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-strong); border-inline: 1px solid var(--border); line-height: 34px; user-select: none; }
+.font-size-value { text-align: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-strong); border-inline: 1px solid var(--border); line-height: 34px; }
 .quick-switcher-dialog, .shortcuts-dialog { max-width: 500px; }
 .quick-switcher-input-wrap { display: flex; align-items: center; gap: 8px; }
 .quick-switcher-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
@@ -418,18 +428,22 @@ body { color: var(--text); background: var(--surface); }
 .history-select strong, .history-rename-input { color: inherit; font-size: calc(14px + var(--font-adjust, 0px)); font-weight: 400; line-height: calc(20px + var(--font-adjust, 0px)); }
 .history-select small { color: var(--history-muted); font-size: 10px; font-weight: 600; line-height: 12px; }
 .history-protection { position: absolute; top: 50%; right: 16px; transform: translateY(-50%); width: 16px; height: 16px; display: grid; place-items: center; color: inherit; pointer-events: none; }
-.history-actions { margin-inline: 8px; opacity: 0; pointer-events: none; }
-.history-actions:focus-visible { opacity: 1; pointer-events: auto; }
-.history-row:has(> .history-actions:focus-visible) .history-protection > svg { opacity: 0; }
+.history-row:has(> .history-protection) .history-select { padding-right: 40px; }
+.history-actions { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); opacity: 0; pointer-events: none; }
+.history-actions:focus-visible, .history-actions[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+.history-row:has(> .history-actions:is(:focus-visible, [aria-expanded="true"])) .history-select { padding-right: 48px; }
+.history-row:has(> .history-actions:is(:focus-visible, [aria-expanded="true"])) .history-protection > svg { opacity: 0; }
 @media (hover: hover) and (pointer: fine) {
   :is(.outline-row, .history-row):not(.active):hover { background: color-mix(in srgb, var(--button-hover) 50%, transparent); }
   :is(.outline-title, .history-select):hover { background-color: transparent; }
+  .history-row:hover .history-select { padding-right: 48px; }
   .history-row:hover .history-actions { opacity: 1; pointer-events: auto; }
   .history-row:hover .history-protection > svg { opacity: 0; }
 }
 .history-rename-input { height: calc(20px + var(--font-adjust, 0px)); padding: 0; }
 .history-context-menu { z-index: 170; }
 @media (hover: none), (pointer: coarse) {
+  .history-select { padding-right: 48px; }
   .history-actions { opacity: 1; pointer-events: auto; }
   .history-protection > svg { opacity: 0; }
 }

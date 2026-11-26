@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
-import { Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Calendar, CheckCircle2, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "../../components/AppIcon";
 import { Confirmation } from "../../components/Confirmation";
@@ -57,7 +57,7 @@ export function VaultWorkspace(props: VaultAppProps) {
   const importInput = useRef<HTMLInputElement>(null);
   const compactTree = useMediaQuery("(max-width: 720px)");
   const compactRight = useMediaQuery("(max-width: 1100px)");
-  const { formatDateTime, t } = useI18n();
+  const { t } = useI18n();
   const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -246,7 +246,6 @@ export function VaultWorkspace(props: VaultAppProps) {
             username={user.username}
             avatarUrl={avatarUrl}
             onLock={hasDevicePin(credential) ? onLock : undefined}
-            onLogout={() => openSettings("account")}
             accountSwitcher={hasDevicePin(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
             onSettings={() => openSettings("general")}
             pinned={derived.pinned.length > 0 && <div className="pinned-section" role="tree" aria-label={t("app.pinned")}>
@@ -384,17 +383,17 @@ export function VaultWorkspace(props: VaultAppProps) {
                 <p className="status-popover-detail">{statusDetail}</p>
                 <dl className="status-popover-list">
                   {storageStatus.lastSync && <>
-                    <dt>{t("storage.lastSync")}</dt>
-                    <dd>{formatDateTime(storageStatus.lastSync)}</dd>
+                    <dt><AppIcon icon={CheckCircle2} size={14} />{t("app.lastSyncLabel")}</dt>
+                    <dd>{formatNoteTime(storageStatus.lastSync)}</dd>
                   </>}
                   {pendingSyncTotal > 0 && <>
-                    <dt>{t("app.save.pending")}</dt>
+                    <dt><AppIcon icon={CloudUpload} size={14} />{t("app.save.pending")}</dt>
                     <dd>{pendingSyncTotal}</dd>
                   </>}
                   {activeDocument && <>
-                    <dt>{t("app.createdAt", { date: "" }).replace(/[：:]\s*$/, "")}</dt>
+                    <dt><AppIcon icon={Calendar} size={14} />{t("app.createdLabel")}</dt>
                     <dd>{formatNoteTime(activeDocument.createdAt)}</dd>
-                    <dt>{t("app.updatedAt", { date: "" }).replace(/[：:]\s*$/, "")}</dt>
+                    <dt><AppIcon icon={Clock} size={14} />{t("app.updatedLabel")}</dt>
                     <dd>{formatNoteTime(activeDocument.updatedAt)}</dd>
                   </>}
                 </dl>

@@ -20,7 +20,7 @@ export function Select<Value extends string | number>({ items, value, disabled, 
     if (next !== null) onValueChange(next);
   }} onOpenChange={(open) => { if (open) setFont(overlayFont(trigger.current)); }}>
     <SelectPrimitive.Trigger ref={trigger} data-slot="select-trigger"
-      className={triggerIcon ? buttonVariants({ variant: "ghost", size: "icon" }) : "inline-flex h-8 w-fit min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-popover px-2.5 text-sm text-popover-foreground outline-none transition-colors hover:bg-accent data-popup-open:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"}
+      className={triggerIcon ? buttonVariants({ variant: "ghost", size: "icon" }) : "inline-flex h-8 w-fit min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-popover px-2.5 text-sm text-popover-foreground outline-none select-none transition-colors hover:bg-accent data-popup-open:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"}
       {...triggerProps}>
       <SelectPrimitive.Value className={triggerIcon ? "sr-only" : "truncate"} />
       {triggerIcon ? <AppIcon icon={triggerIcon} /> : <SelectPrimitive.Icon className="shrink-0 text-muted-foreground"><AppIcon icon={ChevronDown} className="size-4" /></SelectPrimitive.Icon>}

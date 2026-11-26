@@ -1,12 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
@@ -17,13 +10,11 @@ import {
   FolderPlus,
   ListOrdered,
   LockKeyhole,
-  LogOut,
   PanelLeftClose,
   PanelRightClose,
   Search,
   Settings,
   SquarePen,
-  UsersRoundCollaboration,
   X
 } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
@@ -50,7 +41,6 @@ interface WorkspaceSidebarProps {
   username: string;
   avatarUrl: string | null;
   onLock?: () => void;
-  onLogout?: () => void;
   accountSwitcher?: ReactNode;
   onSettings: () => void;
 }
@@ -63,16 +53,6 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     { value: "updated", label: t("app.sortUpdated") },
     { value: "manual", label: t("app.sortManual") }
   ] as const;
-
-  const userIdentity = (
-    <div className="sidebar-user" title={props.displayName}>
-      <Avatar className="sidebar-avatar" aria-hidden="true">
-        {props.avatarUrl && <AvatarImage src={props.avatarUrl} alt="" />}
-        <AvatarFallback>{props.displayName.trim().charAt(0).toLocaleUpperCase() || props.username.charAt(0).toLocaleUpperCase()}</AvatarFallback>
-      </Avatar>
-      <strong className="sidebar-user-name">{props.displayName}</strong>
-    </div>
-  );
 
   return <Sidebar className="tree-pane">
     <SidebarHeader className="side-header flex-row">
@@ -101,22 +81,13 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     {props.pinned}
     {props.children}
     <SidebarFooter className="side-footer flex-row">
-      <DropdownMenu>
-        <DropdownMenuTrigger render={
-          <button type="button" className="sidebar-user-trigger" aria-label={t("app.accountMenu")}>
-            {userIdentity}
-          </button>
-        } />
-        <DropdownMenuContent align="start" side="top" className="context-menu">
-          <DropdownMenuItem onClick={props.onSettings}><AppIcon icon={Settings} size={16} strokeWidth={1.5} />{t("settings.title")}</DropdownMenuItem>
-          {props.onLock && <DropdownMenuItem onClick={props.onLock}><AppIcon icon={LockKeyhole} size={16} strokeWidth={1.5} />{t("app.lock")}</DropdownMenuItem>}
-          {props.onLock && <DropdownMenuItem onClick={props.onLock}><AppIcon icon={UsersRoundCollaboration} size={16} strokeWidth={1.5} />{t("account.switch")}</DropdownMenuItem>}
-          {props.onLogout && <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={props.onLogout}><AppIcon icon={LogOut} size={16} strokeWidth={1.5} />{t("app.logout")}</DropdownMenuItem>
-          </>}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <div className="sidebar-user" title={props.displayName}>
+        <Avatar className="sidebar-avatar" aria-hidden="true">
+          {props.avatarUrl && <AvatarImage src={props.avatarUrl} alt="" />}
+          <AvatarFallback>{props.displayName.trim().charAt(0).toLocaleUpperCase() || props.username.charAt(0).toLocaleUpperCase()}</AvatarFallback>
+        </Avatar>
+        <strong className="sidebar-user-name">{props.displayName}</strong>
+      </div>
       <div className="side-footer-actions">
         {props.onLock && <Button variant="ghost" size="icon" onClick={props.onLock} title={t("app.lock")} aria-label={t("app.lock")}><AppIcon icon={LockKeyhole} /></Button>}
         {props.accountSwitcher}
