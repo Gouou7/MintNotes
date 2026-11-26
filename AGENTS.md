@@ -73,9 +73,9 @@ Mint Notes 是一款可自托管的多用户 Markdown 笔记 PWA，采用本地�
 
 ## 模块边界
 
-- `src/App.tsx`、`src/features/vault/VaultApp.tsx`、`server/index.ts`、`server/app.ts` 只负责组合与生命周期，不放领域算法。
-- `src/features/vault/VaultWorkspace.tsx` 与 `server/routes.ts` 仍是需要逐步提取的协调边界。修改相关行为时，先将其提取到职责单一的 Hook、控制器、领域路由或服务并测试，再扩展功能。
-- 视图通过 Hook／控制器访问数据，不直接调用 Dexie、加密 Worker 或同步 API。
+- `src/App.tsx`、`src/features/vault/VaultApp.tsx`、`src/features/vault/VaultWorkspace.tsx`、`server/index.ts`、`server/app.ts`、`server/routes.ts` 只负责组合与生命周期，不放领域算法。
+- 工作区控制器装配位于 `src/features/vault/useWorkspaceControllers.ts` 并通过 `WorkspaceControllersContext` 提供，生命周期由 `useWorkspaceLifecycle` 统一管理；账户凭据与认证流程分别由 `useAccountCredentials` 与 `useAuthFlow` 承载；服务端认证与账户路由分别位于 `server/auth/routes.ts` 与 `server/account/routes.ts`。
+- 视图通过 Hook／控制器访问数据，不直接调用 Dexie、加密 Worker 或同步 API。全局快捷键注册于 `src/features/vault/useWorkspaceShortcuts.ts`。
 - 编辑器优先采用上游 FeatureSpec 与插件；ProseMirror 类型及视图访问仅在引擎、补丁和引擎测试内部。业务组件通过 `src/editor/engine.ts` 的 Mint 控制器接入，不另建语法解析或只读渲染链。
 - 上游和补丁的维护方式见 `src/editor/patches/README.md`。新功能使用独立的语义目录，将 `upstream.patch` 与新增模块放在一起；在 `series.json` 声明应用顺序、用途、依赖与测试，不依赖目录排序。准备脚本失败时人工核对，不模糊合并。引入或更新第三方代码时核对 `public/THIRD_PARTY_NOTICES.txt`。
 - 新增界面文案使用 `src/i18n/index.tsx` 的消息键，补齐英文、简体中文、繁体中文。控件图标显式导入 `lucide-react` 并通过 `AppIcon` 渲染，不用 Emoji、字体或 CDN 图标替代；纯图标按钮提供可翻译的可访问名称。

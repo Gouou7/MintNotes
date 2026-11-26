@@ -333,3 +333,5 @@ export function createSessionService(
     sessionCookie
   };
 }
+
+export type SessionService = ReturnType<typeof createSessionService>;

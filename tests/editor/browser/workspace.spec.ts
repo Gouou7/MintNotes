@@ -60,14 +60,14 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
       await textarea.focus(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.insertText("BLOCKED");
       await expect(textarea).toHaveValue(original);
       await source.click(); await reading.click();
-      await page.getByRole("button", { name: "Lock note", exact: true }).click();
+      await page.getByRole("button", { name: "Protect note", exact: true }).click();
       await expect(reading).toBeDisabled(); await expect(reading).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByRole("button", { name: "Unlock note", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("button", { name: "Unprotect note", exact: true })).toHaveAttribute("aria-pressed", "true");
       await source.click(); await expect(source).toBeEnabled(); await expect(textarea).toHaveJSProperty("readOnly", true);
       await textarea.focus(); await expect(textarea).toBeFocused();
       await page.keyboard.press("ControlOrMeta+/"); await expect(source).toHaveAttribute("aria-pressed", "false");
       await source.click(); await expect(source).toHaveAttribute("aria-pressed", "true");
-      await page.getByRole("button", { name: "Unlock note", exact: true }).click();
+      await page.getByRole("button", { name: "Unprotect note", exact: true }).click();
       await expect(reading).toBeEnabled(); await expect(reading).toHaveAttribute("aria-pressed", "false");
       await expect(textarea).toHaveJSProperty("readOnly", false); await source.click();
       await page.locator(".ProseMirror strong").filter({ hasText: "bold" }).click();

@@ -8,13 +8,13 @@ import {
   Ellipsis,
   FilePlus2,
   FileText,
-  FileLock,
-  FileLock2,
   FolderPlus,
   Pencil,
   Pin,
   PinOff,
   RotateCcw,
+  Shield,
+  ShieldCheck,
   Trash2
 } from "lucide-react";
 import { RowActionMenu, type RowMenuItems } from "../../components/RowActionMenu";
@@ -64,17 +64,18 @@ export function draggedDocumentIds(dataTransfer: DataTransfer): string[] {
 export function TreeNoteLock({ document }: { document: OpenDocument }) {
   const { t } = useI18n();
   return isLockedNote(document) ? <span className="tree-note-lock" title={t("app.noteLockedBadge")}>
-    <AppIcon icon={FileLock} size={16} />
+    <AppIcon icon={Shield} size={16} />
     <span className="sr-only">{t("app.noteLockedBadge")}</span>
   </span> : null;
 }
 
-export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, expanded, draggingIds, dropTarget, renamingDocumentId, onDropTarget, onSelect, onContext, menuActions, onDragSelection, onDragFinish, onMove, onRenameCommit, onRenameCancel }: {
+export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, expanded, failedLocalObjectIds, draggingIds, dropTarget, renamingDocumentId, onDropTarget, onSelect, onContext, menuActions, onDragSelection, onDragFinish, onMove, onRenameCommit, onRenameCancel }: {
   childrenByParent: Map<string | null, OpenDocument[]>;
   parentId: string | null;
   activeId: string | null;
   selectedIds: Set<string>;
   expanded: Set<string>;
+  failedLocalObjectIds?: ReadonlySet<string>;
   draggingIds: ReadonlySet<string>;
   dropTarget: TreeDropTarget | null;
   renamingDocumentId: string | null;
@@ -137,13 +138,13 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
           ? <div className="tree-main tree-main-renaming"><span className={entry.kind === "note" ? "tree-spacer" : undefined}>{entry.kind === "folder" && <AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} size={16} />}</span><TreeRenameInput initialValue={entry.title} label={t("app.rename")} onCommit={(value) => onRenameCommit(entry.objectId, value)} onCancel={onRenameCancel} /><TreeNoteLock document={entry} /></div>
           : entry.kind === "folder"
             ? <Button variant="ghost" className="tree-main" onClick={(event) => onSelect(entry, event)}><span><AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} /></span><span className="tree-title">{entry.title}</span></Button>
-            : <Button variant="ghost" className="tree-main" onClick={(event) => onSelect(entry, event)}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>}
+            : <Button variant="ghost" className="tree-main" onClick={(event) => onSelect(entry, event)}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{failedLocalObjectIds?.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>}
         {more}
       </div>;
     return <div className="tree-node" key={entry.objectId}>
       {menuActions ? <TreeRowMenu document={entry} actions={menuActions} row={row} onOpen={() => onContext(entry)}
         contextDisabled={renamingDocumentId === entry.objectId} /> : row()}
-      {entry.kind === "folder" && expanded.has(entry.objectId) && <div className="tree-children" role="group"><TreeLevel childrenByParent={childrenByParent} parentId={entry.objectId} activeId={activeId} selectedIds={selectedIds} expanded={expanded} draggingIds={draggingIds} dropTarget={dropTarget} renamingDocumentId={renamingDocumentId} onDropTarget={onDropTarget} onSelect={onSelect} onContext={onContext} menuActions={menuActions} onDragSelection={onDragSelection} onDragFinish={onDragFinish} onMove={onMove} onRenameCommit={onRenameCommit} onRenameCancel={onRenameCancel} /></div>}
+      {entry.kind === "folder" && expanded.has(entry.objectId) && <div className="tree-children" role="group"><TreeLevel childrenByParent={childrenByParent} parentId={entry.objectId} activeId={activeId} selectedIds={selectedIds} expanded={expanded} failedLocalObjectIds={failedLocalObjectIds} draggingIds={draggingIds} dropTarget={dropTarget} renamingDocumentId={renamingDocumentId} onDropTarget={onDropTarget} onSelect={onSelect} onContext={onContext} menuActions={menuActions} onDragSelection={onDragSelection} onDragFinish={onDragFinish} onMove={onMove} onRenameCommit={onRenameCommit} onRenameCancel={onRenameCancel} /></div>}
     </div>
   }) as ReactNode;
 }
@@ -185,7 +186,7 @@ export function TreeRowMenu({ document, actions, row, onOpen, contextDisabled }:
         {kind === "dropdown" && single && document.kind === "note" && <Item onClick={() => void onSelect(document.objectId)}><AppIcon icon={FileText} size={16} strokeWidth={1.5} />{t("app.open")}</Item>}
         {!deleted && <>
           {single && <Item disabled={isLockedNote(document)} title={isLockedNote(document) ? t("app.unlockToEdit") : undefined} onClick={() => runAfterContextClose(() => onRename(document.objectId))}><AppIcon icon={Pencil} size={16} strokeWidth={1.5} />{t("app.rename")}</Item>}
-          {single && document.kind === "note" && <Item onClick={() => void onToggleLock(document.objectId)}><AppIcon icon={FileLock2} size={16} strokeWidth={1.5} />{isLockedNote(document) ? t("app.unlockNote") : t("app.lockNote")}</Item>}
+          {single && document.kind === "note" && <Item onClick={() => void onToggleLock(document.objectId)}><AppIcon icon={ShieldCheck} size={16} strokeWidth={1.5} />{isLockedNote(document) ? t("app.unlockNote") : t("app.lockNote")}</Item>}
           <Item onClick={() => void onPin(selectedIds, !allPinned)}><AppIcon icon={allPinned ? PinOff : Pin} size={16} strokeWidth={1.5} />{allPinned ? t("app.unpin") : t("app.pinned")}</Item>
         </>}
         {!deleted && single && document.kind === "folder" && <>

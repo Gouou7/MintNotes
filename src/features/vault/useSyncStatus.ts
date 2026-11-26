@@ -77,6 +77,7 @@ export function reduceSyncStatus(current: SyncStatusState, action: SyncStatusAct
 }
 
 export function visibleSyncStatusText(status: SyncStatusState, t: Translate): string {
+  if (status.failedLocalObjectIds.size) return t("app.save.localFailure");
   if (status.phase === "saving") return t("app.save.saving");
   if (status.phase === "local") return t("app.save.pending");
   if (status.failure?.kind === "unverified") return t("app.save.unverified");

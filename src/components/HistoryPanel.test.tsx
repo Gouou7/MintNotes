@@ -104,18 +104,18 @@ describe("HistoryPanel", () => {
   it("places the protection shield beside the menu and disables deletion in the three-action menu", async () => {
     const { container, props } = await renderHistory();
     const badge = container.querySelector(".history-protection");
-    expect(badge?.getAttribute("title")).toBe("Protected history");
-    expect(badge?.querySelector(".lucide-shield")?.getAttribute("width")).toBe("16");
+    expect(badge?.getAttribute("title")).toBe("Kept version");
+    expect(badge?.querySelector(".lucide-bookmark")?.getAttribute("width")).toBe("16");
     expect(badge?.querySelector(".lucide-lock-keyhole")).toBeNull();
     expect(badge?.parentElement?.classList.contains("history-row")).toBe(true);
     expect(badge?.nextElementSibling?.classList.contains("history-actions")).toBe(true);
     expect(container.querySelector(".history-select svg")).toBeNull();
     await act(async () => (container.querySelector("button[aria-label='History actions']") as HTMLButtonElement).click());
     const menuButtons = [...document.querySelectorAll(".history-context-menu [role=menuitem]")] as HTMLButtonElement[];
-    expect(menuButtons.map((button) => button.textContent?.trim())).toEqual(["Rename", "Remove protection", "Delete this version"]);
+    expect(menuButtons.map((button) => button.textContent?.trim())).toEqual(["Rename", "Stop keeping", "Delete this version"]);
     expect(menuButtons.every((button) => button.querySelector("svg"))).toBe(true);
     expect(menuButtons[2].getAttribute("aria-disabled")).toBe("true");
-    expect(menuButtons[2].title).toBe("Remove protection before deleting this version");
+    expect(menuButtons[2].title).toBe("Stop keeping this version before deleting it");
     await act(async () => menuButtons[1].click());
     expect(props.onToggleProtection).toHaveBeenCalledWith(protectedItem);
   });
@@ -144,7 +144,7 @@ describe("HistoryPanel", () => {
     expect(menu).not.toBeNull();
     expect(menu.getAttribute("role")).toBe("menu");
     expect(container.querySelector(".outline-pane .history-context-menu")).toBeNull();
-    expect([...menu.querySelectorAll("[role=menuitem]")].map((button) => button.textContent?.trim())).toEqual(["Rename", "Remove protection", "Delete this version"]);
+    expect([...menu.querySelectorAll("[role=menuitem]")].map((button) => button.textContent?.trim())).toEqual(["Rename", "Stop keeping", "Delete this version"]);
   });
 
   it.each([

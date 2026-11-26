@@ -130,6 +130,7 @@ describe("sync status presentation", () => {
       type: "local-failure",
       objectId: "note-1"
     });
+    expect(visibleSyncStatusText(failed, zh)).toBe("本地保存失败");
     expect(syncStatusDetailText(failed, zh)).toBe("最新修改尚未保存到本地。请保留此页面，并复制修改内容作为备份。");
     expect(syncStatusDetailText(failed, zh)).not.toContain("已保存到本地");
   });

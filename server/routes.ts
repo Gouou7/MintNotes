@@ -1,43 +1,35 @@
-import { registerProfileAssetRoutes } from "./account/profileAssets.js";
-import { acquireStorageLock } from "./storageLock.js";
-import { registerProtocolGate } from "./sync/protocol.js";
 import cookie from "@fastify/cookie";
 import compress from "@fastify/compress";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { LogController } from "fastify";
-import { randomUUID } from "node:crypto";
-import { z } from "zod";
-import { openDatabase, runRegistrationTransaction, type AppDatabase } from "./database.js";
-import { loadServerConfig, type ServerConfig } from "./config.js";
-import { registerApplicationRoutes } from "./applications/routes.js";
-import { revokeUserCredentials } from "./auth/credentialRevocation.js";
-import { registerBrowserSessionRoutes } from "./auth/browserRoutes.js";
-import { createSessionService } from "./auth/sessionService.js";
-import { registerOriginProtection } from "./auth/originProtection.js";
-import { registerAttachmentRoutes } from "./attachments/routes.js";
-import { registerAdminRoutes } from "./admin/routes.js";
-import { registerHistoryRoutes } from "./history/routes.js";
-import { startMaintenanceJobs } from "./maintenance.js";
-import { SyncEventHub } from "./syncEvents.js";
-import {
-  hashOpaqueSecret,
-  hashToken,
-  verifyOpaqueSecret
-} from "./security.js";
-import { registerSyncRoutes } from "./sync/routes.js";
-import type { SessionUser } from "./types.js";
 import { registerEndpointRoutes } from "./account/endpoints.js";
+import { registerProfileAssetRoutes } from "./account/profileAssets.js";
+import { registerAccountRoutes } from "./account/routes.js";
+import { registerAdminRoutes } from "./admin/routes.js";
+import { registerApplicationRoutes } from "./applications/routes.js";
+import { registerAttachmentRoutes } from "./attachments/routes.js";
+import { registerBrowserSessionRoutes } from "./auth/browserRoutes.js";
+import { registerOriginProtection } from "./auth/originProtection.js";
+import { registerAuthRoutes } from "./auth/routes.js";
+import { createSessionService } from "./auth/sessionService.js";
+import { loadServerConfig, type ServerConfig } from "./config.js";
+import { openDatabase, type AppDatabase } from "./database.js";
+import { registerHistoryRoutes } from "./history/routes.js";
 import {
   createLoggerOptions,
   type LogDestination,
   type ReportStartup,
   LogReferenceFactory,
-  logEvent,
   registerHttpLogging,
   serverRequestId
 } from "./logging.js";
-import { registerWebRoutes } from "./web.js";
+import { startMaintenanceJobs } from "./maintenance.js";
 import { registerSecurityHeaders } from "./securityHeaders.js";
+import { acquireStorageLock } from "./storageLock.js";
+import { registerProtocolGate } from "./sync/protocol.js";
+import { registerSyncRoutes } from "./sync/routes.js";
+import { SyncEventHub } from "./syncEvents.js";
+import { registerWebRoutes } from "./web.js";
 
 export interface RouteApplicationOptions {
   config?: ServerConfig;
@@ -50,487 +42,76 @@ export interface RouteApplicationOptions {
 }
 
 export async function createRouteApplication(options: RouteApplicationOptions = {}) {
-const config = options.config ?? loadServerConfig();
-const app = Fastify({
-  logger: createLoggerOptions({ ...config, bootId: options.bootId }, options.logDestination),
-  logController: new LogController({
-    disableRequestLogging: true,
-    requestIdLogLabel: "requestId"
-  }),
-  genReqId: serverRequestId,
-  trustProxy: config.trustProxy,
-  bodyLimit: 2 * 1024 * 1024
-});
-if (!options.db) options.reportStartup?.({ phase: "storage_lock" });
-const releaseStorageLock = options.db ? null : acquireStorageLock(config.dataDirectory);
-let db: AppDatabase;
-try { db = options.db ?? openDatabase(config.dataDirectory, options.reportStartup); }
-catch (error) { releaseStorageLock?.(); throw error; }
-app.addHook("onClose", async () => { releaseStorageLock?.(); });
-options.reportStartup?.({ phase: "app_setup" });
-const syncEvents = options.syncEvents ?? new SyncEventHub();
-const logRefs = new LogReferenceFactory();
-const ownsDatabase = options.db === undefined;
-const sessionService = createSessionService(db, config, syncEvents);
-const {
-  authenticate,
-  requireAdmin,
-  setSession,
-  sessionCookie
-} = sessionService;
-
-await app.register(cookie);
-await app.register(compress, { global: true, globalDecompression: false, threshold: 1024 });
-registerHttpLogging(app);
-app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
-await app.register(rateLimit, { global: false });
-await registerSecurityHeaders(app);
-
-app.decorateRequest("sessionUser", null);
-app.decorateRequest("sessionContext", null);
-app.decorateRequest("applicationPrincipal", null);
-
-registerProtocolGate(app);
-app.addHook("onRequest", async (request, reply) => {
-  const path = request.url.split("?")[0];
-  if (request.method === "POST"
-    && ["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume"].includes(path)
-    && request.headers["x-webmd-browser"] !== "1") {
-    return reply.code(426).send({ error: "Client upgrade required", code: "BROWSER_UPGRADE_REQUIRED" });
-  }
-});
-registerOriginProtection(app, config);
-
-const secretField = z.string().min(20).max(1024);
-const envelopeField = z.string().min(16).max(2_000_000);
-const usernameField = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._-]{2,47}$/);
-const envelopeContextField = z.string().regex(/^[A-Za-z0-9_-]{20,64}$/);
-const envelopeBindingFields = {
-  envelopeVersion: z.union([z.literal(1), z.literal(2)]).default(1),
-  envelopeContext: envelopeContextField.optional()
-};
-
-const registerSchema = z.object({
-  username: usernameField,
-  displayName: z.string().trim().min(1).max(80),
-  authSecret: secretField,
-  kdfSalt: z.string().min(16).max(200),
-  kdfParams: z.object({ algorithm: z.literal("argon2id"), opsLimit: z.number().int().positive(), memLimit: z.number().int().positive(), version: z.number().int().positive() }),
-  wrappedVaultKey: envelopeField,
-  wrappedVaultNonce: z.string().min(16).max(200),
-  recoveryAuthSecret: secretField,
-  recoveryWrappedVaultKey: envelopeField,
-  recoveryWrappedVaultNonce: z.string().min(16).max(200),
-  ...envelopeBindingFields
-});
-
-function hasValidEnvelopeBinding(value: { envelopeVersion: 1 | 2; envelopeContext?: string }): boolean {
-  return value.envelopeVersion === 1 || Boolean(value.envelopeContext);
-}
-
-app.get("/api/health", async () => ({ ok: true }));
-
-app.get("/api/auth/config", async () => {
-  const count = (db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
-  return { allowRegistration: config.allowRegistration, bootstrapAllowed: count === 0 };
-});
-
-function insertUser(body: z.infer<typeof registerSchema>, role: "admin" | "user") {
-  if (db.prepare("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE").get(body.username)) {
-    throw new Error("USERNAME_UNAVAILABLE");
-  }
-  const id = randomUUID();
-  const auth = hashOpaqueSecret(body.authSecret);
-  const recovery = hashOpaqueSecret(body.recoveryAuthSecret);
-  const now = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO users (
-      id, username, display_name, role, auth_salt, auth_hash, kdf_salt, kdf_params,
-      wrapped_vault_key, wrapped_vault_nonce, recovery_auth_salt, recovery_auth_hash,
-      recovery_wrapped_vault_key, recovery_wrapped_vault_nonce, envelope_version,
-      envelope_context, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id, body.username, body.displayName, role, auth.salt, auth.hash,
-    body.kdfSalt, JSON.stringify(body.kdfParams), body.wrappedVaultKey, body.wrappedVaultNonce,
-    recovery.salt, recovery.hash, body.recoveryWrappedVaultKey, body.recoveryWrappedVaultNonce,
-    body.envelopeVersion, body.envelopeVersion === 2 ? body.envelopeContext : null, now
-  );
-  return { id, now };
-}
-
-app.post(
-  "/api/auth/register",
-  { config: { rateLimit: { max: 5, timeWindow: "15 minutes" } } },
-  async (request, reply) => {
-    const parsed = registerSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid registration data" });
-    const body = parsed.data;
-    if (!hasValidEnvelopeBinding(body)) return reply.code(400).send({ error: "Invalid registration data" });
-    let registration: { id: string; role: "admin" | "user" };
-    try {
-      const result = runRegistrationTransaction(db, config.allowRegistration, (role) => {
-        db.prepare("DELETE FROM account_setups WHERE expires_at <= ?").run(new Date().toISOString());
-        if (db.prepare("SELECT 1 FROM account_setups WHERE username = ? COLLATE NOCASE").get(body.username)) {
-          throw new Error("USERNAME_RESERVED");
-        }
-        return insertUser(body, role).id;
-      });
-      registration = { id: result.value, role: result.role };
-    } catch (error) {
-      if (error instanceof Error && error.message === "REGISTRATION_CLOSED") return reply.code(403).send({ error: "Registration is closed" });
-      if (error instanceof Error && error.message === "USERNAME_RESERVED") return reply.code(409).send({ error: "Username is reserved for account activation" });
-      if (error instanceof Error && error.message === "USERNAME_UNAVAILABLE") return reply.code(409).send({ error: "Username is unavailable" });
-      throw error;
-    }
-    const { endpoint, sessionId } = setSession(request, reply, registration.id, false);
-    logEvent(request.log, "info", "auth.registered", {
-      actorRef: logRefs.create("user", registration.id),
-      role: registration.role
-    });
-    return reply.code(201).send({ user: { id: registration.id, username: body.username, displayName: body.displayName, role: registration.role }, endpoint, sessionId });
-  }
-);
-
-app.post(
-  "/api/auth/activate",
-  { config: { rateLimit: { max: 5, timeWindow: "15 minutes" } } },
-  async (request, reply) => {
-    const parsed = registerSchema.extend({ activationCode: z.string().min(20).max(300) }).safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid account activation" });
-    const body = parsed.data;
-    if (!hasValidEnvelopeBinding(body)) return reply.code(400).send({ error: "Invalid account activation" });
-    const setup = db.prepare(`
-      SELECT id, username, display_name, storage_quota_mode, storage_quota_bytes FROM account_setups
-      WHERE username = ? COLLATE NOCASE AND code_hash = ? AND expires_at > ?
-    `).get(body.username, hashToken(body.activationCode), new Date().toISOString()) as { id: string; username: string; display_name: string; storage_quota_mode: string; storage_quota_bytes: number | null } | undefined;
-    if (!setup) return reply.code(403).send({ error: "Activation code is invalid or expired" });
-    let id = "";
-    try {
-      db.transaction(() => {
-        id = insertUser({ ...body, username: setup.username, displayName: setup.display_name }, "user").id;
-        db.prepare("UPDATE users SET storage_quota_mode = ?, storage_quota_bytes = ? WHERE id = ?")
-          .run(setup.storage_quota_mode, setup.storage_quota_bytes, id);
-        db.prepare("DELETE FROM account_setups WHERE id = ?").run(setup.id);
-      })();
-    } catch (error) {
-      if (error instanceof Error && error.message === "USERNAME_UNAVAILABLE") return reply.code(409).send({ error: "Username is unavailable" });
-      throw error;
-    }
-    const { endpoint, sessionId } = setSession(request, reply, id, false);
-    logEvent(request.log, "info", "auth.activated", {
-      actorRef: logRefs.create("user", id)
-    });
-    return reply.code(201).send({ user: { id, username: setup.username, displayName: setup.display_name, role: "user" }, endpoint, sessionId });
-  }
-);
-
-app.get("/api/auth/parameters/:username", async (request, reply) => {
-  const parsed = usernameField.safeParse((request.params as { username: string }).username);
-  if (!parsed.success) return reply.code(404).send({ error: "Account not found" });
-  const row = db.prepare(`
-      SELECT username, kdf_salt, kdf_params, recovery_wrapped_vault_key, recovery_wrapped_vault_nonce,
-        envelope_version, envelope_context
-    FROM users WHERE username = ? COLLATE NOCASE AND disabled = 0
-  `).get(parsed.data) as { username: string; kdf_salt: string; kdf_params: string; recovery_wrapped_vault_key: string; recovery_wrapped_vault_nonce: string; envelope_version: 1 | 2; envelope_context: string | null } | undefined;
-  if (!row) return reply.code(404).send({ error: "Account not found" });
-  return {
-    kdfSalt: row.kdf_salt,
-    kdfParams: JSON.parse(row.kdf_params),
-    recoveryWrappedVaultKey: row.recovery_wrapped_vault_key,
-    recoveryWrappedVaultNonce: row.recovery_wrapped_vault_nonce,
-    envelopeBinding: {
-      version: row.envelope_version,
-      context: row.envelope_version === 2 && row.envelope_context ? row.envelope_context : row.username
-    }
-  };
-});
-
-const loginSchema = z.object({ username: usernameField, authSecret: secretField, rememberDevice: z.boolean().default(false) });
-app.post(
-  "/api/auth/login",
-  { config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } },
-  async (request, reply) => {
-    const parsed = loginSchema.safeParse(request.body);
-    if (!parsed.success) {
-      logEvent(request.log, "warn", "auth.login_failed", { reason: "invalid_request" });
-      return reply.code(400).send({ error: "Invalid credentials" });
-    }
-    const row = db.prepare(`
-      SELECT id, username, display_name, role, disabled, auth_salt, auth_hash, wrapped_vault_key, wrapped_vault_nonce
-      FROM users WHERE username = ? COLLATE NOCASE
-    `).get(parsed.data.username) as any;
-    if (!row || row.disabled || !verifyOpaqueSecret(parsed.data.authSecret, row.auth_salt, row.auth_hash)) {
-      logEvent(request.log, "warn", "auth.login_failed", { reason: "invalid_credentials" });
-      return reply.code(401).send({ error: "Invalid credentials" });
-    }
-    const { endpoint, sessionId } = setSession(request, reply, row.id, parsed.data.rememberDevice);
-    logEvent(request.log, "info", "auth.login_succeeded", {
-      actorRef: logRefs.create("user", row.id),
-      endpointRef: logRefs.create("endpoint", endpoint.id),
-      remembered: parsed.data.rememberDevice
-    });
-    return {
-      user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role },
-      wrappedVaultKey: row.wrapped_vault_key,
-      wrappedVaultNonce: row.wrapped_vault_nonce,
-      sessionId,
-      endpoint
-    };
-  }
-);
-
-registerBrowserSessionRoutes(app, sessionService, logRefs);
-
-app.post(
-  "/api/auth/reauth",
-  { preHandler: authenticate, config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } },
-  async (request, reply) => {
-    const parsed = z.object({ authSecret: secretField }).safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid credentials" });
-    const user = request.sessionUser as SessionUser;
-    const row = db.prepare(`
-      SELECT auth_salt, auth_hash, wrapped_vault_key, wrapped_vault_nonce
-      FROM users WHERE id = ? AND disabled = 0
-    `).get(user.id) as { auth_salt: string; auth_hash: string; wrapped_vault_key: string; wrapped_vault_nonce: string } | undefined;
-    if (!row || !verifyOpaqueSecret(parsed.data.authSecret, row.auth_salt, row.auth_hash)) {
-      return reply.code(401).send({ error: "Invalid credentials" });
-    }
-    return { wrappedVaultKey: row.wrapped_vault_key, wrappedVaultNonce: row.wrapped_vault_nonce };
-  }
-);
-
-const recoverySchema = z.object({
-  username: usernameField,
-  recoveryAuthSecret: secretField,
-  newAuthSecret: secretField,
-  newKdfSalt: z.string().min(16).max(200),
-  newKdfParams: registerSchema.shape.kdfParams,
-  newWrappedVaultKey: envelopeField,
-  newWrappedVaultNonce: z.string().min(16).max(200)
-});
-app.post(
-  "/api/auth/recover",
-  { config: { rateLimit: { max: 5, timeWindow: "30 minutes" } } },
-  async (request, reply) => {
-    const parsed = recoverySchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid recovery request" });
-    const body = parsed.data;
-    const row = db.prepare("SELECT id, recovery_auth_salt, recovery_auth_hash FROM users WHERE username = ? COLLATE NOCASE").get(body.username) as any;
-    if (!row || !verifyOpaqueSecret(body.recoveryAuthSecret, row.recovery_auth_salt, row.recovery_auth_hash)) {
-      return reply.code(401).send({ error: "Recovery failed" });
-    }
-    const nextAuth = hashOpaqueSecret(body.newAuthSecret);
-    db.transaction(() => {
-      db.prepare(`
-        UPDATE users SET auth_salt = ?, auth_hash = ?, kdf_salt = ?, kdf_params = ?,
-          wrapped_vault_key = ?, wrapped_vault_nonce = ? WHERE id = ?
-      `).run(nextAuth.salt, nextAuth.hash, body.newKdfSalt, JSON.stringify(body.newKdfParams), body.newWrappedVaultKey, body.newWrappedVaultNonce, row.id);
-      revokeUserCredentials(db, row.id);
-    })();
-    syncEvents.closeUser(row.id);
-    logEvent(request.log, "info", "auth.recovery_succeeded", {
-      actorRef: logRefs.create("user", row.id)
-    });
-    return { ok: true };
-  }
-);
-
-const passwordSchema = z.object({
-  currentAuthSecret: secretField,
-  newAuthSecret: secretField,
-  newKdfSalt: z.string().min(16).max(200),
-  newKdfParams: registerSchema.shape.kdfParams,
-  newWrappedVaultKey: envelopeField,
-  newWrappedVaultNonce: z.string().min(16).max(200)
-});
-
-app.post("/api/auth/password", { preHandler: authenticate }, async (request, reply) => {
-  const parsed = passwordSchema.safeParse(request.body);
-  if (!parsed.success) return reply.code(400).send({ error: "Invalid password change" });
-  const user = request.sessionUser as SessionUser;
-  const row = db.prepare("SELECT auth_salt, auth_hash FROM users WHERE id = ?").get(user.id) as { auth_salt: string; auth_hash: string };
-  if (!verifyOpaqueSecret(parsed.data.currentAuthSecret, row.auth_salt, row.auth_hash)) {
-    return reply.code(401).send({ error: "Current password is incorrect" });
-  }
-  const nextAuth = hashOpaqueSecret(parsed.data.newAuthSecret);
-  const rawToken = request.cookies[sessionCookie];
-  const currentTokenHash = rawToken ? hashToken(rawToken) : "";
-  db.transaction(() => {
-    db.prepare(`
-      UPDATE users SET auth_salt = ?, auth_hash = ?, kdf_salt = ?, kdf_params = ?,
-        wrapped_vault_key = ?, wrapped_vault_nonce = ? WHERE id = ?
-    `).run(
-      nextAuth.salt, nextAuth.hash, parsed.data.newKdfSalt, JSON.stringify(parsed.data.newKdfParams),
-      parsed.data.newWrappedVaultKey, parsed.data.newWrappedVaultNonce, user.id
-    );
-    revokeUserCredentials(db, user.id, { tokenHash: currentTokenHash, endpointId: request.sessionContext!.endpointId });
-  })();
-  syncEvents.closeUser(user.id, request.sessionContext!.id);
-  logEvent(request.log, "info", "auth.password_changed", {
-    actorRef: logRefs.create("user", user.id)
+  const config = options.config ?? loadServerConfig();
+  const app = Fastify({
+    logger: createLoggerOptions({ ...config, bootId: options.bootId }, options.logDestination),
+    logController: new LogController({
+      disableRequestLogging: true,
+      requestIdLogLabel: "requestId"
+    }),
+    genReqId: serverRequestId,
+    trustProxy: config.trustProxy,
+    bodyLimit: 2 * 1024 * 1024
   });
-  return { ok: true };
-});
+  if (!options.db) options.reportStartup?.({ phase: "storage_lock" });
+  const releaseStorageLock = options.db ? null : acquireStorageLock(config.dataDirectory);
+  let db: AppDatabase;
+  try { db = options.db ?? openDatabase(config.dataDirectory, options.reportStartup); }
+  catch (error) { releaseStorageLock?.(); throw error; }
+  app.addHook("onClose", async () => { releaseStorageLock?.(); });
+  options.reportStartup?.({ phase: "app_setup" });
+  const syncEvents = options.syncEvents ?? new SyncEventHub();
+  const logRefs = new LogReferenceFactory();
+  const ownsDatabase = options.db === undefined;
+  const sessionService = createSessionService(db, config, syncEvents);
+  const { authenticate, requireAdmin } = sessionService;
 
-const recoveryKeyResetSchema = z.object({
-  currentAuthSecret: secretField,
-  recoveryAuthSecret: secretField,
-  recoveryWrappedVaultKey: envelopeField,
-  recoveryWrappedVaultNonce: z.string().min(16).max(200)
-});
+  await app.register(cookie);
+  await app.register(compress, { global: true, globalDecompression: false, threshold: 1024 });
+  registerHttpLogging(app);
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
+  await app.register(rateLimit, { global: false });
+  await registerSecurityHeaders(app);
 
-app.post("/api/account/recovery-key", { preHandler: authenticate }, async (request, reply) => {
-  const parsed = recoveryKeyResetSchema.safeParse(request.body);
-  if (!parsed.success) return reply.code(400).send({ error: "Invalid recovery key reset" });
-  const user = request.sessionUser as SessionUser;
-  const row = db.prepare("SELECT auth_salt, auth_hash FROM users WHERE id = ?").get(user.id) as { auth_salt: string; auth_hash: string } | undefined;
-  if (!row || !verifyOpaqueSecret(parsed.data.currentAuthSecret, row.auth_salt, row.auth_hash)) {
-    return reply.code(401).send({ error: "Current password is incorrect" });
-  }
-  const recovery = hashOpaqueSecret(parsed.data.recoveryAuthSecret);
-  db.prepare(`
-    UPDATE users SET recovery_auth_salt = ?, recovery_auth_hash = ?,
-      recovery_wrapped_vault_key = ?, recovery_wrapped_vault_nonce = ?
-    WHERE id = ?
-  `).run(
-    recovery.salt,
-    recovery.hash,
-    parsed.data.recoveryWrappedVaultKey,
-    parsed.data.recoveryWrappedVaultNonce,
-    user.id
-  );
-  logEvent(request.log, "info", "auth.recovery_key_rotated", {
-    actorRef: logRefs.create("user", user.id)
+  app.decorateRequest("sessionUser", null);
+  app.decorateRequest("sessionContext", null);
+  app.decorateRequest("applicationPrincipal", null);
+
+  registerProtocolGate(app);
+  app.addHook("onRequest", async (request, reply) => {
+    const path = request.url.split("?")[0];
+    if (request.method === "POST"
+      && ["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume"].includes(path)
+      && request.headers["x-webmd-browser"] !== "1") {
+      return reply.code(426).send({ error: "Client upgrade required", code: "BROWSER_UPGRADE_REQUIRED" });
+    }
   });
-  return { ok: true };
-});
+  registerOriginProtection(app, config);
 
-const usernameChangeSchema = z.object({
-  username: usernameField,
-  currentAuthSecret: secretField,
-  currentRecoveryAuthSecret: secretField.optional(),
-  replacementRecoveryAuthSecret: secretField.optional(),
-  envelopeVersion: z.literal(2),
-  envelopeContext: envelopeContextField,
-  wrappedVaultKey: envelopeField,
-  wrappedVaultNonce: z.string().min(16).max(200),
-  recoveryWrappedVaultKey: envelopeField,
-  recoveryWrappedVaultNonce: z.string().min(16).max(200)
-});
+  app.get("/api/health", async () => ({ ok: true }));
 
-app.patch(
-  "/api/account/username",
-  { preHandler: authenticate, config: { rateLimit: { max: 5, timeWindow: "30 minutes" } } },
-  async (request, reply) => {
-    const parsed = usernameChangeSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid username change" });
-    const user = request.sessionUser as SessionUser;
-    const body = parsed.data;
-    if (Boolean(body.currentRecoveryAuthSecret) === Boolean(body.replacementRecoveryAuthSecret)) {
-      return reply.code(400).send({ error: "Invalid username change" });
-    }
-    const row = db.prepare(`
-      SELECT auth_salt, auth_hash, recovery_auth_salt, recovery_auth_hash,
-        envelope_version, envelope_context
-      FROM users WHERE id = ? AND disabled = 0
-    `).get(user.id) as { auth_salt: string; auth_hash: string; recovery_auth_salt: string; recovery_auth_hash: string; envelope_version: 1 | 2; envelope_context: string | null } | undefined;
-    if (!row || !verifyOpaqueSecret(body.currentAuthSecret, row.auth_salt, row.auth_hash)) {
-      return reply.code(401).send({ error: "Current password is incorrect" });
-    }
-    if (body.currentRecoveryAuthSecret && !verifyOpaqueSecret(body.currentRecoveryAuthSecret, row.recovery_auth_salt, row.recovery_auth_hash)) {
-      return reply.code(401).send({ error: "Recovery key is incorrect" });
-    }
-    if (row.envelope_version === 2 && row.envelope_context !== body.envelopeContext) {
-      return reply.code(400).send({ error: "Invalid username change" });
-    }
-    if (body.username === user.username) return reply.code(409).send({ error: "Username is unchanged" });
+  registerAuthRoutes(app, { db, config, syncEvents, sessionService, logRefs });
+  registerBrowserSessionRoutes(app, sessionService, logRefs);
+  registerAccountRoutes(app, { db, syncEvents, sessionService, logRefs });
+  registerProfileAssetRoutes(app, { db, config, authenticate });
+  registerApplicationRoutes(app, { db, syncEvents, authenticate, config, logRefs });
+  registerEndpointRoutes(app, { db, syncEvents, authenticate, logRefs });
+  registerSyncRoutes(app, { db, syncEvents, authenticate, config, logRefs });
+  registerAttachmentRoutes(app, { db, config, authenticate, logRefs });
+  registerAdminRoutes(app, { db, config, syncEvents, requireAdmin, logRefs });
+  registerHistoryRoutes(app, { db, config, authenticate, logRefs });
 
-    const rawToken = request.cookies[sessionCookie];
-    const currentTokenHash = rawToken ? hashToken(rawToken) : "";
-    const replacementRecovery = body.replacementRecoveryAuthSecret
-      ? hashOpaqueSecret(body.replacementRecoveryAuthSecret)
-      : { salt: row.recovery_auth_salt, hash: row.recovery_auth_hash };
-    try {
-      db.transaction(() => {
-        if (
-          db.prepare("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND id <> ?").get(body.username, user.id)
-          || db.prepare("SELECT 1 FROM account_setups WHERE username = ? COLLATE NOCASE").get(body.username)
-        ) throw new Error("USERNAME_UNAVAILABLE");
-        db.prepare(`
-          UPDATE users SET username = ?, envelope_version = ?, envelope_context = ?,
-            wrapped_vault_key = ?, wrapped_vault_nonce = ?, recovery_wrapped_vault_key = ?,
-            recovery_wrapped_vault_nonce = ?, recovery_auth_salt = ?, recovery_auth_hash = ?
-          WHERE id = ?
-        `).run(
-          body.username, body.envelopeVersion, body.envelopeContext,
-          body.wrappedVaultKey, body.wrappedVaultNonce,
-          body.recoveryWrappedVaultKey, body.recoveryWrappedVaultNonce,
-          replacementRecovery.salt, replacementRecovery.hash, user.id
-        );
-        const now = new Date().toISOString();
-        db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL")
-          .run(now, user.id, currentTokenHash);
-        db.prepare("UPDATE trusted_endpoints SET remembered = 0, revoked_at = ? WHERE user_id = ? AND endpoint_id <> ? AND revoked_at IS NULL")
-          .run(now, user.id, request.sessionContext!.endpointId);
-      })();
-    } catch (error) {
-      if (error instanceof Error && (error.message === "USERNAME_UNAVAILABLE" || error.message.includes("UNIQUE constraint failed: users.username"))) {
-        return reply.code(409).send({ error: "Username is unavailable" });
-      }
-      throw error;
-    }
-    syncEvents.closeUser(user.id, request.sessionContext!.id);
-    logEvent(request.log, "info", "account.username_changed", {
-      actorRef: logRefs.create("user", user.id),
-      recoveryKeyReplaced: Boolean(body.replacementRecoveryAuthSecret)
-    });
-    return { user: { ...user, username: body.username } };
-  }
-);
+  await registerWebRoutes(app);
 
-app.patch("/api/account/profile", { preHandler: authenticate }, async (request, reply) => {
-  const parsed = z.object({ displayName: z.string().trim().min(1).max(80) }).safeParse(request.body);
-  if (!parsed.success) return reply.code(400).send({ error: "Invalid profile" });
-  const user = request.sessionUser as SessionUser;
-  db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(parsed.data.displayName, user.id);
-  return { user: { ...user, displayName: parsed.data.displayName } };
-});
+  const maintenance = options.maintenance === false
+    ? null
+    : startMaintenanceJobs(db, syncEvents, app.log);
 
-registerProfileAssetRoutes(app, { db, config, authenticate });
+  app.addHook("onClose", async () => {
+    maintenance?.stop();
+    syncEvents.closeAll();
+    if (ownsDatabase) db.close();
+  });
 
-app.get("/api/account/trash-retention", { preHandler: authenticate }, async (request) => {
-  const user = request.sessionUser as SessionUser;
-  const row = db.prepare("SELECT trash_retention_days FROM users WHERE id = ?").get(user.id) as { trash_retention_days: number | null };
-  return { days: row.trash_retention_days };
-});
-
-app.patch("/api/account/trash-retention", { preHandler: authenticate }, async (request, reply) => {
-  const parsed = z.object({ days: z.number().int().min(1).max(3650).nullable() }).safeParse(request.body);
-  if (!parsed.success) return reply.code(400).send({ error: "Invalid trash retention" });
-  const user = request.sessionUser as SessionUser;
-  db.prepare("UPDATE users SET trash_retention_days = ? WHERE id = ?").run(parsed.data.days, user.id);
-  return { days: parsed.data.days };
-});
-
-registerApplicationRoutes(app, { db, syncEvents, authenticate, config, logRefs });
-registerEndpointRoutes(app, { db, syncEvents, authenticate, logRefs });
-registerSyncRoutes(app, { db, syncEvents, authenticate, config, logRefs });
-registerAttachmentRoutes(app, { db, config, authenticate, logRefs });
-registerAdminRoutes(app, { db, config, syncEvents, requireAdmin, logRefs });
-registerHistoryRoutes(app, { db, config, authenticate, logRefs });
-
-await registerWebRoutes(app);
-
-const maintenance = options.maintenance === false
-  ? null
-  : startMaintenanceJobs(db, syncEvents, app.log);
-
-app.addHook("onClose", async () => {
-  maintenance?.stop();
-  syncEvents.closeAll();
-  if (ownsDatabase) db.close();
-});
-
-return app;
+  return app;
 }

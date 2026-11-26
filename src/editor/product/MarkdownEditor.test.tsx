@@ -1,8 +1,8 @@
-import { act, useState } from "react";
+import { act, createRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { MarkdownEditor } from "./MarkdownEditor";
+import { MarkdownEditor, type MarkdownEditorHandle } from "./MarkdownEditor";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
@@ -56,4 +56,20 @@ it("keeps a new note's native quote input unescaped through controlled save upda
   await nativeInput("quoted");
   expect(live.querySelector("blockquote p")?.textContent).toBe("quoted");
   expect(changed).toHaveBeenLastCalledWith("> quoted", "a");
+});
+
+it("inserts an image file at the current cursor bookmark via the imperative handle", async () => {
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const ref = createRef<MarkdownEditorHandle>();
+  const changed = vi.fn();
+  const onImageInsert = vi.fn(async () => "![pic](webmd-attachment:11111111-1111-4111-8111-111111111111)");
+  await act(async () => root!.render(<I18nProvider>
+    <MarkdownEditor ref={ref} documentKey="a" markdown="Hello world" mode="source" onChange={changed} onImageInsert={onImageInsert} />
+  </I18nProvider>));
+  const source = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  source.setSelectionRange(6, 6);
+  const file = new File([new Uint8Array([1, 2, 3])], "pic.png", { type: "image/png" });
+  await act(async () => { await ref.current?.insertImageFile(file); });
+  expect(onImageInsert).toHaveBeenCalledWith(file);
+  expect(changed).toHaveBeenLastCalledWith("Hello ![pic](webmd-attachment:11111111-1111-4111-8111-111111111111)world", "a");
 });

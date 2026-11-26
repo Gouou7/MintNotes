@@ -119,7 +119,7 @@ describe("SettingsPanel", () => {
     expect(container.textContent).toContain("语言");
     expect(container.textContent).not.toContain("文件排序");
     expect(container.textContent).not.toContain("恢复两侧栏");
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "账户").click());
     expect(container.querySelector(".security-settings")?.firstElementChild?.classList.contains("profile-summary")).toBe(true);
     expect(container.querySelector(".profile-summary")?.textContent).toContain("Administrator@admin");
     expect(container.textContent).not.toContain("上传头像");
@@ -146,22 +146,20 @@ describe("SettingsPanel", () => {
     expect(onPreferences).toHaveBeenCalledWith(expect.objectContaining({ wrapCodeBlocks: false }));
   });
 
-  it("offers seven font sizes with localized small, default and large labels", async () => {
+  it("offers font size stepper controls within the supported range", async () => {
     const onPreferences = vi.fn();
     const container = await renderSettings(admin, vi.fn(), onPreferences);
-    const select = container.querySelector<HTMLElement>(".font-size-setting [role=combobox]")!;
-    expect((await openSelect(select)).map(option => option.textContent)).toEqual(["11（小）", "12", "13", "14（默认）", "15", "16", "17（大）"]);
-    expect(select.textContent).toBe("14（默认）");
-    expect(container.querySelector(".font-size-reset")).toBeNull();
-    for (const [size, label] of [[11, "11（小）"], [17, "17（大）"]] as const) {
-      await chooseSelect(select, label);
-      expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: size }));
-    }
+    const stepper = container.querySelector<HTMLElement>(".font-size-stepper")!;
+    expect(stepper.querySelector(".font-size-value")?.textContent).toBe("14px");
+    await act(async () => stepper.querySelector<HTMLButtonElement>("button[aria-label='减小字号']")!.click());
+    expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 13 }));
+    await act(async () => stepper.querySelector<HTMLButtonElement>("button[aria-label='增大字号']")!.click());
+    expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 15 }));
   });
 
   it("keeps explicit avatar actions inside the profile editor", async () => {
     const container = await renderSettings(admin, vi.fn(), vi.fn(), vi.fn(), vi.fn(), null, vi.fn(), "blob:avatar");
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "账户").click());
     expect(container.textContent).not.toContain("更换头像");
     expect(container.textContent).not.toContain("移除头像");
     await act(async () => button(container, "编辑资料").click());
@@ -175,7 +173,7 @@ describe("SettingsPanel", () => {
     const language = container.querySelector<HTMLElement>("[role=combobox][aria-label='界面语言']")!;
     await chooseSelect(language, "繁體中文");
     expect(onPreferences).toHaveBeenCalledWith(expect.objectContaining({ language: "zh-TW" }));
-    expect(container.textContent).toContain("使用者與安全");
+    expect(container.textContent).toContain("裝置與連線");
     expect(localStorage.getItem("webmd-notes-language")).toBe("zh-TW");
   });
 
@@ -183,7 +181,7 @@ describe("SettingsPanel", () => {
     const onDisplayName = vi.fn();
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify, vi.fn(), vi.fn(), vi.fn(), null, onDisplayName);
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "账户").click());
     vi.mocked(api).mockImplementation(async (path, init) => {
       if (path === "/api/account/profile") return { user: { ...admin, displayName: JSON.parse(String(init?.body)).displayName } } as never;
       return {} as never;
@@ -205,7 +203,7 @@ describe("SettingsPanel", () => {
     const onUsername = vi.fn();
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify, vi.fn(), vi.fn(), onUsername);
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "账户").click());
     vi.mocked(api).mockImplementation(async (path) => {
       if (String(path).startsWith("/api/auth/parameters/")) return {
         kdfSalt: "salt",
@@ -257,7 +255,7 @@ describe("SettingsPanel", () => {
     const onUsername = vi.fn();
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify, vi.fn(), vi.fn(), onUsername);
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "账户").click());
     vi.mocked(api).mockImplementation(async (path) => {
       if (String(path).startsWith("/api/auth/parameters/")) return {
         kdfSalt: "salt",
@@ -307,7 +305,7 @@ describe("SettingsPanel", () => {
 
   it("keeps deleted folders collapsed, reveals matching paths, and auto-saves retention", async () => {
     const container = await renderSettings();
-    await act(async () => button(container, "笔记和存储").click());
+    await act(async () => button(container, "历史与回收站").click());
     expect(container.textContent).toContain("回收站内容将在保留期满后永久删除。");
     expect(container.textContent).toContain("顶层 1 项，共 2 项");
     expect(container.textContent).toContain("包含 1 项");
@@ -339,7 +337,7 @@ describe("SettingsPanel", () => {
   it("keeps About last and hides administration for ordinary users", async () => {
     const container = await renderSettings({ ...admin, role: "user" });
     expect([...container.querySelectorAll(".settings-tabs button")].map(entry => entry.textContent?.trim()))
-      .toEqual(["通用", "用户和安全", "笔记和存储", "关于"]);
+      .toEqual(["通用", "账户", "设备与连接", "同步与存储", "历史与回收站", "导入导出", "关于"]);
     expect(container.querySelector(".admin-tab")).toBeNull();
   });
 
@@ -347,13 +345,13 @@ describe("SettingsPanel", () => {
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify);
     const tabs = [...container.querySelectorAll(".settings-tabs button")];
-    expect(tabs.map((entry) => entry.textContent?.trim())).toEqual(["通用", "用户和安全", "笔记和存储", "管理员设置", "关于"]);
-    expect(tabs.slice(0, 6).every((entry) => Boolean(entry.querySelector("svg")))).toBe(true);
-    await act(async () => button(container, "用户和安全").click());
+    expect(tabs.map((entry) => entry.textContent?.trim())).toEqual(["通用", "账户", "设备与连接", "同步与存储", "历史与回收站", "导入导出", "管理员设置", "关于"]);
+    expect(tabs.every((entry) => Boolean(entry.querySelector("svg")))).toBe(true);
+    await act(async () => button(container, "设备与连接").click());
     expect(container.textContent).toContain("当前设备登录满 24 小时后，可让其他设备退出登录。");
     expect(container.textContent).toContain("已退出登录或已过期的设备记录将在 30 天后自动移除");
     const headings = [...container.querySelectorAll(".settings-group > h3")].map((entry) => entry.textContent?.trim());
-    expect(headings).toEqual(["账户凭据", "本机安全", "登录设备", "应用连接"]);
+    expect(headings).toEqual(["本机安全", "登录设备", "应用连接"]);
     const deviceSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机安全")!;
     expect([...deviceSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["本机 PIN", "自动锁定时间"]);
     const lockControl = deviceSection.querySelector<HTMLElement>("[role=combobox]")!;
@@ -380,7 +378,6 @@ describe("SettingsPanel", () => {
     expect(container.textContent).not.toContain("本机 PIN 与自动锁定");
     expect(container.textContent).not.toContain("保存自动锁定设置");
     expect(container.textContent).toContain("设置本机 PIN 后，打开此设备上已记住的账户时需解锁。");
-    expect(container.textContent).toContain("重置恢复密钥");
   });
 
   it("opens action-specific dialogs to set, change, and remove the device PIN", async () => {
@@ -403,7 +400,7 @@ describe("SettingsPanel", () => {
     vi.mocked(getDeviceUnlock).mockResolvedValue(undefined);
 
     const unconfigured = await renderSettings();
-    await act(async () => button(unconfigured, "用户和安全").click());
+    await act(async () => button(unconfigured, "设备与连接").click());
     await act(async () => button(unconfigured, "设置 PIN").click());
     let dialog = unconfigured.querySelector(".pin-change-dialog")!;
     let inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
@@ -414,7 +411,7 @@ describe("SettingsPanel", () => {
     expect(unconfigured.querySelector(".pin-change-dialog")).toBeNull();
 
     const configured = await renderSettings(admin, vi.fn(), vi.fn(), vi.fn(), vi.fn(), { version: 3, protection: "pin", autoLockMinutes: 5 } as never);
-    await act(async () => button(configured, "用户和安全").click());
+    await act(async () => button(configured, "设备与连接").click());
     expect(configured.querySelector("input[placeholder='至少 4 个字符']")).toBeNull();
     await act(async () => button(configured, "更改 PIN").click());
     dialog = configured.querySelector(".pin-change-dialog")!;
@@ -464,7 +461,7 @@ describe("SettingsPanel", () => {
       recoveryCode: "new-recovery-code"
     });
 
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "账户").click());
     expect(container.querySelector(".account-credential-dialog")).toBeNull();
     expect(container.querySelector("input[type='password']")).toBeNull();
 
@@ -500,7 +497,7 @@ describe("SettingsPanel", () => {
 
   it("uses an accessible sliding switch for automatic note history", async () => {
     const container = await renderSettings();
-    await act(async () => button(container, "笔记和存储").click());
+    await act(async () => button(container, "历史与回收站").click());
     const toggle = container.querySelector("[role='switch'][aria-label='自动保存历史']") as HTMLInputElement;
     expect(toggle).toBeTruthy();
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -509,7 +506,7 @@ describe("SettingsPanel", () => {
 
   it("lets the user remove only the separate history budget", async () => {
     const container = await renderSettings();
-    await act(async () => button(container, "笔记和存储").click());
+    await act(async () => button(container, "历史与回收站").click());
     const mode = container.querySelector<HTMLElement>(".history-budget [role=combobox]")!;
     await chooseSelect(mode, "不限");
     expect(container.querySelector(".history-budget button:not([role=combobox])")).toBeNull();
@@ -539,10 +536,10 @@ describe("SettingsPanel", () => {
     expect(container.textContent).not.toContain("创建待激活用户");
     expect(button(container, "禁用").querySelector(".lucide-user-round-x")).toBeTruthy();
     expect(button(container, "删除").querySelector(".lucide-trash-2")).toBeTruthy();
-    await act(async () => button(container, "笔记和存储").click());
+    await act(async () => button(container, "导入导出").click());
     expect(container.querySelector(".storage-migration")?.previousElementSibling?.textContent).toBe("笔记迁移");
+    await act(async () => button(container, "同步与存储").click());
     const headings = [...container.querySelectorAll(".note-storage-settings h3")].map((node) => node.textContent);
-    expect(headings.filter((text) => ["笔记历史", "回收站", "笔记迁移", "存储用量"].includes(text ?? ""))).toEqual(["笔记历史", "回收站", "笔记迁移", "存储用量"]);
     expect(headings.at(-1)).toBe("存储用量");
     expect(container.textContent).not.toContain("可移植数据");
     expect(container.textContent).not.toContain("密文快照");
@@ -553,7 +550,7 @@ describe("SettingsPanel", () => {
   it("defaults to on-demand note sync when no mode has been saved", async () => {
     const onPreferences = vi.fn();
     const container = await renderSettings(admin, vi.fn(), onPreferences);
-    await act(async () => button(container, "笔记和存储").click());
+    await act(async () => button(container, "同步与存储").click());
     expect([...container.querySelectorAll(".note-storage-settings h3")].map((heading) => heading.textContent)).toContain("笔记同步");
     const mode = [...container.querySelectorAll<HTMLElement>('[role="combobox"]')].find((control) => control.textContent === "仅需要时同步");
     expect(mode).toBeDefined();
@@ -591,7 +588,7 @@ describe("SettingsPanel", () => {
     const logoutSection = container.querySelector(".settings-logout-section");
     expect(logoutSection?.parentElement).toBe(container.querySelector(".settings-layout"));
     expect(container.querySelector(".settings-content .settings-logout-section")).toBeNull();
-    for (const label of ["用户和安全", "笔记和存储", "关于", "通用"]) {
+    for (const label of ["账户", "设备与连接", "同步与存储", "历史与回收站", "导入导出", "关于", "通用"]) {
       await act(async () => button(container, label).click());
       expect(container.querySelector(".settings-logout-section")).toBe(logoutSection);
     }
@@ -624,7 +621,7 @@ describe("SettingsPanel", () => {
   it("routes device sign-out feedback through the shared toast callback", async () => {
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify);
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "设备与连接").click());
     await act(async () => { await Promise.resolve(); });
     const signOutButton = button(container, "让设备退出登录");
     expect(signOutButton.classList).toContain("session-revoke");
@@ -660,7 +657,7 @@ describe("SettingsPanel", () => {
       } as never;
       return {} as never;
     });
-    await act(async () => button(container, "用户和安全").click());
+    await act(async () => button(container, "设备与连接").click());
     await act(async () => { await Promise.resolve(); });
     expect(container.textContent).not.toContain("可在 2026");
     const removeButton = button(container, "移除");

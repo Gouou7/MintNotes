@@ -26,7 +26,12 @@ interface Props {
   emptyHint?: string;
   wrapCodeBlocks?: boolean;
 }
-export interface MarkdownEditorHandle { focus(): void; getSelectionOffset(): number; setSelectionOffset(offset: number): void }
+export interface MarkdownEditorHandle {
+  focus(): void;
+  getSelectionOffset(): number;
+  setSelectionOffset(offset: number): void;
+  insertImageFile(file: File): Promise<boolean>;
+}
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(function MarkdownEditor(props, ref) {
   const { t } = useI18n();
@@ -34,8 +39,31 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(function M
   const host = useRef<HTMLDivElement>(null), editor = useRef<Editor | null>(null);
   const identity = useRef(props.documentKey ?? "note"), shown = useRef(props.markdown);
   const [displayMode, setDisplayMode] = useState(props.mode);
+  const displayModeRef = useRef(displayMode); displayModeRef.current = displayMode;
   useImageReconnectRetry(host);
-  useImperativeHandle(ref, () => ({ focus: () => editor.current?.focus(), getSelectionOffset: () => editor.current?.getSelectionOffset() ?? 0, setSelectionOffset: offset => editor.current?.setSelectionOffset(offset) }), []);
+  const insertImageFile = async (file: File, point?: { clientX: number; clientY: number }) => {
+    const instance = editor.current;
+    const { onImageInsert, readOnly } = current.current;
+    const activeMode = displayModeRef.current;
+    if (!onImageInsert || !instance || readOnly || activeMode === "reading") return false;
+    const bookmark = point && activeMode !== "source"
+      ? instance.createInsertionBookmarkAtPoint(point.clientX, point.clientY)
+      : instance.createInsertionBookmark();
+    const key = identity.current;
+    try {
+      const text = await onImageInsert(file);
+      if (text !== null && (editor.current !== instance || identity.current !== key || !bookmark.insert(text))) {
+        current.current.onInsertionCancelled?.();
+      }
+      return text !== null;
+    } finally { bookmark.dispose(); }
+  };
+  useImperativeHandle(ref, () => ({
+    focus: () => editor.current?.focus(),
+    getSelectionOffset: () => editor.current?.getSelectionOffset() ?? 0,
+    setSelectionOffset: offset => editor.current?.setSelectionOffset(offset),
+    insertImageFile: (file: File) => insertImageFile(file)
+  }), []);
   useEffect(() => {
     if (!host.current) return;
     const instance = createMintEditor(host.current, {
@@ -65,12 +93,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(function M
     const file = imageFileFromTransfer(transfer), instance = editor.current;
     if (!file || !props.onImageInsert || !instance || props.readOnly || displayMode === "reading") return;
     event.preventDefault(); event.stopPropagation();
-    const bookmark = "clientX" in event && displayMode !== "source" ? instance.createInsertionBookmarkAtPoint(event.clientX, event.clientY) : instance.createInsertionBookmark();
-    const key = identity.current;
-    try {
-      const text = await props.onImageInsert(file);
-      if (text !== null && (editor.current !== instance || identity.current !== key || !bookmark.insert(text))) current.current.onInsertionCancelled?.();
-    } finally { bookmark.dispose(); }
+    await insertImageFile(file, "clientX" in event ? { clientX: event.clientX, clientY: event.clientY } : undefined);
   };
   const frontmatter = parseFrontmatter(props.markdown);
   return <div className={`live-editor-document mode-${displayMode}${displayMode === "reading" ? " reading-editor" : ""}${props.wrapCodeBlocks !== false ? " wrap-code-blocks" : ""}`}>

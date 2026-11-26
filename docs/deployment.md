@@ -37,6 +37,8 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，SQLite 数据保�
 
 Compose 默认仅在主机的 `127.0.0.1:8787` 监听。主机健康检查地址为 `http://127.0.0.1:8787/api/health`，预期返回 `{"ok":true}`。按[反向代理与日志](#反向代理与日志)配置 HTTPS 域名和证书后访问应用；健康检查的 HTTP 地址不作为生产登录入口。
 
+首次打开站点时创建管理员账户并保存恢复密钥。公开注册通常保持关闭；其他用户使用管理员生成的 72 小时一次性激活码。
+
 ## pnpm 部署
 
 pnpm 部署直接在主机上构建并运行 Node.js 服务，不使用容器。需要 [`.nvmrc`](../.nvmrc) 指定的 Node.js 24 LTS、`package.json#packageManager` 指定的 pnpm 版本，以及编译 `better-sqlite3` 时可能用到的 Python 3、Make 和 C/C++ 编译器。应使用独立的非 root 服务账户，并固定部署目录。
@@ -45,18 +47,7 @@ Windows、macOS、CI 和 Docker 统一使用 `.nvmrc` 记录的完整 Node.js �
 
 各操作系统及 CPU 架构应分别安装依赖，不要复制或同步 `node_modules`。切换 Node.js 版本后，在停止开发服务的情况下重新安装依赖，并确认 `better-sqlite3` 等原生模块与当前运行环境匹配。保留 `pnpm-lock.yaml`，不要通过删除锁文件处理原生模块错误。
 
-仓库通过 `.gitattributes` 固定编辑器上游快照和补丁文件使用 LF 换行。若旧的 Windows 检出目录报 `Original upstream file changed`，先用 `git status --short -- src/editor/typora-web src/editor/patches` 确认这两个目录没有未提交修改，再在 PowerShell 中刷新检出文件：
-
-```powershell
-git -c core.quotepath=false ls-files -- src/editor/typora-web src/editor/patches | ForEach-Object {
-  (Get-Item -LiteralPath $_).LastWriteTime = Get-Date
-  git checkout-index --force -- $_
-}
-git add --renormalize -- src/editor/typora-web src/editor/patches
-pnpm prepare:editor
-```
-
-不要跳过校验或修改上游校验清单。
+仓库通过 `.gitattributes` 固定编辑器上游快照和补丁文件使用 LF 换行；若旧的 Windows 检出目录报 `Original upstream file changed`，按[开发指南](development.md#windows-检出报-original-upstream-file-changed)刷新检出文件，不要跳过校验或修改上游校验清单。
 
 仓库使用 `pnpm-lock.yaml` 锁定依赖。可通过 Corepack 启用项目指定的 pnpm 版本，不要改用其他包管理器安装依赖。
 
@@ -122,7 +113,7 @@ Docker 部署在 `.env` 中填写 Compose 已声明的变量；pnpm 部署通过
 
 本地运行 `pnpm dev` 时，可在同一终端的 `[api]` 输出中查看启动阶段和错误。需要更多细节时，在启动前将当前终端的 `LOG_LEVEL` 环境变量设为 `debug`。
 
-#### Docker 日志为空或启动失败
+### Docker 日志为空或启动失败
 
 1. 在部署所用的 Compose 目录运行 `docker compose ps -a notes`。若没有容器，先核对 Compose 项目与 Docker context，并查看启动命令的错误输出。
 2. 运行 `docker compose logs --timestamps --tail=100 notes` 查看历史日志。追加 `-f` 可继续等待新日志。健康探针成功时不会追加日志。
@@ -136,9 +127,7 @@ Docker 部署在 `.env` 中填写 Compose 已声明的变量；pnpm 部署通过
 
 若报 `STORAGE_IN_USE_STOP_SERVICE_FIRST` 或 `STORAGE_LOCK_INVALID`，先运行 `docker compose stop notes`，确认没有其他容器、宿主机进程或维护任务使用同一数据目录。确认 `.mint-notes.lock` 是旧进程留下的文件后，可在停机状态改名归档，再启动服务。保留数据库、WAL 与备份。
 
-pnpm 部署应由进程管理器收集和轮转 stdout／stderr。Compose默认每份10MiB、保留3份；pnpm部署的日志由进程管理器或主机轮转。允许记录的内容与运维责任见[系统设计](system-design.md#日志与运维责任)。
-
-首次打开站点创建管理员并保存恢复密钥。公开注册通常保持关闭；其他用户使用管理员生成的 72 小时一次性激活码。
+Compose 默认日志轮转为每份 10 MiB、保留 3 份；pnpm 部署应由进程管理器或主机收集和轮转 stdout／stderr。允许记录的内容与运维责任见[系统设计](system-design.md#日志与运维责任)。
 
 ## 备份
 
@@ -170,6 +159,8 @@ pnpm storage:maintenance backup-retention --backup-dir /data/backups --adopt --a
 
 ## 恢复与升级
 
+### 通用恢复与升级流程
+
 先在隔离环境演练：停止服务，将已校验备份作为 `/data/notes.sqlite` 放入空数据目录，启动后验证健康检查、多个账户登录、恢复密钥重置、同步、附件、历史、管理员隔离与新备份。只打开数据库或通过健康检查不代表数据可恢复。
 
 替换生产数据前先做最后一次在线备份并停止服务；完成验证前保留旧数据。停机后使用恢复命令，先预览路径再执行：
@@ -185,7 +176,9 @@ pnpm storage:maintenance restore --data-dir /data --source /data/backups/mint-no
 
 iOS 上的主屏幕应用可能保留安装时的状态栏配置，刷新或更新 Service Worker 不一定能改变它。需要重新添加主屏幕应用时，先确认所有更改与附件已同步并导出备份，再从 Safari 打开更新后的站点执行操作；不要在有未同步内容时移除应用或清除站点数据。客户端在这部分的行为约束见[系统设计](system-design.md#布局滚动与焦点)。
 
-当前版本支持schema v2 至 v6 到 v7的保留数据迁移，继续使用浏览器数据库`webmd-notes-v2`，内部版本为10。通用应用缓存为v4。服务端在首次DDL前创建并验证`backups/pre-schema7.sqlite`及摘要，随后在同一事务中迁移，最后更新版本号。原密文、旧正文修订、历史、密钥及待同步内容保留，不批量重加密。校验或迁移失败终止启动，原库和备份保留。固定备份不会覆盖，重试前先保全该备份。v2之前的数据库继续按旧部署导出迁移，不自动删除。
+### 版本升级说明
+
+当前版本支持 schema v2 至 v6 到 v7 的保留数据迁移，继续使用浏览器数据库 `webmd-notes-v2`，内部版本为 10。通用应用缓存为 v4。服务端在首次 DDL 前创建并验证 `backups/pre-schema7.sqlite` 及摘要，随后在同一事务中迁移，最后更新版本号。原密文、旧正文修订、历史、密钥及待同步内容保留，不批量重加密。校验或迁移失败终止启动，原库和备份保留。固定备份不会覆盖，重试前先保全该备份。v2 之前的数据库继续按旧部署导出迁移，不自动删除。
 
 服务端与 PWA 前端一起升级。旧客户端需刷新后继续使用在线功能。升级会结束旧版在线会话。已验证的本机缓存仍可离线解锁，首次建立新版设备恢复授权时，请联网用主密码登录并选择记住设备。回退前保留浏览器待同步记录及升级后的数据库。
 

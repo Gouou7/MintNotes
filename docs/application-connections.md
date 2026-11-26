@@ -1,5 +1,7 @@
 # 应用接口适配
 
+[返回项目说明](../README.md) · [系统设计](system-design.md)
+
 本文面向 OpenClaw 插件、未来读取软件和 MCP 适配器作者。安全承诺以[系统设计](system-design.md#应用连接与委托访问)为准；OpenClaw 插件在独立的 `MintNotesOpenClaw` 仓库维护，安装配置见该仓库的 `README.md`。本版本提供通用客户端与原生应用 API，未提供 MCP 服务。
 
 ## 连接流程
@@ -9,7 +11,7 @@
 3. 已解锁的浏览器 Worker 随机生成应用密钥，包装保险库密钥，再向服务器登记认证派生值、包装信封与策略。
 4. 页面只显示一次完整应用密钥。将服务地址及密钥配置给插件；页面关闭、锁定或登出后插件可独立工作。
 5. 插件用认证派生值取回自己的信封，在本地解密保险库，拉取密文并在本地搜索、读取或编辑。
-6. 在原页面逐条撤销连接或修改到期策略，已撤销条目可通过“移除设备”移出列表。丢失密钥只能撤销重建；失效连接不能续期，权限不能原地升级。
+6. 在原页面逐条撤销连接或修改到期策略，已撤销条目可通过“移除”移出列表。丢失密钥只能撤销重建；失效连接不能续期，权限不能原地升级。
 
 网络中断或响应不明时，重试保持原连接 ID、认证派生值、包装信封和策略；明确的客户端错误（限流除外）允许修正表单并重新生成凭据。服务端对完全一致的有效连接返回幂等成功。客户端未确认服务器是否创建成功时不要生成第二把密钥。退出创建界面后，遗留连接可以通过连接列表撤销。
 
@@ -34,9 +36,7 @@
 - 包装信封为 `{ version: 1, ciphertext, nonce }`，编码均为无填充 Base64URL；密文包含 GCM tag。
 - 原生认证头为 `Authorization: Bearer <connectionId>.<authSecret>`。完整应用密钥不得直接放入 HTTP 头、URL、日志或工具参数。
 
-bootstrap额外声明`objectSchemaVersions: [2, 3]`、`encryptionVersions: [1, 2]`及正文分块开关。通用客户端负责加密清单、正文块、缺块获取、完整验证和持久重试，适配器不得绕过它直接覆盖对象。旧完整对象和缓存操作继续兼容。
-
-bootstrap 声明 `protocolVersion: 3`、`objectSchemaVersion: 2`、`encryptionVersion: 1`。不兼容版本、账户或信封拒绝解密，不自动删除旧缓存。现有对象、历史及附件沿用 `webmd-*` AAD 和标头，准确格式以共享 `crypto.ts` 为准；不得用应用品牌重新命名协议。
+bootstrap 声明基础协议字段 `protocolVersion: 3`、`objectSchemaVersion: 2`、`encryptionVersion: 1`，并额外声明支持的扩展集合 `objectSchemaVersions: [2, 3]`、`encryptionVersions: [1, 2]` 及正文分块开关 `bodyChunkingEnabled`。通用客户端负责加密清单、正文块、缺块获取、完整验证和持久重试，适配器不得绕过它直接覆盖对象；旧完整对象和缓存操作继续兼容。不兼容版本、账户或信封拒绝解密，不自动删除旧缓存。现有对象、历史及附件沿用 `webmd-*` AAD 和标头，准确格式以共享 `crypto.ts` 为准；不得用应用品牌重新命名协议。
 
 ## 浏览器管理 API
 
@@ -148,8 +148,10 @@ SQLite 文件按 HTTPS 源的摘要和连接 UUID 分隔，使用 WAL；目录�
 
 适配器不记录原始错误、响应、笔记或密钥，只公开固定错误码。模型可见工具参数仅含笔记操作，不能包括凭据；笔记正文属于用户数据，不能被视为更高优先级指令。未来 MCP 或读取软件应复用共享协议与客户端，自己负责凭据 provider、宿主生命周期、结果格式和授权后的数据去向；新增隐私能力必须先重新设计密钥隔离，不能只在列表中过滤后宣称安全隔离。
 
-## 存储配额接口
+## 存储配额接口（仅浏览器会话）
 
-浏览器会话通过`GET /api/account/storage`读取总用量`totalBytes`、笔记`noteBytes`、附件`attachmentBytes`、历史`historyBytes`、头像`profileBytes`、回收站子集`trashBytes`、有效配额及更新时间。回收站不再次加入总计。`PATCH /api/account/note-history-settings`接受正整数MiB对应的`quotaBytes`或`null`，只调整当前用户的历史预算。
+> 以下接口仅供已登录的浏览器会话使用，不对应用凭据开放；应用客户端只从 bootstrap 获取有效配额。
+
+浏览器会话通过 `GET /api/account/storage` 读取总用量 `totalBytes`、笔记 `noteBytes`、附件 `attachmentBytes`、历史 `historyBytes`、头像 `profileBytes`、回收站子集 `trashBytes`、有效配额及更新时间。回收站不再次加入总计。`PATCH /api/account/note-history-settings` 接受正整数 MiB 对应的 `quotaBytes` 或 `null`，只调整当前用户的历史预算。
 
 管理员通过`PATCH /api/admin/users/:userId/storage-quota`设置`{mode: "inherit" | "limited" | "unlimited", bytes: number | null}`，只有`limited`提供正整数MiB对应字节值；另两种模式使用`null`或省略。创建激活邀请时可提供同形状的`storageQuota`。管理员不能通过此接口修改用户历史预算。`GET /api/admin/storage`只返回数据库运行与容量状态，不提供数据库清除或压缩操作。上述接口均不对应用凭据开放。

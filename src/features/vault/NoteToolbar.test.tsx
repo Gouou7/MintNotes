@@ -33,7 +33,7 @@ describe("note toolbar", () => {
   it("orders image, protection, read-only and source actions and toggles them independently", async () => {
     const { host, button, onToggleSource, onToggleReadOnly } = await setup({ sourceMode: true, readOnly: true });
     expect([...host.querySelectorAll<HTMLButtonElement>('.mode-switch button, .note-lock-toggle, button[aria-label="Add image attachment"]')].map(button => button.getAttribute("aria-label")))
-      .toEqual(["Add image attachment", "Lock note", "Read-only", "Source"]);
+      .toEqual(["Add image attachment", "Protect note", "Read-only", "Source"]);
     expect(button("Read-only").getAttribute("aria-pressed")).toBe("true");
     expect(button("Source").getAttribute("aria-pressed")).toBe("true");
     expect(button("Add image attachment").disabled).toBe(true);
@@ -42,8 +42,8 @@ describe("note toolbar", () => {
   });
   it("allows protected source switching while read-only stays pressed and disabled", async () => {
     const { button, onToggleSource, onToggleReadOnly } = await setup({ locked: true, readOnly: true, sourceMode: true });
-    expect(button("Unlock note").getAttribute("aria-pressed")).toBe("true");
-    expect(button("Unlock note").disabled).toBe(false);
+    expect(button("Unprotect note").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Unprotect note").disabled).toBe(false);
     expect(button("Read-only").getAttribute("aria-pressed")).toBe("true");
     expect(button("Read-only").disabled).toBe(true);
     expect(button("Source").disabled).toBe(false);

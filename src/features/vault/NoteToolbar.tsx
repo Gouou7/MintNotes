@@ -1,19 +1,23 @@
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ChangeEvent, FocusEvent, KeyboardEvent, RefObject } from "react";
 import {
   CodeXml,
-  FileLock2,
+  FileText,
   ImagePlus,
   PanelLeftOpen,
   PanelRightOpen,
   PencilOff,
-  Sparkles
+  ShieldCheck,
+  Sparkles,
+  SquarePen,
+  Upload
 } from "lucide-react";
 import { AppIcon } from "../../components/AppIcon";
 import { useI18n } from "../../i18n";
+import type { OpenDocument } from "../../types";
 
 interface NoteToolbarProps {
   titleInput: RefObject<HTMLInputElement | null>;
@@ -89,7 +93,7 @@ export function NoteToolbar({
       title={locked ? t("app.unlockNote") : t("app.lockNote")}
       aria-label={locked ? t("app.unlockNote") : t("app.lockNote")}
       aria-pressed={active && locked}
-    ><AppIcon icon={FileLock2} /></Button>
+    ><AppIcon icon={ShieldCheck} /></Button>
     <ToggleGroup multiple className="mode-switch" aria-label={t("app.editorMode")}
       value={active ? [...(readOnly ? ["reading"] : []), ...(sourceMode ? ["source"] : [])] : []}
       onValueChange={(values) => {
@@ -103,12 +107,42 @@ export function NoteToolbar({
   </header>;
 }
 
-export function EmptyEditor() {
+interface EmptyEditorProps {
+  onCreateNote?: () => void;
+  onImport?: () => void;
+  recentNotes?: OpenDocument[];
+  onSelectNote?: (objectId: string) => void;
+}
+
+export function EmptyEditor({ onCreateNote, onImport, recentNotes, onSelectNote }: EmptyEditorProps = {}) {
   const { t } = useI18n();
+  const hasActions = Boolean(onCreateNote || onImport);
+  const hasRecent = Boolean(recentNotes && recentNotes.length > 0 && onSelectNote);
+
   return <Empty className="empty-editor">
     <EmptyHeader>
       <EmptyMedia className="empty-icon"><AppIcon icon={Sparkles} size={34} /></EmptyMedia>
       <h2 className="empty-editor-title">{t("app.emptyTitle")}</h2>
+      {hasActions && !hasRecent && <p className="empty-editor-guidance">{t("app.emptyGuidance")}</p>}
     </EmptyHeader>
+    {hasActions && (
+      <div className="empty-editor-actions">
+        {onCreateNote && <Button type="button" onClick={onCreateNote}><AppIcon icon={SquarePen} data-icon="inline-start" />{t("app.newNote")}</Button>}
+        {onImport && <Button type="button" variant="secondary" onClick={onImport}><AppIcon icon={Upload} data-icon="inline-start" />{t("app.import")}</Button>}
+      </div>
+    )}
+    {hasRecent && (
+      <div className="empty-recent-notes">
+        <div className="empty-recent-label">{t("app.recentNotes")}</div>
+        <div className="empty-recent-list">
+          {recentNotes!.map((note) => (
+            <Button key={note.objectId} type="button" variant="ghost" className="empty-recent-item" onClick={() => onSelectNote!(note.objectId)}>
+              <AppIcon icon={FileText} size={15} />
+              <span className="truncate">{note.title || t("app.untitled")}</span>
+            </Button>
+          ))}
+        </div>
+      </div>
+    )}
   </Empty>;
 }

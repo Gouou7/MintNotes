@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { ClockPlus, Ellipsis, Pencil, Shield, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { Bookmark, BookmarkX, ClockPlus, Ellipsis, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { RowActionMenu } from "./RowActionMenu";
 import { useI18n } from "../i18n";
@@ -97,7 +97,7 @@ export function HistoryPanel({
             trigger={<Button variant="ghost" size="icon" className="history-actions" title={t("history.openMenu")} aria-label={t("history.openMenu")}><AppIcon icon={Ellipsis} /></Button>}
             items={(Item, Separator) => <>
               <Item onClick={() => onBeginRename(item)}><AppIcon icon={Pencil} />{t("history.rename")}</Item>
-              <Item onClick={() => onToggleProtection(item)}><AppIcon icon={item.protected ? ShieldOff : ShieldCheck} />{t(item.protected ? "history.unprotect" : "history.protect")}</Item>
+              <Item onClick={() => onToggleProtection(item)}><AppIcon icon={item.protected ? BookmarkX : Bookmark} />{t(item.protected ? "history.unprotect" : "history.protect")}</Item>
               <Separator />
               <Item variant="destructive" disabled={!canDeleteHistory(item)} title={item.protected ? t("history.protectedDeleteHint") : undefined} onClick={() => onDelete(item)}><AppIcon icon={Trash2} />{t("history.deleteOne")}</Item>
             </>}
@@ -106,7 +106,7 @@ export function HistoryPanel({
                 ? <div className="history-select history-renaming">{details}</div>
                 : <Button variant="ghost" className="history-select" onClick={() => onSelect(item)}>{details}</Button>}
               {item.protected && <span className="history-protection" title={t("history.protectedBadge")}>
-                <AppIcon icon={Shield} size={16} />
+                <AppIcon icon={Bookmark} size={16} />
                 <span className="sr-only">{t("history.protectedBadge")}</span>
               </span>}
               {more}
