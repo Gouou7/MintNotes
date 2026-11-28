@@ -210,7 +210,7 @@ const messages = {
   "common.default": { en: "default", "zh-CN": "默认", "zh-TW": "預設" },
   "language.label": { en: "Language", "zh-CN": "语言", "zh-TW": "語言" },
   "language.selector": { en: "Interface language", "zh-CN": "界面语言", "zh-TW": "介面語言" },
-  "language.system": { en: "Follow browser", "zh-CN": "跟随浏览器", "zh-TW": "跟隨瀏覽器" },
+  "language.system": { en: "Follow system", "zh-CN": "跟随系统", "zh-TW": "跟隨系統" },
   "pwa.update.confirm": {
     en: "Make sure your notes are saved locally before updating.",
     "zh-CN": "更新前，请确认笔记已保存到本地。",
