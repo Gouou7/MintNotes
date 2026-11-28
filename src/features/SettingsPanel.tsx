@@ -42,7 +42,7 @@ import { SettingsButton } from "../components/SettingsButton";
 import { SettingsItem } from "../components/SettingsItem";
 import { SettingsSection } from "../components/SettingsSection";
 import type { ToastTone } from "../components/Toast";
-import { DialogClose, DialogTitle } from "../components/ui/dialog";
+import { DialogCloseButton, DialogTitle } from "../components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { hasDevicePin } from "../crypto/deviceUnlock";
 import { LANGUAGE_OPTIONS, translateError, useI18n } from "../i18n";
@@ -57,6 +57,7 @@ import { normalizeNoteDownloadMode } from "./noteSyncPreferences";
 import { downloadRecoveryKey } from "./recoveryKey";
 import { useWorkspaceServices } from "./session/workspaceServices";
 import { SettingsDialog } from "./SettingsDialog";
+import { WorkspaceShortcutList } from "./WorkspaceShortcutList";
 import { HistoryStorageSection } from "./storage/HistoryStorageSection";
 import { MigrationStorageSection } from "./storage/MigrationStorageSection";
 import { RecoveryStorageSection } from "./storage/RecoveryStorageSection";
@@ -450,7 +451,7 @@ export function SettingsPanel({
         </SidebarContent>
       </Sidebar>
       <ScrollArea className="settings-main"
-        header={<header className="settings-header"><DialogClose render={<Button variant="ghost" size="icon" disabled={Boolean(newRecoveryKey)} aria-label={t("settings.close")} />}><AppIcon icon={X} /></DialogClose></header>}
+        header={<header className="settings-header"><DialogCloseButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} /></header>}
         viewport={{ className: "settings-content", ref: contentRef }}
         contentClassName="settings-scroll-content"
       >
@@ -519,6 +520,9 @@ export function SettingsPanel({
                 onCheckedChange={(checked) => onPreferences({ ...preferences, wrapCodeBlocks: checked })}
               />}
             </SettingsItem>
+          </SettingsSection>
+          <SettingsSection title={t("app.shortcutsTitle")}>
+            <WorkspaceShortcutList />
           </SettingsSection>
         </TabsContent>
 

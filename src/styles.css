@@ -370,18 +370,39 @@ body {
 .font-size-stepper { height: 36px; display: inline-grid; grid-template-columns: 36px 56px 36px; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-input); overflow: hidden; }
 .font-size-step { width: 36px; height: 100%; border-radius: 0; }
 .font-size-value { text-align: center; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-strong); border-inline: 1px solid var(--border); line-height: 34px; }
-.quick-switcher-dialog, .shortcuts-dialog { max-width: 500px; }
-.quick-switcher-input-wrap { display: flex; align-items: center; gap: 8px; }
-.quick-switcher-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.quick-switcher-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
-.quick-switcher-item.active, .quick-switcher-item:hover { background: var(--button-hover); }
+.workspace-shortcut-dialog {
+  --dialog-gutter: max(12px, var(--safe-area-left), var(--safe-area-right));
+  display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden;
+  width: min(30rem, calc(100% - 2 * var(--dialog-gutter))); max-width: none;
+  max-height: calc(100dvh - max(16px, var(--safe-area-top)) - max(16px, var(--safe-area-bottom)));
+  border: 1px solid var(--border); border-radius: 16px; background: var(--surface-raised);
+}
+.workspace-shortcut-dialog > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 10px 8px 18px; border-bottom: 1px solid var(--border); }
+.workspace-shortcut-dialog > header h3 { margin: 0; color: var(--text-strong); font-size: calc(16px + var(--font-adjust)); font-weight: 600; line-height: 1.4; }
+.quick-switcher-dialog {
+  --switcher-top: max(var(--safe-area-top), min(14dvh, 7rem));
+  top: var(--switcher-top); bottom: auto; margin-block: 0;
+  width: min(34rem, calc(100% - 2 * var(--dialog-gutter)));
+  max-height: min(32rem, calc(100dvh - var(--switcher-top) - max(12px, var(--safe-area-bottom))));
+}
+.quick-switcher-search { flex: none; width: auto; height: 40px; margin: 12px 12px 6px; color: var(--muted); background: var(--surface-input); }
+.quick-switcher-search input { color: var(--text-strong); font-size: calc(14px + var(--font-adjust)); }
+.quick-switcher-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 8px 8px; scroll-padding-block: 4px; }
+.quick-switcher-list:empty { padding: 0; }
+.quick-switcher-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-strong); text-align: left; cursor: pointer; }
+.quick-switcher-item[aria-selected="true"] { background: var(--button-hover); }
+.quick-switcher-item > svg { flex: none; margin-top: 2px; color: var(--muted); }
 .quick-switcher-item-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.quick-switcher-item-body strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quick-switcher-path, .quick-switcher-snippet { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shortcuts-list { display: flex; flex-direction: column; gap: 8px; margin: 0; }
-.shortcuts-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-.shortcuts-row dd { margin: 0; }
-.shortcuts-row kbd { padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-subtle); font-family: inherit; font-size: 12px; }
+.quick-switcher-item-body strong, .quick-switcher-path, .quick-switcher-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-switcher-item-body strong { font-size: calc(14px + var(--font-adjust)); font-weight: 550; line-height: 1.45; }
+.quick-switcher-path, .quick-switcher-snippet { color: var(--muted); font-size: calc(12px + var(--font-adjust)); line-height: 1.45; }
+.shortcuts-list { margin: 0; }
+.shortcuts-dialog > .shortcuts-list { overflow-y: auto; overscroll-behavior: contain; padding: 4px 18px 8px; }
+.shortcuts-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 10px; color: var(--text-strong); font-size: calc(14px + var(--font-adjust)); line-height: 1.45; }
+.shortcuts-row + .shortcuts-row { border-top: 1px solid var(--border); }
+.shortcuts-row dt { min-width: 0; overflow-wrap: anywhere; }
+.shortcuts-row dd { flex: none; display: flex; align-items: center; gap: 4px; margin: 0; color: var(--muted); font-size: calc(12px + var(--font-adjust)); }
+.shortcuts-row kbd { min-width: 1.7em; padding: 2px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); color: var(--text); text-align: center; font: 500 calc(12px + var(--font-adjust))/1.4 ui-monospace, monospace; }
 .status-note-time { min-width: 0; display: flex; align-items: center; gap: 5px; }
 .status-count { flex: 0 0 auto; white-space: nowrap; }
 .status-error { color: var(--danger); }
@@ -960,7 +981,7 @@ body {
 /* Keep the workspace tracks on desktop and use the existing pane dimensions in compact sheets. */
 .workspace-panel-tabs { flex: 1; flex-direction: column; min-height: 0; gap: 0; }
 /* 抽屉的浮层容器保留在工作区内，但不占用网格轨道。 */
-.app-shell > [data-slot="sheet-portal"] { position: absolute; }
+.app-shell > :is([data-slot="sheet-portal"], [data-slot="dialog-portal"]) { position: absolute; }
 .workspace-drawer {
   top: var(--workspace-viewport-top, 0px);
   bottom: auto;

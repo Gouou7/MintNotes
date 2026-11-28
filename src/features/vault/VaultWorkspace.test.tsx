@@ -112,6 +112,27 @@ afterEach(async () => {
 });
 
 describe("vault feature composition", () => {
+  it.each([
+    { key: "?", ctrlKey: false, title: "Keyboard shortcuts" },
+    { key: "k", ctrlKey: true, title: "Quick switch" }
+  ])("dismisses $title when the backdrop is clicked", async ({ key, ctrlKey, title }) => {
+    await mount();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey })); });
+    const dialog = document.querySelector<HTMLElement>(".workspace-shortcut-dialog")!;
+    expect(dialog.querySelector("h3")?.textContent).toBe(title);
+    expect(dialog.querySelector("button[aria-label='Close']")).not.toBeNull();
+    await act(async () => dialog.click());
+    expect(dialog.isConnected).toBe(true);
+
+    const backdrop = dialog.parentElement!.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    await act(async () => {
+      backdrop.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+      backdrop.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerType: "mouse" }));
+      backdrop.click();
+    });
+    expect(dialog.isConnected).toBe(false);
+  });
+
   it("shows an unverified status without a sync failure notification when the browser is online", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     await mount();

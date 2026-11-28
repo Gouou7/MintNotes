@@ -116,6 +116,10 @@ describe("SettingsPanel", () => {
     expect(container.querySelector(".settings-group > h3")?.textContent).toBe("外观");
     expect(container.textContent).toContain("字体大小");
     expect(container.textContent).toContain("编辑器代码块自动换行");
+    const shortcutList = container.querySelector(".general-settings .shortcuts-list")!;
+    expect(Array.from(shortcutList.querySelectorAll("dt"), label => label.textContent)).toEqual([
+      "快速切换笔记", "聚焦侧栏搜索", "新建笔记", "切换源码显示", "切换只读", "显示快捷键帮助"
+    ]);
     expect(container.textContent).toContain("语言");
     expect(container.textContent).not.toContain("文件排序");
     expect(container.textContent).not.toContain("恢复两侧栏");

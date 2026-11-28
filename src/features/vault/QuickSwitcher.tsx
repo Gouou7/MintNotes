@@ -1,10 +1,12 @@
-import { Input } from "@/components/ui/input";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { FileText, Search } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AppDialog } from "../../components/AppDialog";
 import { AppIcon } from "../../components/AppIcon";
 import { useI18n } from "../../i18n";
 import type { OpenDocument } from "../../types";
+import { WorkspaceShortcutList } from "../WorkspaceShortcutList";
 import { matchesSearchTokens, searchTokens } from "./useVaultDerivedView";
 
 function buildPath(entry: OpenDocument, byId: Map<string, OpenDocument>): string {
@@ -48,6 +50,8 @@ export function QuickSwitcher({
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const listId = useId();
 
   const byId = useMemo(() => new Map(documents.map((doc) => [doc.objectId, doc])), [documents]);
   const tokens = useMemo(() => searchTokens(query), [query]);
@@ -61,47 +65,56 @@ export function QuickSwitcher({
       .slice(0, 30);
   }, [documents, tokens]);
 
-  useEffect(() => { setSelectedIndex(0); }, [query]);
+  const activeIndex = Math.min(selectedIndex, results.length - 1);
+  const optionId = (index: number) => `${listId}-${index}`;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown") {
+    if (event.nativeEvent.isComposing || !results.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setSelectedIndex((current) => results.length ? (current + 1) % results.length : 0);
-    } else if (event.key === "ArrowUp") {
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = (activeIndex + step + results.length) % results.length;
+      setSelectedIndex(next);
+      document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
       event.preventDefault();
-      setSelectedIndex((current) => results.length ? (current - 1 + results.length) % results.length : 0);
-    } else if (event.key === "Enter" && results[selectedIndex]) {
-      event.preventDefault();
-      onSelect(results[selectedIndex].objectId);
+      onSelect(results[activeIndex].objectId);
       onClose();
     }
   };
 
   return (
-    <AppDialog className="quick-switcher-dialog settings-section" title={t("app.quickSwitch")} onClose={onClose}>
-      <div className="quick-switcher-input-wrap">
-        <AppIcon icon={Search} size={16} />
-        <Input
-          autoFocus
+    <AppDialog className="workspace-shortcut-dialog quick-switcher-dialog" title={t("app.quickSwitch")} onClose={onClose} dismissOnOutsidePress initialFocus={input}>
+      <InputGroup className="quick-switcher-search">
+        <InputGroupAddon><AppIcon icon={Search} /></InputGroupAddon>
+        <InputGroupInput
+          ref={input}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={true}
+          aria-controls={listId}
+          aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => { setQuery(event.target.value); setSelectedIndex(0); }}
           onKeyDown={handleKeyDown}
           placeholder={t("app.quickSwitchPlaceholder")}
           aria-label={t("app.quickSwitch")}
         />
-      </div>
-      <div className="quick-switcher-list" role="listbox" aria-label={t("app.quickSwitch")}>
+      </InputGroup>
+      <div id={listId} className="quick-switcher-list" role="listbox" aria-label={t("app.quickSwitch")}>
         {results.map((note, index) => {
           const folderPath = buildPath(note, byId);
           const snippet = buildSnippet(note.markdown, tokens);
           return (
             <button
               key={note.objectId}
+              id={optionId(index)}
               type="button"
               role="option"
-              aria-selected={index === selectedIndex}
-              className={`quick-switcher-item ${index === selectedIndex ? "active" : ""}`}
-              onMouseEnter={() => setSelectedIndex(index)}
+              tabIndex={-1}
+              aria-selected={index === activeIndex}
+              className="quick-switcher-item"
+              onMouseMove={() => setSelectedIndex(index)}
               onClick={() => { onSelect(note.objectId); onClose(); }}
             >
               <AppIcon icon={FileText} size={16} />
@@ -113,34 +126,17 @@ export function QuickSwitcher({
             </button>
           );
         })}
-        {!results.length && <p className="empty-tree">{t("app.noMatches")}</p>}
       </div>
+      {!results.length && <Empty role="status"><EmptyDescription>{t("app.noMatches")}</EmptyDescription></Empty>}
     </AppDialog>
   );
 }
 
 export function ShortcutsHelpDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-  const mod = isMac ? "⌘" : "Ctrl";
-  const rows = [
-    { label: t("app.shortcutSwitch"), keys: `${mod} + K` },
-    { label: t("app.shortcutSearch"), keys: `${mod} + Shift + F` },
-    { label: t("app.shortcutNewNote"), keys: "Alt + N" },
-    { label: t("app.shortcutToggleSource"), keys: `${mod} + /` },
-    { label: t("app.shortcutToggleReadOnly"), keys: `${mod} + Shift + E` },
-    { label: t("app.shortcutHelp"), keys: "?" }
-  ];
   return (
-    <AppDialog className="shortcuts-dialog settings-section" title={t("app.shortcutsTitle")} onClose={onClose}>
-      <dl className="shortcuts-list">
-        {rows.map((row) => (
-          <div key={row.keys} className="shortcuts-row">
-            <dt>{row.label}</dt>
-            <dd><kbd>{row.keys}</kbd></dd>
-          </div>
-        ))}
-      </dl>
+    <AppDialog className="workspace-shortcut-dialog shortcuts-dialog" title={t("app.shortcutsTitle")} onClose={onClose} dismissOnOutsidePress>
+      <WorkspaceShortcutList />
     </AppDialog>
   );
 }

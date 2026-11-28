@@ -24,6 +24,14 @@ function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
 }
 
+function DialogCloseButton({ label, disabled }: { label: string; disabled?: boolean }) {
+  return (
+    <DialogClose disabled={disabled} render={<Button variant="ghost" size="icon" aria-label={label} />}>
+      <AppIcon icon={XIcon} />
+    </DialogClose>
+  )
+}
+
 function DialogOverlay({
   className,
   ...props
@@ -154,6 +162,7 @@ function DialogDescription({
 export {
   Dialog,
   DialogClose,
+  DialogCloseButton,
   DialogContent,
   DialogDescription,
   DialogFooter,

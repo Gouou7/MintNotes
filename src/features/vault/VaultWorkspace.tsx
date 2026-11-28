@@ -4,6 +4,7 @@ import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
 import { Calendar, CheckCircle2, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "../../components/AppIcon";
+import { DialogContainer } from "../../components/AppDialog";
 import { Confirmation } from "../../components/Confirmation";
 import { HistoryPanel } from "../../components/HistoryPanel";
 import { PaneResizer } from "../../components/PaneResizer";
@@ -58,8 +59,7 @@ export function VaultWorkspace(props: VaultAppProps) {
   const compactTree = useMediaQuery("(max-width: 720px)");
   const compactRight = useMediaQuery("(max-width: 1100px)");
   const { t } = useI18n();
-  const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutDialog, setShortcutDialog] = useState<"switcher" | "help" | null>(null);
 
   const controllers = useWorkspaceControllers(props);
   const {
@@ -121,7 +121,7 @@ export function VaultWorkspace(props: VaultAppProps) {
 
   useWorkspaceShortcuts({
     enabled: visible && !closingWorkspace && !settingsOpen && !confirmation.current,
-    onQuickSwitch: () => setQuickSwitchOpen((open) => !open),
+    onQuickSwitch: () => setShortcutDialog((current) => current === "switcher" ? null : "switcher"),
     onFocusSearch: () => {
       if (compactTree) setTreeOpen(true);
       else if (preferences.treeCollapsed) setPreferences({ ...preferences, treeCollapsed: false });
@@ -130,7 +130,7 @@ export function VaultWorkspace(props: VaultAppProps) {
     onCreateNote: () => { void documentsController.createNewDocument("note", null); },
     onToggleSource: () => { if (activeDocument && !history.historyPreview) editorMode.toggleSource(); },
     onToggleReadOnly: () => { if (activeDocument && !history.historyPreview && !activeDocumentLocked) editorMode.toggleReadOnly(); },
-    onShowShortcuts: () => setShortcutsOpen((open) => !open)
+    onShowShortcuts: () => setShortcutDialog((current) => current === "help" ? null : "help")
   });
 
   if (loading && !documents.length) {
@@ -457,14 +457,11 @@ export function VaultWorkspace(props: VaultAppProps) {
           {inRightDrawer && !settingsOpen && confirmDialog}
         </WorkspaceDrawer>
 
-        {visible && quickSwitchOpen && (
-          <QuickSwitcher
-            documents={documents}
-            onSelect={(id) => void tree.selectDocument(id)}
-            onClose={() => setQuickSwitchOpen(false)}
-          />
-        )}
-        {visible && shortcutsOpen && <ShortcutsHelpDialog onClose={() => setShortcutsOpen(false)} />}
+        <DialogContainer.Provider value={shell}>
+          {visible && shortcutDialog === "switcher" && <QuickSwitcher documents={documents}
+            onSelect={(id) => void tree.selectDocument(id)} onClose={() => setShortcutDialog(null)} />}
+          {visible && shortcutDialog === "help" && <ShortcutsHelpDialog onClose={() => setShortcutDialog(null)} />}
+        </DialogContainer.Provider>
         {visible && importExport.result && <ImportResultPanel result={importExport.result} onClose={importExport.dismiss} />}
         {!inTreeDrawer && settingsDialog}
         {!inTreeDrawer && !inRightDrawer && !settingsOpen && confirmDialog}
