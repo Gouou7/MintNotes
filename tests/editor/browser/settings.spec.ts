@@ -374,6 +374,24 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
   });
 }
 
+test("loading spinners keep their rotation across mounts", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/settings.html?loading&offline");
+  const spinner = page.locator('[data-slot="spinner"]');
+  const startTime = () => spinner.evaluate(icon => icon.getAnimations()[0]?.startTime);
+  const firstStart = await startTime();
+  expect(typeof firstStart).toBe("number");
+
+  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await expect(spinner).toHaveCount(0);
+  await page.getByRole("button", { name: "Open settings", exact: true }).click();
+  expect(await startTime()).toBe(firstStart);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(spinner).toBeVisible();
+  await expect(spinner).toHaveCSS("animation-name", "none");
+});
+
 test("settings rows keep available space and move complete action groups when narrowed", async ({ page }, info) => {
   await page.goto("/settings.html?language=zh-CN");
   const content = page.locator(".settings-content");

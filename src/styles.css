@@ -524,6 +524,9 @@ body {
 .recovery-card textarea { font-family: ui-monospace, monospace; word-break: break-all; }
 .spinner { width: 34px; height: 34px; color: var(--accent); }
 .loading-shell { align-content: center; gap: 12px; color: var(--muted); }
+.loading-shell:has(> .spinner) { grid-template-rows: 1fr 1fr; }
+.loading-shell > .spinner { align-self: end; }
+.loading-shell > .spinner + p { align-self: start; }
 .loading-shell > p { margin: 0; text-align: center; }
 
 .modal { width: min(860px, 100%); max-height: min(760px, calc(100dvh - 40px)); overflow: hidden; padding: 0; border-radius: 16px; color: var(--text); background: var(--surface-raised); }

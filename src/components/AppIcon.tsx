@@ -1,6 +1,6 @@
 import type { LucideIcon, LucideProps } from "lucide-react";
 
-interface AppIconProps extends Omit<LucideProps, "ref"> {
+interface AppIconProps extends LucideProps {
   icon: LucideIcon;
 }
 
