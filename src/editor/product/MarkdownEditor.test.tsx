@@ -36,6 +36,7 @@ it("keeps a new note's native quote input unescaped through controlled save upda
   const live = host.querySelector<HTMLElement>(".ProseMirror")!;
   live.focus();
   async function nativeInput(text: string) {
+    const previousCalls = changed.mock.calls.length;
     await act(async () => {
       const paragraph = live.querySelector("p")!;
       paragraph.textContent = text;
@@ -44,7 +45,8 @@ it("keeps a new note's native quote input unescaped through controlled save upda
       const selection = window.getSelection()!;
       selection.removeAllRanges(); selection.addRange(range);
       live.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-      await new Promise(resolve => setTimeout(resolve, 20));
+      // The editor processes native DOM mutations asynchronously.
+      await vi.waitFor(() => expect(changed.mock.calls.length).toBeGreaterThan(previousCalls));
     });
   }
   await nativeInput(">");
