@@ -1,10 +1,13 @@
 # 部署指南
 
-[返回项目说明](../README.md)
+[返回项目说明](../README.md) · [开发指南](development.md) · [系统设计](system-design.md)
 
-本文记录当前版本支持的 Docker Compose 与 pnpm 部署方式，以及生产配置、反向代理、备份、恢复、升级和镜像发布流程。命令与配置应始终和实际发布保持一致；尚未支持的部署设想不要当作现有方案写入本指南。
+本文涵盖 Mint Notes 当前支持的 **Docker Compose** 与 **pnpm 主机部署**方案，以及生产配置、HTTPS 反向代理、日志排障、备份、恢复与版本升级流程。版本发布与多平台镜像构建见[开发指南 · 发布与镜像构建](development.md#发布与镜像构建)。
 
-无论选择哪种方式，生产环境都必须通过 HTTPS 反向代理访问，并让应用服务只监听回环地址或受保护的内部网络。
+> [!IMPORTANT]
+> 无论采用哪种部署方式，生产环境都必须通过 **HTTPS 反向代理**对外提供服务，并让应用进程仅监听回环地址（`127.0.0.1`）或受保护的内部网络。
+
+## 目录
 
 - [Docker Compose 部署](#docker-compose-部署)
 - [pnpm 部署](#pnpm-部署)
@@ -12,46 +15,71 @@
 - [反向代理与日志](#反向代理与日志)
 - [备份](#备份)
 - [恢复与升级](#恢复与升级)
-- [发布镜像](#发布镜像)
 
 ## Docker Compose 部署
 
-Docker Compose 会以单个非 root 容器运行 Mint Notes，SQLite 数据保存在主机的 `notes-data` 目录，并挂载到容器的 `/data`。
+Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据库持久化到宿主机的 `./notes-data` 目录（容器内挂载路径固定为 `/data`）。
 
-1. 复制环境变量模板：
+### 部署步骤
+
+1. **准备环境变量文件**
 
    ```bash
    cp .env.example .env
    ```
 
-2. 保留 `.env` 中的 `APP_ORIGIN=` 和 `TRUST_PROXY=true` 即可使用标准 HTTPS 反向代理方案，无须重复填写访问域名。Linux 用户应让 `PUID`、`PGID` 与 `notes-data` 目录的所有者一致，且不得为 `0`；不要让数据目录全局可写。
+   `.env` 默认配置了 `APP_ORIGIN=` 和 `TRUST_PROXY=true`，可直接配合标准 HTTPS 反向代理使用，通常无需手动填写域名。
 
-3. 创建数据目录、检查配置并启动：
+   > [!NOTE]
+   > 在 Linux 主机上，请将 `.env` 中的 `PUID` 和 `PGID` 设为 `./notes-data` 目录的所有者 UID/GID（不可为 `0`），同时避免将数据目录设为全局可写（如 `777`）。
+
+2. **创建数据目录并启动容器**
 
    ```bash
    mkdir -p notes-data
    docker compose config
-   docker compose up --build -d
+   ```
+
+   拉取官方多平台镜像启动（推荐）：
+
+   ```bash
+   docker compose pull
+   docker compose up -d
    docker compose ps
    ```
 
-Compose 默认仅在主机的 `127.0.0.1:8787` 监听。主机健康检查地址为 `http://127.0.0.1:8787/api/health`，预期返回 `{"ok":true}`。按[反向代理与日志](#反向代理与日志)配置 HTTPS 域名和证书后访问应用；健康检查的 HTTP 地址不作为生产登录入口。
+   如需从本地源码自行构建镜像，可改为运行 `docker compose up --build -d`。
 
-首次打开站点时创建管理员账户并保存恢复密钥。公开注册通常保持关闭；其他用户使用管理员生成的 72 小时一次性激活码。
+3. **验证服务状态**
+
+   容器默认仅暴露在宿主机的 `127.0.0.1:8787`。可在宿主机执行健康检查：
+
+   ```bash
+   curl http://127.0.0.1:8787/api/health
+   ```
+
+   预期返回 `{"ok":true}`。注意：该 HTTP 地址仅用于健康检查，不应直接作为生产访问入口。
+
+4. **配置反向代理并初始化账户**
+
+   按[反向代理与日志](#反向代理与日志)配置 HTTPS 域名与证书。首次打开站点时注册的账户将自动成为管理员，请立即保存仅显示一次的恢复密钥。默认关闭公开注册，其他用户可通过管理员生成的 72 小时一次性激活码加入。
 
 ## pnpm 部署
 
-pnpm 部署直接在主机上构建并运行 Node.js 服务，不使用容器。需要 [`.nvmrc`](../.nvmrc) 指定的 Node.js 24 LTS、`package.json#packageManager` 指定的 pnpm 版本，以及编译 `better-sqlite3` 时可能用到的 Python 3、Make 和 C/C++ 编译器。应使用独立的非 root 服务账户，并固定部署目录。
+如果不使用容器，可以直接在宿主机构建并运行 Node.js 服务。
 
-Windows、macOS、CI 和 Docker 统一使用 `.nvmrc` 记录的完整 Node.js 版本。使用支持 `.nvmrc` 的版本管理器安装并切换版本，安装依赖前通过 `node --version` 确认。Dockerfile 的默认版本与 `.nvmrc` 保持一致，发布流程自动将该版本传给镜像构建。
+### 环境前提
 
-各操作系统及 CPU 架构应分别安装依赖，不要复制或同步 `node_modules`。切换 Node.js 版本后，在停止开发服务的情况下重新安装依赖，并确认 `better-sqlite3` 等原生模块与当前运行环境匹配。保留 `pnpm-lock.yaml`，不要通过删除锁文件处理原生模块错误。
+- **Node.js**：使用 [`.nvmrc`](../.nvmrc) 指定的 Node.js 24 LTS 补丁版本，安装前可通过 `node --version` 确认。
+- **pnpm**：使用 `package.json#packageManager` 指定的版本（`corepack enable`），保留 `pnpm-lock.yaml`。
+- **原生构建工具**：编译 `better-sqlite3` 可能需要 Python 3、Make 与 C/C++ 编译器。
+- **运行账户**：使用独立的非 root 服务账户并固定部署目录。
 
-仓库通过 `.gitattributes` 固定编辑器上游快照和补丁文件使用 LF 换行；若旧的 Windows 检出目录报 `Original upstream file changed`，按[开发指南](development.md#windows-检出报-original-upstream-file-changed)刷新检出文件，不要跳过校验或修改上游校验清单。
+跨平台依赖安装、版本切换及 Windows 检出换行排障见[开发指南](development.md#环境要求)。
 
-仓库使用 `pnpm-lock.yaml` 锁定依赖。可通过 Corepack 启用项目指定的 pnpm 版本，不要改用其他包管理器安装依赖。
+### 构建与启动
 
-1. 检出准确的稳定版本标签，在项目根目录安装依赖并构建：
+1. **检出稳定版本标签、安装依赖并构建**
 
    ```bash
    corepack enable
@@ -60,9 +88,13 @@ Windows、macOS、CI 和 Docker 统一使用 `.nvmrc` 记录的完整 Node.js �
    pnpm prune --prod
    ```
 
-2. 创建 `/data`，并只授予运行 Mint Notes 的服务账户读写权限。`NODE_ENV=production` 时，SQLite 数据固定保存在 `/data/notes.sqlite`。
+2. **准备数据目录**
 
-3. 从项目根目录启动服务，确保相对路径 `dist` 和 `server-dist` 指向本次构建产物：
+   创建 `/data` 目录，并仅授予运行 Mint Notes 的服务账户读写权限。在 `NODE_ENV=production` 下，SQLite 数据库固定保存在 `/data/notes.sqlite`。
+
+3. **在项目根目录启动服务**
+
+   确保当前工作目录为项目根目录（使相对路径 `dist` 与 `server-dist` 指向本次构建产物）：
 
    ```bash
    NODE_ENV=production \
@@ -72,144 +104,199 @@ Windows、macOS、CI 和 Docker 统一使用 `.nvmrc` 记录的完整 Node.js �
    pnpm start
    ```
 
-直接运行时不会自动读取仓库中的 `.env`。请通过 systemd、Supervisor 或其他进程管理器注入环境变量、设置项目根目录为工作目录，并配置异常退出后自动重启。不要以 root 身份运行应用。
+4. **接入进程管理与健康检查**
 
-健康检查地址同样是 `http://127.0.0.1:8787/api/health`，预期返回 `{"ok":true}`。
+   直接运行 Node.js 时不会自动加载 `.env`。生产环境请使用 `systemd`、`Supervisor` 等进程管理器注入环境变量、固定工作目录、配置异常重启，并禁止以 root 身份运行。健康检查地址同样为 `http://127.0.0.1:8787/api/health`（返回 `{"ok":true}`）。
 
 ## 生产配置
+
+### 环境变量一览
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `NODE_ENV` | 无 | pnpm 部署必须设为 `production`；Docker 镜像已内置。 |
-| `PUID` / `PGID` | `1000` | 仅用于 Docker Compose，指定容器用户与组。 |
-| `HOST` / `PORT` | `127.0.0.1` / `8787` | pnpm 部署的监听地址与端口；Compose 在容器内覆盖为 `0.0.0.0`，主机仍只暴露回环地址。 |
-| `APP_ORIGIN` | 留空 | 可选固定来源限制；留空时按请求协议和 Host（含端口）自动校验同源。填写时必须是精确匹配公开源的 HTTPS URL，不能含路径或末尾斜杠。 |
-| `ALLOW_REGISTRATION` | `false` | 首个管理员之后是否公开注册。 |
-| `MAX_ATTACHMENT_SIZE_MB` | `25` | 服务端限制；内置客户端仍固定为 25 MiB。 |
-| `USER_STORAGE_QUOTA_MB` | `2048` | 每用户总配额默认值；正文、附件、历史、头像及加密元数据计入。管理员可逐用户覆盖或设为不限。 |
-| `USER_HISTORY_QUOTA_MB` | `256` | 用户历史预算默认值；用户可自行修改或取消历史单独上限，仍受总配额约束。 |
-| `SESSION_TTL_HOURS` | `168` | 普通会话寿命。 |
-| `NOTE_CATALOG_SYNC` | `true` | 是否启用浏览器加密目录和按需读取。关闭后浏览器在下次在线同步时重新校准完整镜像。 |
-| `NOTE_BODY_CHUNKING` | `true` | 是否允许旧正文转换为分块格式；关闭后已分块笔记仍可读写。 |
-| `TRUST_PROXY` | 标准部署为 `true` | 高级配置；Compose、`.env.example` 和上面的 pnpm 启动命令均已设置，无须修改。直接运行服务且未设置或留空时为 `false`。 |
-| `BACKUP_DIR` | `/data/backups` | 由备份命令读取的输出目录，须为运行账户可写。Compose 未转发此变量，默认写入容器的 `/data/backups`。 |
-| `LOG_LEVEL` | `info` | `trace` 至 `fatal`、`silent`。致命错误在 `silent` 下仍会输出。 |
+| `PUID` / `PGID` | `1000` | 仅用于 Docker Compose，指定容器内运行的非 root 用户与组 ID。 |
+| `HOST` / `PORT` | `127.0.0.1` / `8787` | 服务监听地址与端口。Compose 在容器内覆盖为 `0.0.0.0`，宿主机映射仍限制为 `127.0.0.1`。 |
+| `APP_ORIGIN` | 留空 | 可选的固定访问来源。留空时按请求协议和 Host（含端口）自动校验同源；显式填写时须为精确匹配公开访问地址的 HTTPS URL（不含路径与末尾斜杠）。 |
+| `ALLOW_REGISTRATION` | `false` | 首个管理员账户创建后，是否允许公开自行注册。 |
+| `MAX_ATTACHMENT_SIZE_MB` | `25` | 服务端允许的最大单附件大小（MiB）；浏览器内置客户端上限固定为 25 MiB。 |
+| `USER_STORAGE_QUOTA_MB` | `2048` | 每用户默认总配额（MiB），计入正文、附件、全部历史、头像与加密元数据；管理员可按用户覆盖或设为不限。 |
+| `USER_HISTORY_QUOTA_MB` | `256` | 每用户默认历史预算（MiB）；用户可自行调整或取消单独上限，但始终受总配额约束。 |
+| `SESSION_TTL_HOURS` | `168` | 普通登录会话有效期（小时）。 |
+| `NOTE_CATALOG_SYNC` | `true` | 是否启用浏览器加密目录与按需拉取正文；关闭后浏览器将在下次在线同步时重新校准完整镜像。 |
+| `NOTE_BODY_CHUNKING` | `true` | 是否允许旧正文在编辑后转换为分块格式；关闭后已分块笔记仍可正常读写。 |
+| `TRUST_PROXY` | 标准部署为 `true` | 是否信任反向代理转交的协议与客户端 IP。Compose、`.env.example` 与上述 pnpm 命令均已开启；直接运行且留空时默认为 `false`。 |
+| `BACKUP_DIR` | `/data/backups` | 备份命令的输出目录，须对运行账户可写。Compose 未透传此变量，如需在容器外更改请运行备份命令时显式传入。 |
+| `LOG_LEVEL` | `info` | 日志级别：`trace`、`debug`、`info`、`warn`、`error`、`fatal`、`silent`（`silent` 下致命错误仍会输出）。 |
 
-Docker 部署在 `.env` 中填写 Compose 已声明的变量；pnpm 部署通过进程管理器注入。`BACKUP_DIR` 仅由备份命令读取，在 `.env` 中单独设置不会改变容器的备份目录；需要调整时须向该命令显式传入环境变量，并确保目标目录可写且已持久化。不要在任何环境文件中保存主密码、恢复密钥或保险库密钥。
+### 配置注意事项
 
-服务会在启动时严格校验端口、容量、会话时长和布尔开关；无效值会直接阻止启动，避免悄悄退回不符合预期的配置。`APP_ORIGIN` 未设置或留空不会阻止生产启动；显式填写无效值仍会拒绝启动。浏览器端自动模式继续拒绝缺少 Origin、非 HTTPS 或跨源的状态更改请求，注册、登录、保存和同步不需要固定来源配置。
-
-原生应用凭据通过 `/api/apps/v3` 访问同一个 HTTPS 源，无需新增监听端口或服务环境变量，反向代理须转发 `Authorization` 与现有 `X-WebMD-*` 附件头。应用管理仍需浏览器 Cookie 与 Origin；原生 API 的认证边界见[系统设计](system-design.md#应用连接与委托访问)。服务器备份包含应用连接哈希与包装信封；恢复旧备份可能恢复已撤销连接，应在恢复后检查并撤销旧连接。
-
-`TRUST_PROXY` 决定是否信任代理转交的协议与客户端 IP，影响自动来源校验、登录限流和设备 IP 记录。标准部署默认开启，并要求代理覆盖转发头、后端端口仅供受控代理访问；不要将后端端口改为公网监听。直接本地开发保持关闭即可；旧部署若显式设置了 `false`，会保留该设置，改用自动来源校验时应与标准代理方案保持一致。
+- **严格启动校验**：服务启动时会校验端口、容量、会话时长与布尔开关，发现无效值会直接中止启动，避免悄悄回退到意外配置。`APP_ORIGIN` 留空时允许启动并自动启用同源检查（依然拒绝无 Origin、非 HTTPS 或跨源的写入请求）；若显式填入了格式错误的 `APP_ORIGIN`，启动会被拒绝。
+- **关于 `TRUST_PROXY`**：该开关影响自动来源校验、登录限流与设备 IP 记录。开启的前提是后端端口不暴露到公网，且反向代理会强制覆盖转发头；直接本地开发时保持关闭即可。
+- **切勿存入敏感密钥**：不要在 `.env` 或任何环境文件中保存主密码、恢复密钥或保险库密钥。
+- **原生应用连接（`/api/apps/v3`）**：应用凭据复用同一个 HTTPS 源，无需额外端口或环境变量，但反向代理必须完整转发 `Authorization` 与 `X-WebMD-*` 请求头。认证边界见[系统设计](system-design.md#应用连接与委托访问)。
 
 ## 反向代理与日志
 
-以 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example) 为起点，替换所有 `notes.example.com`（包括 Host 检查）和证书路径。示例适用于单层 HTTPS 反向代理：拒绝未知域名，使用 `$http_host` 保留访问域名及非默认端口，覆盖 `X-Forwarded-Proto` 和 `X-Forwarded-For`，并清除客户端传入的 `X-Forwarded-Host`。如使用非默认 HTTPS 端口，还需调整监听端口及 HTTP 跳转目标。使用其他代理时也须满足相同要求；有 CDN 或多层代理时，应先按可信代理地址配置真实 IP 解析，不要直接信任客户端传入的转发链。
+### 反向代理配置要点
 
-`APP_ORIGIN` 留空即可自动校验访问来源；仅需固定一个来源时才填写用户访问的 HTTPS 源（含非默认端口）。应用服务会协商压缩文本响应，对带内容哈希的静态资源发送一年不可变缓存，对应用入口和 Service Worker 要求重新验证；反向代理不应覆盖这些响应头。`/api/sync/events` 是服务器发送事件（SSE）长连接，应关闭代理缓冲与缓存并保留较长超时。流中断只会降低同步及时性。
+以 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example) 为模板，将所有 `notes.example.com`（包括 Host 校验）与 TLS 证书路径替换为你的实际配置。无论使用 Nginx、Caddy 还是其他代理，都需满足以下条件：
 
-生产日志以单行 JSON 写入 stdout。默认级别会记录 `server.starting` 和启动阶段，监听成功后出现 `server.started`。启动失败时，`server.fatal` 中的 `phase`、`code` 和 `hint` 标明失败位置、原因与排查方法。重启循环按 `bootId` 区分每次启动。请求失败时，可用响应的 `X-Request-ID` 查找对应日志，常见会话与同步失败另有 `reasonCode`。
+- **域名与请求头安全**：拒绝未知域名；使用 `$http_host` 保留原始域名及非默认端口；强制覆盖 `X-Forwarded-Proto` 与 `X-Forwarded-For`，并清空客户端传入的 `X-Forwarded-Host`。如前方还有 CDN 或多层代理，请先配置可信代理的真实 IP 解析，不要盲信客户端传入的转发链。
+- **保留应用缓存头**：服务端会自动协商压缩文本，对带内容哈希的静态资源设置一年不可变缓存，并对应用入口和 Service Worker 要求重新验证，代理层不应覆盖这些响应头。
+- **SSE 长连接**：`/api/sync/events` 是服务器发送事件（SSE）通道，请在该路径关闭代理缓冲与缓存，并设置较长的读写超时（例如 1 小时）。连接偶发中断只影响实时性，不影响数据一致性。
 
-本地运行 `pnpm dev` 时，可在同一终端的 `[api]` 输出中查看启动阶段和错误。需要更多细节时，在启动前将当前终端的 `LOG_LEVEL` 环境变量设为 `debug`。
+### 结构化日志
+
+- **生产环境**：以单行 JSON 输出到 `stdout`。默认级别会打印 `server.starting`、各启动阶段和 `server.started`；启动失败时，`server.fatal` 事件中的 `phase`、`code` 和 `hint` 会指出失败阶段、原因与处理建议。
+- **请求追踪**：重启循环可通过 `bootId` 区分；请求报错时可用响应头中的 `X-Request-ID` 检索对应日志，常见会话和同步错误还带有 `reasonCode`。
+- **本地开发**：在 `pnpm dev` 终端的 `[api]` 前缀输出中查看；如需详细排查，可在启动前设置 `LOG_LEVEL=debug`。
+- **日志轮转**：Compose 默认按单文件 10 MiB、保留 3 份进行轮转；pnpm 部署请由进程管理器或系统日志服务负责轮转。日志脱敏规则与运维边界见[系统设计](system-design.md#日志与运维责任)。
 
 ### Docker 日志为空或启动失败
 
-1. 在部署所用的 Compose 目录运行 `docker compose ps -a notes`。若没有容器，先核对 Compose 项目与 Docker context，并查看启动命令的错误输出。
-2. 运行 `docker compose logs --timestamps --tail=100 notes` 查看历史日志。追加 `-f` 可继续等待新日志。健康探针成功时不会追加日志。
-3. 如果仍无日志，从第一步取得容器名称，将下列命令中的 `notes-1` 换成实际名称。核对状态、退出码、OOM、重启次数、日志驱动和探针输出。探针使用容器内的 `PORT`，失败时报告拒绝连接、超时或 HTTP 状态。若探针健康但宿主机访问失败，核对端口映射与反向代理。
+如果容器启动异常或看不到预期日志，按以下步骤排查：
+
+1. **检查容器是否存在**
+
+   在 Compose 目录执行：
+
+   ```bash
+   docker compose ps -a notes
+   ```
+
+   如果没有列出容器，先检查当前目录的 Compose 项目名、Docker context 以及启动命令的错误输出。
+
+2. **拉取历史日志**
+
+   ```bash
+   docker compose logs --timestamps --tail=100 notes
+   ```
+
+   追加 `-f` 可持续跟踪新日志（注意：健康检查成功时不会额外写日志）。
+
+3. **检查容器状态与健康探针**
+
+   将第一步查到的容器名称替换下面的 `notes-1`：
 
    ```bash
    docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} driver={{.HostConfig.LogConfig.Type}} health={{json .State.Health}}' notes-1
    ```
 
-4. 需要更多日志时，在部署的 `.env` 中临时设置 `LOG_LEVEL=debug`，运行 `docker compose up -d --no-deps notes` 使配置生效。排查结束后用相同步骤恢复 `info`。
+   核对退出码、是否 OOM、重启次数、日志驱动以及健康探针输出。探针在容器内访问 `PORT`；若探针显示健康但宿主机无法访问，请检查端口映射与反向代理。
 
-若报 `STORAGE_IN_USE_STOP_SERVICE_FIRST` 或 `STORAGE_LOCK_INVALID`，先运行 `docker compose stop notes`，确认没有其他容器、宿主机进程或维护任务使用同一数据目录。确认 `.mint-notes.lock` 是旧进程留下的文件后，可在停机状态改名归档，再启动服务。保留数据库、WAL 与备份。
+4. **临时开启调试日志**
 
-Compose 默认日志轮转为每份 10 MiB、保留 3 份；pnpm 部署应由进程管理器或主机收集和轮转 stdout／stderr。允许记录的内容与运维责任见[系统设计](system-design.md#日志与运维责任)。
+   在 `.env` 中临时将 `LOG_LEVEL` 改为 `debug`，运行 `docker compose up -d --no-deps notes` 使其生效；排查完成后改回 `info` 并重复该命令。
+
+> [!WARNING]
+> 若日志出现 `STORAGE_IN_USE_STOP_SERVICE_FIRST` 或 `STORAGE_LOCK_INVALID`，说明数据目录锁被占用或异常残留。请先运行 `docker compose stop notes`，确认没有其他容器、宿主机进程或维护任务正在访问同一数据目录，再将残留的 `.mint-notes.lock` 改名归档后重启服务。切勿删除数据库、WAL 文件或已有备份。
 
 ## 备份
 
-备份必须同时覆盖两层：服务器密文数据库用于恢复账户与同步状态，用户侧明文 Markdown ZIP 用于可移植恢复；恢复密钥应另行保存。
+完整的容灾备份应同时覆盖两层：
 
-SQLite 使用预写日志（WAL），不得直接复制运行中的 `notes.sqlite`。Docker 部署使用：
+1. **服务端密文数据库**：用于完整恢复多用户账户、同步状态、历史与附件。
+2. **用户侧明文导出（Markdown / ZIP）**：作为独立于系统之外的可移植备份。恢复密钥需单独妥善保管。
+
+> [!CAUTION]
+> SQLite 运行在预写日志（WAL）模式下，**严禁直接复制正在运行的 `notes.sqlite` 文件**，否则可能得到损坏的备份。请务必使用内置在线备份命令。
+
+### 执行在线备份
+
+**Docker 部署：**
 
 ```bash
 docker compose exec notes node server-dist/backup.js
 docker compose cp notes:/data/backups/mint-notes-YYYY-MM-DDTHH-MM-SS-sssZ.sqlite ./backups/
 ```
 
-pnpm 部署应从项目根目录、以应用服务账户运行：
+**pnpm 部署（在项目根目录以服务账户运行）：**
 
 ```bash
 NODE_ENV=production pnpm backup
 ```
 
-pnpm 部署默认把备份写入 `/data/backups`；可通过 `BACKUP_DIR` 指定另一个由服务账户可写的目录。备份命令会输出文件路径和 SHA-256；复制后应再次核对摘要，并在应用数据目录之外保存至少一份加密副本。备份通过完整性检查并生成摘要清单后，自动按每日7份、每周4份、每月12份保留各时间桶的最新备份。只清理带有效程序清单且摘要匹配的备份；升级前的无清单备份和`pre-*`迁移／维护备份不自动删除。轮转只管理配置的备份目录，异地副本由运维方管理。
+默认输出到 `/data/backups`（可通过 `BACKUP_DIR` 覆盖）。备份命令完成后会打印文件路径和 SHA-256 摘要；将备份拷贝到异地后请重新校验摘要，并确保应用数据目录之外至少保留一份加密副本。
 
-旧备份先预览，再明确纳管；无`--apply`时不写文件或删除备份：
+### 自动轮转与旧备份纳管
+
+每次备份通过完整性校验并生成摘要清单后，系统会自动按以下策略保留各时间桶内的最新一份：
+
+- **每日**：保留 7 份
+- **每周**：保留 4 份
+- **每月**：保留 12 份
+
+自动轮转仅清理带有有效程序清单且摘要匹配的备份；升级前生成的无清单备份和 `pre-*` 迁移／维护备份不会被自动删除。异地备份的生命周期需由运维方自行管理。
+
+如需将早期无清单的旧备份纳入轮转，先预览结果，确认无误后再执行写入（不加 `--apply` 不会修改或删除任何文件）：
 
 ```bash
+# 预览当前备份目录状态
 pnpm storage:maintenance backup-retention --backup-dir /data/backups
+
+# 预览将旧备份纳管后的轮转计划
 pnpm storage:maintenance backup-retention --backup-dir /data/backups --adopt
+
+# 正式执行纳管与轮转
 pnpm storage:maintenance backup-retention --backup-dir /data/backups --adopt --apply
 ```
 
-
 ## 恢复与升级
 
-### 通用恢复与升级流程
+### 从备份恢复数据
 
-先在隔离环境演练：停止服务，将已校验备份作为 `/data/notes.sqlite` 放入空数据目录，启动后验证健康检查、多个账户登录、恢复密钥重置、同步、附件、历史、管理员隔离与新备份。只打开数据库或通过健康检查不代表数据可恢复。
+1. **先在隔离环境演练**：将已校验的备份放入空目录作为 `/data/notes.sqlite`，启动测试实例后，逐项验证健康检查、多账户登录、恢复密钥重置、同步、附件、历史版本、管理员隔离以及重新备份。仅能打开库或通过健康检查不足以证明数据完整可恢复。
+2. **保护现场并停机**：替换生产库前，先做一次最终在线备份，然后停止应用服务，并在验证完成前保留原数据文件。
+3. **使用维护工具恢复（先预览、后执行）**：
 
-替换生产数据前先做最后一次在线备份并停止服务；完成验证前保留旧数据。停机后使用恢复命令，先预览路径再执行：
+   ```bash
+   # 预览恢复计划
+   pnpm storage:maintenance restore --data-dir /data --source /data/backups/mint-notes-YYYY-MM-DDTHH-MM-SS-sssZ.sqlite
 
-```bash
-pnpm storage:maintenance restore --data-dir /data --source /data/backups/mint-notes-YYYY-MM-DDTHH-MM-SS-sssZ.sqlite
-pnpm storage:maintenance restore --data-dir /data --source /data/backups/mint-notes-YYYY-MM-DDTHH-MM-SS-sssZ.sqlite --apply
-```
+   # 正式执行恢复
+   pnpm storage:maintenance restore --data-dir /data --source /data/backups/mint-notes-YYYY-MM-DDTHH-MM-SS-sssZ.sqlite --apply
+   ```
 
-工具校验备份，在暂存库中轮换同步epoch，再保留旧库并替换数据库。Docker部署可停止`notes`后通过`docker compose run --rm --no-deps notes node server-dist/storageCli.js restore ... --apply`运行同一工具。服务与维护命令共用数据目录锁，运行中拒绝停机维护。不要手工修改`PRAGMA user_version`，也不要删除仍有活动连接的WAL文件。若手动复制已停机的备份，启动服务前必须运行`rotate-epoch --data-dir /data --apply`。
+   该工具会自动校验备份完整性、在暂存库中轮换同步世代（epoch）、保留旧库副本并完成原子替换。
 
-升级 Docker 部署时，先备份，再更新 `docker-compose.yml` 中固定的镜像版本或摘要，拉取镜像并重新启动。升级 pnpm 部署时，先备份并准备新的稳定标签，在独立目录完成 `pnpm --filter mint-notes... install --frozen-lockfile`、构建和 `pnpm prune --prod`，停止旧进程后切换工作目录并启动新版本；确认恢复正常前保留旧构建目录。
+   - **Docker 环境**：先执行 `docker compose stop notes`，再运行 `docker compose run --rm --no-deps notes node server-dist/storageCli.js restore --data-dir /data --source /data/backups/<备份文件名>.sqlite --apply`。
+   - **手动恢复注意**：如果未用上述工具而是手动在停机后复制了备份文件，**启动服务前必须执行** `rotate-epoch --data-dir /data --apply`，否则客户端的旧同步状态会与恢复后的数据库冲突。
+   - **恢复后检查应用连接**：备份包含当时的应用连接记录；恢复旧备份可能让此前撤销的应用连接重新生效，恢复后请及时在客户端检查并撤销不再需要的旧连接。
 
-iOS 上的主屏幕应用可能保留安装时的状态栏配置，刷新或更新 Service Worker 不一定能改变它。需要重新添加主屏幕应用时，先确认所有更改与附件已同步并导出备份，再从 Safari 打开更新后的站点执行操作；不要在有未同步内容时移除应用或清除站点数据。客户端在这部分的行为约束见[系统设计](system-design.md#布局滚动与焦点)。
+> [!WARNING]
+> 应用进程与维护工具共用数据目录锁，服务运行期间会拒绝停机维护操作。请勿手工修改 `PRAGMA user_version`，也不要删除仍有活动连接的 WAL 文件。
+
+### 常规升级步骤
+
+- **Docker 部署**：先执行在线备份 → 更新 `docker-compose.yml` 中的镜像版本标签或摘要 → 拉取镜像并重启容器。
+- **pnpm 部署**：先执行在线备份 → 在独立目录检出新版本标签，依次执行 `pnpm --filter mint-notes... install --frozen-lockfile`、`pnpm build`（带 `APP_VERSION`）与 `pnpm prune --prod` → 停止旧服务、切换工作目录并启动新版本 → 确认业务正常后再清理旧构建目录。
+
+> [!TIP]
+> **iOS 主屏幕应用提示**：iOS 的 PWA 主屏幕图标可能会缓存安装时的状态栏配置，单纯刷新页面或更新 Service Worker 不一定生效。如需重新添加到主屏幕，请先确认所有编辑与附件已同步并导出备份，再从 Safari 打开更新后的站点重新添加；切勿在仍有未同步内容时移除应用或清除站点数据。
 
 ### 版本升级说明
 
-当前版本支持 schema v2 至 v6 到 v7 的保留数据迁移，继续使用浏览器数据库 `webmd-notes-v2`，内部版本为 10。通用应用缓存为 v4。服务端在首次 DDL 前创建并验证 `backups/pre-schema7.sqlite` 及摘要，随后在同一事务中迁移，最后更新版本号。原密文、旧正文修订、历史、密钥及待同步内容保留，不批量重加密。校验或迁移失败终止启动，原库和备份保留。固定备份不会覆盖，重试前先保全该备份。v2 之前的数据库继续按旧部署导出迁移，不自动删除。
+升级到当前版本时，请注意以下数据结构与协议变更：
 
-服务端与 PWA 前端一起升级。旧客户端需刷新后继续使用在线功能。升级会结束旧版在线会话。已验证的本机缓存仍可离线解锁，首次建立新版设备恢复授权时，请联网用主密码登录并选择记住设备。回退前保留浏览器待同步记录及升级后的数据库。
+- **数据库自动迁移（schema v2–v6 → v7）**：
+  - 服务端在执行结构变更前，会自动创建并校验 `backups/pre-schema7.sqlite` 及其摘要，再于同一事务内完成迁移，不批量重加密既有密文、历史、密钥或待同步记录。
+  - 若校验或迁移失败，服务会中止启动并完整保留原库与备份。该固定备份不会被覆盖，重试前请先妥善保全。
+  - 浏览器数据库继续沿用 `webmd-notes-v2`（内部版本 `10`），通用应用缓存版本为 `v4`。更早期的 v2 前数据库不自动删除，请按旧版本导出迁移。
+- **同步协议升级（v3）与会话更新**：
+  - 请同步升级服务端与前端。旧版浏览器及 v1/v2 应用接口会收到 HTTP `426` 升级提示，不会清除本地缓存或凭据。
+  - 独立的 `MintNotesOpenClaw` 插件按[应用接口适配](application-connections.md)自行升级，不作为本体发布前置条件。既有应用密钥、对象 AAD、操作 ID 与附件 URL 保持兼容，首次解锁仍需核对旧附件归属。
+  - 升级会结束旧版在线会话；已验证的本机缓存仍支持离线解锁，联网后如需建立新版设备恢复授权，请用主密码登录并勾选「记住设备」。
+- **长文分块同步与存储配额**：
+  - 升级后，长笔记会在实际编辑正文时自动转换为分块格式；旧笔记可读且历史快照格式不变。
+  - 由于自动历史和应用编辑前快照仍上传完整正文，编辑单次总流量不一定总是减少。首版暂不自动回收无引用的旧正文块，其空间仍计入总配额；若需紧急停止新笔记的格式转换，可设 `NOTE_BODY_CHUNKING=false`（已分块笔记仍可正常读写）。
+- **回收磁盘物理空间（停机压缩）**：
+  - 清理数据释放的是逻辑配额，SQLite 通常会复用空闲页而不立即缩小文件体积。如需收缩物理文件，请停机后使用压缩命令（执行前会自动创建维护前备份并做完整性检查），不要在定时任务中频繁执行全库 `VACUUM`：
 
-升级后长笔记在实际正文编辑时自动使用分块同步。原有笔记可继续读取，历史快照格式保持不变。历史仍上传完整快照，自动历史或应用编辑前快照可能使整次编辑的总流量接近整篇上传；不保证所有编辑都减少流量。首版不自动清理无引用正文块，其空间计入总配额；空间不足会保留待同步内容并阻止增长。`NOTE_BODY_CHUNKING=false`可紧急停止新的格式转换，已分块笔记继续读写；同步状态检查后客户端接收该设置，服务端同时拒绝新的转换提交。
+    ```bash
+    pnpm storage:maintenance compact --data-dir /data
+    pnpm storage:maintenance compact --data-dir /data --apply
+    ```
 
-同步协议为v3，旧浏览器和v1/v2应用接口返回426升级提示，不清除缓存或凭据。部署时同时更新网页和通用客户端。独立`MintNotesOpenClaw`项目按[应用适配说明](application-connections.md)自行更新，不作为本体发布前置条件。原应用密钥、旧对象AAD、操作ID和附件URL保持兼容，既有幂等请求继续返回原回执。首次解锁仍须核对旧附件归属。
-
-清理释放逻辑用量后，SQLite通常复用空闲页而不立即缩小文件。需要收回磁盘时，停止服务并运行以下命令；会先创建维护前备份，再执行压缩和完整性检查：
-
-```bash
-pnpm storage:maintenance compact --data-dir /data
-pnpm storage:maintenance compact --data-dir /data --apply
-```
-
-不在每小时任务中执行全库`VACUUM`。回退到不了解schema v7或v3同步的版本前，先保全升级后的数据库与客户端待同步内容，再整体恢复升级前备份并轮换epoch，不能只切换旧程序。新时间线内容通过独立恢复副本保全。
-
-## 发布镜像
-
-稳定 Git 标签 `vMAJOR.MINOR.PATCH` 是应用版本的唯一来源，`package.json` 中的 `0.0.0` 不是发布版本。发布前应在 `CHANGELOG.md` 中加入带日期的对应版本，并在准确的标签上运行：
-
-```bash
-pnpm --filter mint-notes... install --frozen-lockfile
-pnpm typecheck
-pnpm test
-APP_VERSION="$(node scripts/release-version.mjs "$(git describe --tags --exact-match)")" pnpm build
-pnpm test:crypto-worker
-pnpm test:smoke
-pnpm test:storage-browser
-docker compose config
-```
-
-官方镜像同时发布 `linux/amd64`、`linux/arm64` 的不可变版本标签与 `latest`；生产应固定版本或摘要。已公开标签不得移动，失败版本应发布补丁版本。
-
-镜像的构建阶段安装 Mint 本体及通用客户端的完整依赖，生成客户端与服务端产物；独立的生产依赖阶段使用 `pnpm --filter mint-notes... install --frozen-lockfile --prod` 安装服务端依赖。运行阶段复制生产依赖、`dist`、`server-dist` 及 `packages/application-client` 的清单和构建产物。OpenClaw 插件在独立的 `MintNotesOpenClaw` 仓库安装和构建，不运行在 Mint 容器中，本仓库的依赖不包含 OpenClaw SDK。仅供浏览器打包使用的依赖归入 `devDependencies`；pnpm 部署须先构建，再执行 `pnpm prune --prod`。文件复制时直接设置所有者，避免递归修改所有者产生重复镜像层。
+- **版本回退要求**：
+  - 如需回退到不支持 schema v7 或 v3 同步的旧版本，**切勿只回退程序文件**。必须先保全升级后的数据库与客户端待同步内容，再整体恢复升级前备份并执行 `rotate-epoch`；来自新时间线的本地内容将由客户端以独立恢复副本保留。

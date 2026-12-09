@@ -4,100 +4,140 @@
   <img src="public/icon.svg" alt="Mint Notes" width="128" height="128">
 </p>
 
-Mint Notes 是一款自托管的轻量 Markdown 笔记应用，支持多用户、PWA 离线编辑和跨设备同步。
+<p align="center">
+  <strong>一款本地优先、端到端加密的自托管多用户 Markdown 笔记应用</strong>
+</p>
 
-## 主要能力
+<p align="center">
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#文档导航">文档导航</a> ·
+  <a href="#常见问题">常见问题</a> ·
+  <a href="https://github.com/Gouou7/MintNotes/issues">反馈问题</a>
+</p>
 
-- **Markdown 编辑**：支持实时编辑与源码显示，“显示源码”和“只读”开关可独立切换，并记住当前设备的统一偏好；基于 Typora-web，支持 GFM、代码高亮与复制、脚注、注释、数学公式、Mermaid、WikiLink、Callout、YAML Front Matter 与 HTTPS 外部图片。
-- **笔记整理**：文件夹、多关键词搜索、快速切换（`Ctrl/⌘ + K`）、快捷键（按 `?` 或在「设置 → 通用」中查看）、排序、固定、保护笔记、回收站、加密历史（支持保留版本）与图片附件。
-- **本地优先**：内容先加密写入浏览器的 IndexedDB，已下载的正文可离线使用，恢复网络后后台同步；点击底栏状态可查看同步详情与手动重试。
-- **长文同步**：长笔记复用未变化的加密内容块；并发修改保留冲突副本，设置中可重试或导出保留的恢复原稿。
-- **账户与恢复**：支持多用户、PWA 账号切换、恢复密钥和记住设备。各账号可以单独设置本机 PIN。
-- **应用连接**：在已解锁客户端创建仅显示一次、可撤销或到期的独立应用密钥，连接 OpenClaw；插件支持离线读取、在线编辑与现有附件读取。
-- **数据迁移**：导入、导出 Markdown 与 ZIP，保留目录结构和附件；重名自动编号，缺失图片等问题在导入结果中列出。
+Mint Notes 采用单进程 Node.js 服务与 SQLite 存储，无需配置 Redis、对象存储或外部搜索服务即可自托管部署。所有笔记、标签、目录、历史版本与图片附件均在浏览器本地加密后再同步至服务器，支持 PWA 安装与离线编辑。
 
-新设备优先同步列表和正在打开的正文。笔记同步默认为「仅需要时同步」，也可选择在空闲时同步指定数量的近期笔记或同步全部。存储设置还可管理用量、历史、回收站及笔记迁移。管理员可逐用户设置总配额，用户可自行调整历史预算。服务器配额与浏览器本地存储状态分别展示。
+## 核心特性
 
-## Docker 快速开始
+- **所见即所得与源码双视图**：基于 [typora-web](https://github.com/Yuyz0112/typora-web)，提供实时渲染与 Markdown 源码两种界面，并可独立切换「只读」模式。支持 GFM、代码高亮与一键复制、数学公式（KaTeX）、Mermaid 图表、Callout、脚注、注释、WikiLink、YAML Front Matter 以及外部 HTTPS 图片。
+- **端到端加密与多用户隔离**：内容在客户端使用 AES-256-GCM 加密，服务器仅保存密文与必要的同步元数据。支持多用户独立空间、恢复密钥、记住设备、账号切换以及按账号配置的本机 PIN 解锁。
+- **本地优先与离线可用**：编辑结果先加密写入浏览器 IndexedDB，不依赖网络即可查看和编辑已缓存笔记，恢复联网后后台自动同步。新设备优先拉取目录和当前打开的笔记，正文同步策略支持「仅需要时同步」「同步近期笔记」和「同步全部」。
+- **长文分块同步与版本保护**：长笔记自动复用未变化的内容块；并发修改时保留服务器版本并将本地更改另存为冲突副本，避免直接覆盖。内置自动历史轮转、手动「保留版本」快照与回收站，并支持按用户配置总存储配额与历史预算。
+- **高效整理与完整迁移**：支持文件夹层级、多关键词搜索、快速切换（`Ctrl/⌘ + K`）、快捷键帮助（`?`）、固定、保护笔记与加密图片附件。支持 Markdown 与 ZIP 格式的导入和导出，完整保留目录结构与附件。
+- **受控应用连接**：可在已解锁客户端创建仅显示一次、可设权限与过期时间的独立应用密钥，用于接入 [OpenClaw](docs/application-connections.md) 等受信任工具。
 
-生产部署需要 Docker Engine、Docker Compose v2、HTTPS 域名和反向代理。
+## 快速开始
+
+生产部署建议使用 **Docker Engine + Docker Compose v2**，并在前置配置 **HTTPS 反向代理**（如 Nginx、Caddy）。
+
+### 1. 使用 Docker Compose 启动服务
 
 ```bash
 cp .env.example .env
 mkdir -p notes-data
 docker compose config
+```
+
+使用 Docker Hub 预构建多平台镜像（推荐）：
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+如需直接从当前源码本地构建镜像：
+
+```bash
 docker compose up --build -d
 docker compose ps
 ```
 
-`.env` 默认值适用于标准 HTTPS 反向代理方案，通常无需修改；Linux 用户应让 `PUID`、`PGID` 与 `notes-data` 目录的所有者一致。Compose 默认只在主机的 `127.0.0.1:8787` 监听，请按[反向代理示例](deploy/nginx.conf.example)配置域名和证书，通过 HTTPS 对外提供服务。
+> [!NOTE]
+> - `.env` 的默认值已适配标准 HTTPS 反向代理，通常无需修改。
+> - Linux 主机请确保 `.env` 中的 `PUID` 和 `PGID` 与 `notes-data` 目录所有者一致（可通过 `id -u` 和 `id -g` 查看），且不要设为 `0`。
+> - 容器默认仅绑定在主机的 `127.0.0.1:8787`，可通过 `curl http://127.0.0.1:8787/api/health` 检查服务是否就绪（预期返回 `{"ok":true}`）。
 
-首次打开站点时创建的账户即为管理员，恢复密钥只显示一次，请立即保存；参数含义、升级与恢复流程见[部署指南](docs/deployment.md)。
+### 2. 配置 HTTPS 反向代理
 
-## 数据安全提示
+参考 [`deploy/nginx.conf.example`](deploy/nginx.conf.example) 为域名配置 TLS 证书和反向代理，将流量转发至 `127.0.0.1:8787`（注意为 `/api/sync/events` 关闭代理缓冲以支持实时同步推送）。
 
-- **恢复密钥**：保存到密码管理器或受保护的离线位置；忘记主密码且没有恢复密钥时，无法恢复保险库。
-- **导出与备份**：导出结果是明文，应保存到可信或另行加密的位置；服务器备份方法见[部署指南](docs/deployment.md#备份)。
-- **本地数据**：锁定保留本地密文与待同步更改；登出会删除当前账户的浏览器数据，清除站点数据也可能丢失尚未同步的唯一副本。出现本地保存失败警告时，不要关闭保险库或清除数据。
-- **应用密钥**：连接软件获得整个保险库的解密能力，请仅授权可信软件；撤销不能清除软件已保存的数据。
-- **历史与空间**：自动历史轮转，手动快照默认保留；整篇笔记永久清除会删除包括保留版本在内的全部历史与附件。正文旧块暂不自动回收，继续计入配额。旧同步客户端须升级至 v3，部署前请阅读[升级说明](docs/deployment.md#恢复与升级)。
-- **应用更新**：激活 PWA 新版本前，先确认最新编辑已保存到本地。
+### 3. 初始化管理员账户
 
-## 技术概览
+通过 HTTPS 域名首次访问站点，创建的第一个账户将自动成为管理员。
 
-- 客户端：React、TypeScript、Vite、ProseMirror、Dexie／IndexedDB
-- 服务端：Fastify、SQLite
-- 内容处理：Typora-web／MarkdownIt、KaTeX、Mermaid、highlight.js
-- 部署与浏览器：Docker Compose 单容器、非 root 运行；需支持 Web Crypto 与 IndexedDB，提供移动布局与 PWA 安装支持；iPhone／iPad 的输入法、软键盘、安全区域与触摸交互按[编辑器验收要求](docs/editor-architecture.md#验收)进行实机验证
+> [!IMPORTANT]
+> 注册完成后页面会**仅显示一次恢复密钥**，请立即妥善保存到密码管理器或离线安全位置。忘记主密码且没有恢复密钥时，无法找回已加密的数据。
+
+更多部署方式（含主机 pnpm 部署）、环境变量说明、备份、恢复与版本升级，请阅读[部署指南](docs/deployment.md)。
+
+## 数据安全须知
+
+- **妥善保管恢复密钥**：端到端加密意味着服务器无法重置或解密你的笔记；失去主密码与恢复密钥将永久无法访问保险库。
+- **导出文件为明文**：导出的 Markdown 和 ZIP 不再受端到端加密保护，请存放在可信设备或另行加密。服务器密文备份方法见[备份说明](docs/deployment.md#备份)。
+- **理解本地数据生命周期**：「锁定」仅清除内存中的密钥和明文，保留本地密文与待同步更改；「登出」或清除浏览器站点数据会删除本地尚未同步的内容。如底部出现本地保存失败警告，请先导出备份，切勿关闭或清理数据。
+- **谨慎授权应用密钥**：应用连接授予目标软件整个保险库的解密能力，请仅授权给可信工具；撤销连接会阻止后续同步，但无法删除对方已经保存的本地副本。
+- **历史与空间管理**：自动历史会按策略轮转，手动标记的「保留版本」不参与自动清理；永久清除整篇笔记会一并删除其全部历史与附件。
+- **升级提示**：激活 PWA 新版本前，请先确认最新编辑已保存到本地；旧版本同步客户端升级前请先查看[恢复与升级](docs/deployment.md#恢复与升级)。
 
 ## 本地开发
 
-需要 [`.nvmrc`](.nvmrc) 指定的 Node.js 24 LTS，以及 `package.json#packageManager` 指定的 pnpm 版本（当前为 11.9.0）。Windows、macOS 和 CI 使用同一 Node.js 补丁版本。环境切换与依赖安装要求见[部署指南](docs/deployment.md#pnpm-部署)。
+需要 [`.nvmrc`](.nvmrc) 指定的 Node.js 24 LTS（当前为 `24.22.1`）以及 `package.json#packageManager` 指定的 pnpm（当前为 `11.9.0`）。
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-编辑器开发和构建会自动校验上游快照并应用本地补丁，生成目录无需手动维护；维护方式见[补丁说明](src/editor/patches/README.md)，行为约束见[编辑器架构](docs/editor-architecture.md)。实时编辑遵循上游的 Markdown 序列化行为，编辑后可能发生等价格式变化，跨源码／渲染界面不共享撤销历史。
+启动后，Vite 前端默认监听 `http://localhost:5173`，并将 `/api` 请求转发至 `http://127.0.0.1:8787` 的 Fastify 服务端；开发数据库自动初始化在 `data/notes.sqlite`。
 
-Vite 默认运行在 `http://localhost:5173`，并将 `/api` 转发到 `http://127.0.0.1:8787` 的 Fastify 服务。常用检查命令为 `pnpm typecheck`、`pnpm test` 与 `pnpm build`；`pnpm test:crypto-worker`、`pnpm test:smoke` 分别检查加密 Worker 与 API，运行前需重新构建。
+常用检查与构建命令、编辑器补丁说明及 Windows 常见问题排障，请参阅[开发指南](docs/development.md)。
 
-## 文档
+## 技术栈
 
-| 文档 | 内容 |
+- **客户端**：React、TypeScript、Vite、ProseMirror、Dexie（IndexedDB）、PWA
+- **服务端**：Fastify、SQLite（`better-sqlite3`，WAL 模式）
+- **内容渲染**：typora-web / MarkdownIt、KaTeX、Mermaid、highlight.js
+- **部署与运行环境**：单容器非 root 运行；客户端需使用支持 Web Crypto 与 IndexedDB 的现代浏览器
+
+## 文档导航
+
+| 文档 | 说明 |
 | --- | --- |
-| [开发指南](docs/development.md) | 本地开发环境、常用命令与常见排障 |
-| [部署指南](docs/deployment.md) | 部署、配置、备份、恢复、升级与发布 |
-| [系统设计](docs/system-design.md) | 已采纳的系统架构、数据流、安全边界与设计约束 |
-| [应用接口适配](docs/application-connections.md) | 应用连接流程、密文 API、通用客户端与 OpenClaw 插件接入 |
-| [编辑器架构](docs/editor-architecture.md) | Markdown 编辑器的设计原则与验收要求 |
-| [变更日志](CHANGELOG.md) | 未发布与已发布版本的新增、调整和修复 |
-
-问题与建议请提交到 [GitHub Issues](https://github.com/Gouou7/MintNotes/issues)。
+| [部署指南](docs/deployment.md) | Docker Compose 与 pnpm 部署、环境变量、反向代理、备份、恢复与升级 |
+| [开发指南](docs/development.md) | 本地开发环境、常用命令、排障与版本镜像发布 |
+| [应用接口适配](docs/application-connections.md) | 应用连接流程、密文 API、通用客户端与外部插件接入说明 |
+| [系统设计](docs/system-design.md) | 架构划分、端到端加密边界、同步机制、配额与安全约束 |
+| [编辑器架构](docs/editor-architecture.md) | 上游集成方式、功能补丁、交互规则与验收要求 |
+| [变更日志](CHANGELOG.md) | 各版本的新增功能、调整与问题修复记录 |
 
 ## 常见问题
 
-- **切换账户**：点击侧栏底部的「切换用户」，可在列表中选择已记住的账号或登录其他账号。如果已启用本机 PIN，先点击侧栏的「锁定」，再从锁屏切换。记住设备后，下次启动可恢复该账号。
+- **如何切换账户？**
+  点击侧栏底部的「切换用户」，即可选择已记住的账号或登录其他账号。如果当前账号启用了本机 PIN，请先点击「锁定」，再从锁屏页切换。
+- **忘记主密码或恢复密钥怎么办？**
+  忘记主密码时可通过恢复密钥重置；仍处于已解锁状态的客户端可以重新生成恢复密钥。若两者同时丢失，则无法恢复数据。
+- **状态栏一直显示「同步中」怎么办？**
+  本地编辑会优先保存在浏览器中，不会因网络阻塞。请先确认网络连接正常，再检查服务端 `/api/health` 状态以及反向代理是否正确关闭了 `/api/sync/events` 的缓冲。
+- **附件上传被拒绝怎么办？**
+  客户端限制单张图片不超过 25 MiB，服务端上限由 `MAX_ATTACHMENT_SIZE_MB` 控制。同时仅支持常见栅格图片格式（拒绝 SVG），且受用户存储配额限制。
+- **如何在笔记中显示外部图片？**
+  直接在 Markdown 中使用 HTTPS 链接（如 `![说明](https://example.com/image.png)`）即可在渲染界面和只读视图中加载。外部图片由浏览器直连获取，不经过服务器代理，也不受端到端加密和离线缓存保护，详情见[外部图片显示](docs/system-design.md#外部图片显示)。
+- **离线时为什么无法登录？**
+  只有在当前设备勾选过「记住设备」的账号才能离线打开本地保险库（启用了 PIN 时需先输入 PIN）；未记住的设备必须联网验证身份。
+- **版本更新后界面显示异常怎么办？**
+  先确认最新编辑已在本地保存，然后刷新页面；iOS 主屏幕安装的应用有时需要重新添加到主屏幕，操作前请先完成同步并做好备份。
 
-- **忘记主密码或恢复密钥**：可在已解锁的客户端重新设置恢复密钥，主密码可使用恢复密钥进行找回。若恢复密钥也丢失，则数据无法恢复。
-- **一直显示同步中**：本地保存不等待网络；先确认设备在线，再检查服务器健康检查与反向代理的服务器发送事件（SSE）配置。
-- **更新后界面异常**：先确认编辑已保存，再刷新页面；iOS 主屏幕应用可能需要重新添加，操作前先同步并导出。
-- **附件上传被拒绝**：客户端单图上限为 25 MiB，服务端上限由 `MAX_ATTACHMENT_SIZE_MB` 决定；图片格式与用户配额同样受限。
-- **显示外部图片**：在正文中写入 `![图片说明](https://example.com/image.png)`，渲染界面会显示图片，包括只读状态；需要图片站点允许外部加载，离线可用性与隐私边界见[系统设计](docs/system-design.md#外部图片显示)。
-- **离线无法登录**：已记住设备可离线打开本地保险库（有 PIN 时先解锁），未记住的设备必须联网验证。
+## 许可证与致谢
 
-## 许可证
+Mint Notes 基于 [MIT 许可证](LICENSE) 开源。
 
-Mint Notes 采用 [MIT 许可证](LICENSE)。
+本项目使用并感谢以下开源项目（完整许可文本见 [`public/THIRD_PARTY_NOTICES.txt`](public/THIRD_PARTY_NOTICES.txt)）：
 
-## 致谢
-
-- [typora-web](https://github.com/Yuyz0112/typora-web)：编辑器核心的上游项目，采用 MIT 许可证。
-- [KaTeX](https://katex.org/)：用于渲染数学公式，采用 MIT 许可证。
-- [Mermaid](https://mermaid.js.org/)：用于渲染图表，采用 MIT 许可证。
-- [highlight.js](https://highlightjs.org/)：用于本地代码语法高亮，采用 BSD 3-Clause 许可证。
-- [shadcn/ui](https://ui.shadcn.com/) 提供界面组件，采用 MIT 许可证。
-- [Lucide React](https://lucide.dev/)：用于界面图标，采用 ISC 许可证；其中部分源自 Feather 的图标采用 MIT 许可证。
-
-完整的许可文本见[第三方许可声明](public/THIRD_PARTY_NOTICES.txt)，并随发布包一同提供。
+- [typora-web](https://github.com/Yuyz0112/typora-web) — Markdown 编辑器核心（MIT）
+- [KaTeX](https://katex.org/) — 本地数学公式渲染（MIT）
+- [Mermaid](https://mermaid.js.org/) — 本地流程图与图表渲染（MIT）
+- [highlight.js](https://highlightjs.org/) — 本地代码语法高亮（BSD 3-Clause）
+- [shadcn/ui](https://ui.shadcn.com/) — 界面基础组件（MIT）
+- [Lucide React](https://lucide.dev/) — 界面图标（ISC，部分源自 Feather 为 MIT）
