@@ -1,3 +1,6 @@
+# Independent local checkout
+/MintNotes-MCP/
+
 # Dependencies and package-manager state
 node_modules/
 .pnpm-store/
