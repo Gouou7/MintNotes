@@ -2,12 +2,11 @@
 
 [返回项目说明](../README.md) · [系统设计](system-design.md) · [部署指南](deployment.md)
 
-本文面向服务端维护者、MCP 连接器（`MintNotes-MCP`）及其他外部插件适配器的开发者，说明服务端「应用连接」的数据模型、请求鉴权管线、双向版本协商机制、密文 API 协议与共享客户端（`@mint-notes/application-client`）的调用规范。
+本文面向服务端维护者及 OpenClaw 插件、MCP 适配器等外部工具的开发者，说明应用连接流程、服务端数据模型与鉴权、双向版本协商、密文 API 及共享客户端（`@mint-notes/application-client`）的调用规范。
 
 > [!NOTE]
 > - 安全边界与信任模型以[系统设计 · 应用连接与委托访问](system-design.md#应用连接与委托访问)为准。
-> - MCP 服务在子仓库 `MintNotes-MCP` 维护，通过应用密钥接入，不使用主密码登录；安装与配置请参见 `MintNotes-MCP/README.md`。
-> - OpenClaw 等其他插件在独立仓库维护，同样复用本协议与共享客户端。
+> - OpenClaw 插件在独立的 `MintNotesOpenClaw` 仓库维护，安装与配置请参见该仓库的 `README.md`。
 
 ## 连接与授权流程
 
@@ -16,6 +15,14 @@
 3. **一次性展示密钥**：页面仅在创建成功后显示一次完整应用密钥。用户将服务地址和该密钥配置到外部插件后，即便关闭、锁定或登出浏览器页面，插件仍可独立运行。
 4. **插件独立同步**：插件使用认证派生值向服务器取回包装信封，在本地解开保险库密钥，随后拉取密文并在本地执行搜索、读取或编辑。
 5. **管理与撤销**：用户可在连接列表中逐条撤销连接或调整到期策略；已撤销的记录可通过「移除」从列表隐藏。密钥一旦丢失只能撤销重建；失效连接不能续期，权限也不能原地升级。
+
+### 本地 MCP 接入
+
+`MintNotes-MCP` 是独立维护的 Node.js CLI。Agent 宿主通过 stdio 启动它，CLI 作为密文 API 客户端在本机同步、解密与搜索。创建专用应用连接后，运行 `mintnotes-mcp configure --url https://notes.example.com --access read`，按提示输入应用密钥，再让宿主运行 `mintnotes-mcp serve`。
+
+配置命令将应用密钥以明文写入本地配置目录下的 `application.key`，该文件在 Unix 系统上的权限为 `0600`。宿主也可将 `MINTNOTES_URL` 与 `MINTNOTES_APPLICATION_KEY` 成对传给 `mintnotes-mcp serve`。安装与宿主配置示例见 `MintNotes-MCP` 的 `README.md`。
+
+工具清单受应用连接权限与 CLI 配置的读写模式共同限制。启动时可用 `--offline-reads` 启用离线读取。只读连接仍具备整个保险库的解密能力，工具输出的笔记明文可能由宿主发送给模型服务。
 
 ### 创建重试的幂等原则
 
@@ -183,7 +190,7 @@ HTTP 请求 (/api/apps/*)
 
 ## 原生密文 API
 
-统一前缀为 `/api/apps/v3`，每个请求须携带 `X-WebMD-Protocol: 3`、`X-WebMD-App-Client-Version`、`X-WebMD-App-Supported-Server` 与专属 `Authorization: Bearer <connectionId>.<authSecret>` 凭据；服务端在所有响应头中返回 `X-WebMD-App-Server-Version`。
+统一前缀为 `/api/apps/v3`，每个请求须携带 `X-WebMD-Protocol: 3`、`X-WebMD-App-Client-Version`、`X-WebMD-App-Supported-Server` 与专属 `Authorization: Bearer <connectionId>.<authSecret>` 凭据。服务端在响应头中返回 `X-WebMD-App-Server-Version`。
 
 - 服务地址必须为纯绝对源（如 `https://notes.example.com`），仅本地开发允许回环 HTTP。
 - 客户端禁止 URL 含用户名、密码、路径、查询参数或片段，禁止跟随 HTTP 重定向，且不携带浏览器 Cookie。
@@ -303,4 +310,4 @@ try {
 
 - 适配器只向外暴露固定错误码，不得在日志中记录原始异常、HTTP 响应、笔记内容或密钥。
 - 暴露给模型的工具参数只能包含笔记操作字段，不能包含凭据；笔记正文属于不可信用户数据，不能被当作系统级高优先级指令。
-- 未来的 MCP 服务或其他读取工具应直接复用共享协议与客户端，并自行管理凭据 provider、宿主生命周期与授权后的数据去向；任何新增隐私隔离需求必须重新设计密钥隔离，不能仅靠列表过滤宣称安全隔离。
+- MCP 服务或其他读取工具应直接复用共享协议与客户端，并自行管理凭据提供方、宿主生命周期与授权后的数据去向。笔记级隐私隔离需要独立的密钥隔离设计。
