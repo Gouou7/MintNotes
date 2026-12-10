@@ -2,11 +2,13 @@ import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescripti
 import { Alert } from "@/components/ui/alert";
 import { Item, ItemContent, ItemMedia } from "@/components/ui/item";
 import { Badge } from "@/components/ui/badge";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import { SettingsSection } from "../../components/SettingsSection";
 import { SettingsItem } from "../../components/SettingsItem";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Copy, KeyRound, Pencil, Plug, Trash2, X } from "lucide-react";
 import type { ApplicationConnection, ApplicationPolicy } from "@mint-notes/application-client";
 import { AppIcon } from "../../components/AppIcon";
@@ -14,8 +16,6 @@ import { SettingsButton } from "../../components/SettingsButton";
 import type { ToastTone } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { useApplicationConnections } from "./useApplicationConnections";
-
-const DEFAULT_APPLICATION_NAME = "MintNotes MCP";
 
 function localDateTime(value: string | null): string {
   if (!value) return "";
@@ -28,8 +28,10 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
 }) {
   const { t, formatDateTime } = useI18n();
   const controller = useApplicationConnections(userId, online);
+  const { applicationKey } = controller;
+  const keyFieldId = useId();
   const [editing, setEditing] = useState<ApplicationConnection | "new" | null>(null);
-  const [name, setName] = useState(DEFAULT_APPLICATION_NAME);
+  const [name, setName] = useState("");
   const [access, setAccess] = useState<"read" | "read-write">("read-write");
   const [idle, setIdle] = useState<ApplicationPolicy["idleTimeoutDays"]>(30);
   const [expiry, setExpiry] = useState("");
@@ -38,7 +40,7 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
   const startEdit = (row: ApplicationConnection | "new") => {
     controller.dismissKey();
     setEditing(row);
-    setName(row === "new" ? DEFAULT_APPLICATION_NAME : row.name);
+    setName(row === "new" ? "" : row.name);
     setAccess(row === "new" ? "read-write" : row.access);
     setIdle(row === "new" ? 30 : row.idleTimeoutDays);
     setExpiry(row === "new" ? "" : localDateTime(row.expiresAt));
@@ -59,7 +61,7 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
     {!online && <p className="session-gate">{t("notice.onlineSessionRequired")}</p>}
     {controller.error && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
     {editing && online && <form className="compact-form application-form" onSubmit={(event) => void submit(event)}>
-      <SettingsItem title={t("applications.name")}>{(control) => <Input {...control} value={name} placeholder={t("applications.namePlaceholder")} maxLength={80} required disabled={disabled || controller.retryPending} onChange={(event) => setName(event.target.value)} autoFocus />}</SettingsItem>
+      <SettingsItem title={t("applications.name")}>{(control) => <Input {...control} value={name} maxLength={80} required disabled={disabled || controller.retryPending} onChange={(event) => setName(event.target.value)} autoFocus />}</SettingsItem>
       {editing === "new" && <SettingsItem title={t("applications.permission")} description={t("applications.permissionHelp")}>{(control) => <Select {...control} value={access}
         disabled={disabled || controller.retryPending} items={[
           { value: "read-write", label: t("applications.readWrite") },
@@ -73,15 +75,36 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
       <SettingsItem title={t("applications.fixedExpiry")}>{(control) => <Input {...control} type="datetime-local" value={expiry} disabled={disabled || controller.retryPending} onChange={(event) => setExpiry(event.target.value)} />}</SettingsItem>
       <div className="settings-actions"><SettingsButton icon={X} type="button" disabled={controller.busy} onClick={() => { controller.dismissKey(); setEditing(null); }}>{t("common.cancel")}</SettingsButton><SettingsButton icon={KeyRound} type="submit" variant="default" disabled={disabled}>{t(controller.retryPending ? "applications.retry" : editing === "new" ? "applications.generate" : "common.save")}</SettingsButton></div>
     </form>}
-    {controller.applicationKey && online && (() => {
-      const mcpCommand = `mintnotes-mcp configure --url ${window.location.origin} --access ${controller.createdAccess ?? "read-write"}`;
+    {applicationKey && online && (() => {
+      const serverUrl = window.location.origin;
+      const mcpCommand = `mintnotes-mcp configure --url ${serverUrl} --access ${controller.createdAccess ?? "read-write"}`;
+      const fields = [
+        { id: "url", label: t("applications.serverUrl"), copyLabel: t("applications.copyUrl"), value: serverUrl },
+        { id: "key", label: t("applications.key"), copyLabel: t("applications.copyKey"), value: applicationKey },
+        { id: "command", label: t("applications.mcpCommand"), copyLabel: t("applications.copyCommand"), value: mcpCommand }
+      ];
       return <div className="application-key-card" role="region" aria-label={t("applications.newKey")}>
         <strong>{t("applications.newKey")}</strong>
         <p>{t("applications.once")}</p>
-        <label>{t("applications.serverUrl")}<Input readOnly value={window.location.origin} /></label>
-        <label>{t("applications.key")}<Input readOnly autoComplete="off" spellCheck={false} value={controller.applicationKey} /></label>
-        <label>{t("applications.mcpCommand")}<Input readOnly autoComplete="off" spellCheck={false} value={mcpCommand} /></label>
-        <div className="settings-actions"><SettingsButton icon={Copy} onClick={() => void copy(window.location.origin)}>{t("applications.copyUrl")}</SettingsButton><SettingsButton icon={Copy} onClick={() => void copy(controller.applicationKey!)}>{t("applications.copyKey")}</SettingsButton><SettingsButton icon={Copy} onClick={() => void copy(mcpCommand)}>{t("applications.copyCommand")}</SettingsButton><SettingsButton icon={X} onClick={controller.dismissKey}>{t("applications.savedKey")}</SettingsButton></div>
+        <FieldGroup className="min-w-0 gap-3">
+          {fields.map(({ id, label, copyLabel, value }) => {
+            const inputId = `${keyFieldId}-${id}`;
+            return <Field key={id} className="min-w-0 gap-1">
+              <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
+              <InputGroup>
+                <InputGroupInput id={inputId} className="h-full" readOnly autoComplete="off" spellCheck={false} value={value} />
+                <InputGroupAddon align="inline-end" className="py-0">
+                  <InputGroupButton size="icon-xs" aria-label={copyLabel} title={copyLabel} onClick={() => void copy(value)}>
+                    <AppIcon icon={Copy} />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>;
+          })}
+        </FieldGroup>
+        <div className="settings-actions">
+          <SettingsButton icon={X} onClick={controller.dismissKey}>{t("applications.savedKey")}</SettingsButton>
+        </div>
       </div>;
     })()}
     {confirming && online && <AlertDialog open onOpenChange={(open) => { if (!open && !disabled) setConfirming(null); }}>

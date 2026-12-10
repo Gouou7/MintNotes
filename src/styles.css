@@ -556,7 +556,7 @@ body {
 .settings-scroll-content > .auth-guidance { flex: 0 0 auto; margin: 0 0 20px; }
 .settings-section { display: grid; gap: 15px; }
 .application-connections { display: grid; gap: 15px; min-width: 0; }
-.application-protocol-meta { justify-self: end; color: var(--settings-list-muted, var(--muted)); font-size: max(10px, calc(var(--settings-font-size, 14px) - 3px)); line-height: 1.4; font-variant-numeric: tabular-nums; }
+.application-protocol-meta { justify-self: end; color: var(--settings-list-muted, var(--muted)); line-height: 1.4; font-variant-numeric: tabular-nums; }
 .application-form, .application-key-card, .application-confirm { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .application-key-card p, .application-confirm p { margin: 0; }
 .application-key-card input { width: 100%; min-width: 0; font-family: monospace; }
@@ -926,7 +926,7 @@ body {
 }
 
 /* Settings typography follows the current device preference, including nested dialogs. */
-.settings-modal { --font-adjust: calc(var(--settings-font-size) - 14px); --settings-font-size: 14px; --settings-list-muted: color-mix(in srgb, var(--text-strong) 60%, var(--settings-background)); --settings-font-growth: max(0px, calc(var(--settings-font-size) - 14px)); --settings-control-height: var(--settings-action-height); --settings-action-height: calc(32px + var(--settings-font-growth)); font-size: var(--settings-font-size); line-height: 1.5; }
+.settings-modal { --font-adjust: calc(var(--settings-font-size) - 14px); --settings-font-size: 14px; --settings-help-font-size: max(10px, calc(var(--settings-font-size) - 2px)); --settings-list-muted: color-mix(in srgb, var(--text-strong) 60%, var(--settings-background)); --settings-font-growth: max(0px, calc(var(--settings-font-size) - 14px)); --settings-control-height: var(--settings-action-height); --settings-action-height: calc(32px + var(--settings-font-growth)); font-size: var(--settings-font-size); line-height: 1.5; }
 .settings-modal :is(.settings-content, .settings-sidebar, .settings-section) :is(p, span, small, label, input, textarea, select, summary, dt, dd, li, a, em, code) { font-size: var(--settings-font-size); }
 .settings-modal .settings-content .settings-section :is(input, select), .settings-modal .settings-content .settings-control-row > span:first-child { font-size: var(--settings-font-size); }
 .settings-modal .settings-title { font-size: calc(var(--settings-font-size) + 4px); }
@@ -956,7 +956,8 @@ body {
 }
 .settings-modal :is(.settings-content, .settings-section) .settings-item-title { display: block; margin: 0; color: var(--text-strong); font-size: var(--settings-font-size); font-weight: 400; line-height: 1.5; }
 .settings-modal :is(.settings-content, .settings-section) .settings-help,
-.settings-modal .settings-content :is(.about-product p, .about-credits span, .profile-identity small) { color: var(--settings-list-muted); font-size: max(10px, calc(var(--settings-font-size) - 2px)); font-weight: 400; line-height: 1.6; }
+.settings-modal .settings-content :is(.about-product p, .about-credits span, .profile-identity small) { color: var(--settings-list-muted); font-size: var(--settings-help-font-size); font-weight: 400; line-height: 1.6; }
+.settings-modal .settings-section .application-protocol-meta { font-size: calc(var(--settings-help-font-size) - 2px); }
 .settings-modal :is(.settings-content, .settings-section) .settings-help :where(p, span, small, strong, em) { color: inherit; font-size: inherit; font-weight: inherit; }
 .settings-modal :is(.settings-content, .settings-section) .settings-item-description { margin: 0; }
 .settings-modal :is(.settings-content, .settings-section) .settings-help.warning { color: var(--warning-text); }

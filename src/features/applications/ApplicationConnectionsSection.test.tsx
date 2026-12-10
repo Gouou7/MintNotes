@@ -19,6 +19,7 @@ afterEach(async () => {
   document.body.replaceChildren();
   localStorage.clear();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 it("names the application access setting and revokes or removes only the selected connection", async () => {
@@ -49,6 +50,9 @@ it("names the application access setting and revokes or removes only the selecte
   const entries = () => [...container.querySelectorAll(".session-row")];
   expect(entries().map(row => [...row.querySelectorAll("button")].map(node => node.textContent)))
     .toEqual([["编辑", "撤销"], ["撤销"], ["移除记录"]]);
+  await act(async () => button(entries()[0], "编辑").click());
+  expect(container.querySelector<HTMLInputElement>("form input[required]")?.value).toBe("active application");
+  await act(async () => button(container, "取消").click());
   await act(async () => button(entries()[0], "撤销").click());
   expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
   await act(async () => button(document.querySelector("[role=alertdialog]")!, "撤销").click());
@@ -60,7 +64,8 @@ it("names the application access setting and revokes or removes only the selecte
   expect(container.textContent).not.toContain("revoked application");
 });
 
-it("defaults new connection names to MintNotes MCP and shows an MCP setup command without embedding the key", async () => {
+it("starts with a blank connection name, saves the entered name, and shows an MCP setup command without the key", async () => {
+  const applicationName = "My notes tool";
   vi.mocked(cryptoClient.createApplicationCredential).mockResolvedValue({
     applicationKey: "mint-app-v1.00000000-0000-4000-8000-000000000001.secretseed",
     connectionId: "00000000-0000-4000-8000-000000000001",
@@ -72,7 +77,7 @@ it("defaults new connection names to MintNotes MCP and shows an MCP setup comman
       return {
         connection: {
           connectionId: "00000000-0000-4000-8000-000000000001",
-          name: "MintNotes MCP",
+          name: applicationName,
           access: "read-write",
           status: "active",
           createdAt: "2026-10-01T00:00:00Z",
@@ -94,18 +99,35 @@ it("defaults new connection names to MintNotes MCP and shows an MCP setup comman
   const button = (scope: Element, label: string) => [...scope.querySelectorAll("button")].find(node => node.textContent === label)!;
   await act(async () => button(container, "添加连接").click());
   const nameInput = container.querySelector<HTMLInputElement>("form input[required]")!;
-  expect(nameInput.value).toBe("MintNotes MCP");
-  expect(nameInput.value).not.toContain("OpenClaw");
+  expect(nameInput.value).toBe("");
+  expect(nameInput.validity.valueMissing).toBe(true);
   await act(async () => {
-    container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(nameInput, applicationName);
+    nameInput.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  await act(async () => button(container, "生成应用密钥").click());
+  expect(api).toHaveBeenCalledWith("/api/account/application-connections", expect.objectContaining({
+    method: "POST",
+    body: expect.stringContaining(`"name":"${applicationName}"`)
+  }));
   const card = container.querySelector(".application-key-card")!;
   const inputs = [...card.querySelectorAll<HTMLInputElement>("input")];
   expect(inputs).toHaveLength(3);
+  expect(inputs[0].value).toBe(window.location.origin);
   expect(inputs[1].value).toBe("mint-app-v1.00000000-0000-4000-8000-000000000001.secretseed");
   expect(inputs[2].value).toBe(`mintnotes-mcp configure --url ${window.location.origin} --access read-write`);
   expect(inputs[2].value).not.toContain("secretseed");
-  expect(container.querySelector(".application-protocol-meta")?.textContent).toBe("连接协议 v3.1");
+
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  for (const [index, label] of ["复制地址", "复制密钥", "复制命令"].entries()) {
+    const group = inputs[index].closest('[data-slot="input-group"]')!;
+    const copyButton = group.querySelector<HTMLButtonElement>(`[data-align="inline-end"] button[aria-label="${label}"]`)!;
+    expect(copyButton.textContent).toBe("");
+    await act(async () => copyButton.click());
+    expect(writeText).toHaveBeenNthCalledWith(index + 1, inputs[index].value);
+  }
+  expect([...card.querySelectorAll(".settings-actions button")].map(node => node.textContent)).toEqual(["确认已保存密钥"]);
+  expect(container.querySelector(".application-protocol-meta")?.textContent).toBe("协议版本 v3.1");
 });
 
 vi.mock("../session/workspaceServices", async () => {

@@ -628,11 +628,11 @@ describe("SettingsPanel", () => {
     const container = await renderSettings(admin, onNotify);
     await act(async () => button(container, "设备与连接").click());
     await act(async () => { await Promise.resolve(); });
-    const signOutButton = button(container, "让设备退出登录");
+    const signOutButton = button(container.querySelector<HTMLElement>(".session-list")!, "退出登录");
     expect(signOutButton.classList).toContain("session-revoke");
     await act(async () => signOutButton.click());
     const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
-    await act(async () => button(dialog, "让设备退出登录").click());
+    await act(async () => button(dialog, "退出登录").click());
     await act(async () => { await Promise.resolve(); });
     expect(onNotify).toHaveBeenCalledWith("“Firefox · macOS”已退出登录", "info");
     expect(container.querySelector(".notice")).toBeNull();
