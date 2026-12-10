@@ -2,7 +2,7 @@
 
 [返回项目说明](../README.md) · [系统设计](system-design.md) · [部署指南](deployment.md)
 
-本文面向 MCP 连接器（`MintNotes-MCP`）及其他外部读取／插件适配器的开发者，说明应用连接流程、密文 API 协议与共享客户端（`@mint-notes/application-client`）的调用规范。
+本文面向服务端维护者、MCP 连接器（`MintNotes-MCP`）及其他外部插件适配器的开发者，说明服务端「应用连接」的数据模型、请求鉴权管线、双向版本协商机制、密文 API 协议与共享客户端（`@mint-notes/application-client`）的调用规范。
 
 > [!NOTE]
 > - 安全边界与信任模型以[系统设计 · 应用连接与委托访问](system-design.md#应用连接与委托访问)为准。
@@ -27,12 +27,16 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/application-client/src/protocol.ts` | 协议常量、授权模型、有效期计算与错误码定义 |
+| `packages/application-client/src/protocol.ts` | 协议与版本协商常量、版本区间解析、授权模型、有效期计算与错误码定义 |
 | `packages/application-client/src/crypto.ts` | 浏览器 Worker 与原生客户端共用的 Web Crypto、AAD、凭据派生与信封封装 |
 | `packages/application-client/src/policy.ts` | 负载校验、保护笔记（只读策略）及未来隐私策略入口 |
-| `packages/application-client/src/node/` | 原生 HTTP 传输、SQLite 密文缓存、串行工具调度、同步与持久重试 |
-| `server/applications/` | 浏览器端授权管理路由与原生 Bearer 认证 |
-| `src/features/applications/` | 客户端「应用连接」设置界面与控制器 |
+| `packages/application-client/src/node/` | 原生 HTTP 传输（含响应版本校验）、SQLite 密文缓存、串行工具调度、同步与持久重试 |
+| `server/applications/service.ts` | `application_connections` 表初始化、常量时间密钥哈希校验、有效状态计算与引导载荷组装 |
+| `server/applications/routes.ts` | 浏览器管理接口、原生 `/api/apps/v3` Bearer 鉴权守卫、只读拦截与活动时间刷新 |
+| `server/sync/protocol.ts` | `/api/apps/*` 入口协议与双向版本门禁（在鉴权与静态资源回退前拦截不兼容版本） |
+| `server/auth/credentialRevocation.ts` | 修改主密码、账户恢复与禁用账户时的联动撤销事务 |
+| `server/storageMaintenance.ts` | 已撤销或到期超过 90 天的连接记录定期物理清理 |
+| `src/features/applications/` | 客户端「应用连接」设置界面（含低显著度协议版本展示）与控制器 |
 
 ## 凭据格式与协议版本
 
@@ -52,13 +56,108 @@
 - **信封结构**：`{ version: 1, ciphertext, nonce }`，字段均为无填充 Base64URL（`ciphertext` 含 GCM tag）。
 - **原生认证头**：`Authorization: Bearer <connectionId>.<authSecret>`。完整应用密钥不得出现在 HTTP 头、URL、日志或模型工具参数中。
 
-### 协议版本与兼容性
+### 双向版本协商与对象兼容性
 
-bootstrap 响应声明基础版本字段 `protocolVersion: 3`、`objectSchemaVersion: 2`、`encryptionVersion: 1`，同时公布支持的扩展集合 `objectSchemaVersions: [2, 3]`、`encryptionVersions: [1, 2]` 与正文分块开关 `bodyChunkingEnabled`。
+应用连接使用独立于产品发布标签 `APP_VERSION` 的二段式协议版本号 `MAJOR.MINOR`（当前为 **`3.1`**），避免纯前端 UI 发布打断外部连接，同时在协议演进时精确阻断不兼容读写：
 
-- 通用客户端负责加密清单、正文分块、缺块补齐、完整性校验与持久重试；外部适配器不得绕过客户端直接覆盖远端对象。
-- 既有的完整内联对象与旧缓存操作继续兼容；遇到不兼容的版本、账户或信封时应拒绝解密，且不自动删除旧缓存。
-- 对象、历史与附件沿用 `webmd-*` 协议前缀（准确格式以共享 `crypto.ts` 为准），不要按品牌名重命名协议字段。
+- **`MAJOR`（破坏性契约版本）**：对应路由前缀 `/api/apps/v<MAJOR>` 及基础协议号 `X-WebMD-Protocol: <MAJOR>`。当认证模型、密文信封/AAD、同步状态机或必填结构发生不兼容变更时递增。
+- **`MINOR`（同大版本内的能力版本）**：在同一 `MAJOR` 内新增接口、必需请求头或客户端依赖的引导字段时递增。
+
+#### 声明载体与范围语法
+
+| 方向 | 位置 | 字段／标头 | 当前值示例 | 说明 |
+| --- | --- | --- | --- | --- |
+| 应用端 → 服务端 | 请求头 | `X-WebMD-Protocol` | `3` | 基础大版本标头 |
+| 应用端 → 服务端 | 请求头 | `X-WebMD-App-Client-Version` | `3.1` | 应用端自身实现的协议版本 |
+| 应用端 → 服务端 | 请求头 | `X-WebMD-App-Supported-Server` | `3.1-3.*` | 应用端支持的服务端版本闭区间 |
+| 服务端 → 应用端 | 响应头 | `X-WebMD-App-Server-Version` | `3.1` | 服务端当前协议版本（含 `2xx` 与错误响应） |
+| 服务端 → 应用端 | `GET /connection` 及 `426` 响应体 | `applicationVersion` / `serverApplicationVersion` | `"3.1"` | 服务端当前协议版本 |
+| 服务端 → 应用端 | `GET /connection` 及 `426` 响应体 | `minClientApplicationVersion` | `"3.1"` | 服务端允许接入的最低客户端版本 |
+
+版本区间语法固定为 `<minMajor>.<minMinor>-<maxMajor>.<maxMinor|*>`（每段 1–4 位十进制非负整数，禁止前导零与倒置上下界），例如 `3.1-3.*` 表示支持 `3.1` 及以上的所有 `3.x` 服务端，`3.1-3.2` 表示仅支持 `3.1` 至 `3.2`。
+
+#### 双端独立校验与安全熔断规则
+
+服务端与应用端在每次会话中均独立执行校验，任一端发现不匹配即刻中止连接：
+
+1. **服务端入口拦截（新服务端面对旧客户端／跨版本客户端）**：
+   - 拦截所有 `/api/apps` 与 `/api/apps/*` 请求，杜绝未知大版本路径（如 `/api/apps/v4/*`）落入前端静态路由 `index.html`。
+   - 路径大版本低于服务端或未携带双向版本握手头（旧版 `3.0` 客户端）：返回 `426`（无握手头时返回 `PROTOCOL_UPGRADE_REQUIRED` 以便旧客户端识别固定升级码；带握手头时返回 `CLIENT_UPGRADE_REQUIRED`）。
+   - 路径大版本高于服务端，或服务端当前版本低于 `X-WebMD-App-Supported-Server` 下界：返回 `426 SERVER_UPGRADE_REQUIRED`。
+   - 客户端版本低于 `minClientApplicationVersion`，或服务端当前版本高于客户端声明上界：返回 `426 CLIENT_UPGRADE_REQUIRED`。
+   - 版本头格式非法：返回 `400 APPLICATION_VERSION_INVALID`。
+2. **应用端响应与引导拦截（新客户端面对旧服务端／异常网关）**：
+   - `ApplicationTransport` 在收到任意 `2xx` 响应时立即校验 `X-WebMD-App-Server-Version`；若响应头缺失（未实现版本协商的旧版服务端）或低于支持下界，立即抛出 `SERVER_UPGRADE_REQUIRED`；高于支持上界则抛出 `CLIENT_UPGRADE_REQUIRED`。
+   - `applyBootstrap` 在解锁 `VaultCipher` 前再次核对引导载荷中的 `applicationVersion`、`minClientApplicationVersion` 以及 `protocolVersion: 3`、`objectSchemaVersion: 2`、`encryptionVersion: 1`（同时公布扩展集合 `objectSchemaVersions: [2, 3]`、`encryptionVersions: [1, 2]` 与 `bodyChunkingEnabled`）。
+   - 离线读取回退前同样校验本地 SQLite 缓存的 `bootstrap.applicationVersion`，防止离线升级不兼容客户端后盲目解密旧缓存。
+3. **熔断后的状态保护**：
+   - 版本不匹配一旦触发（包括在 `flush()` 提交待同步写入中途触发），客户端立即销毁内存中的 `VaultCipher` 并向上抛出错误，**不将版本错误吞入 `pending` 状态继续执行，也不回退离线缓存**。
+   - 与 `401` 凭据失效不同，版本不匹配**不写入**本地永久 `rejected` 标记，也不删除本地 SQLite 密文缓存或发件箱操作；升级服务端或应用端后，原应用密钥与待同步写入可直接恢复提交。
+
+对象、历史与附件继续沿用 `webmd-*` 协议前缀（准确格式以共享 `crypto.ts` 为准），不要按品牌名重命名协议字段。
+
+## 服务端架构与实现细节
+
+### 数据存储模型（`application_connections`）
+
+服务端在 SQLite `application_connections` 表中持久化连接授权元数据，绝不存储完整应用密钥、`seed`、明文 `authSecret` 或解封后的保险库密钥：
+
+| 列名 | 类型与约束 | 用途说明 |
+| --- | --- | --- |
+| `connection_id` | `TEXT PRIMARY KEY` | 客户端生成的连接 UUID v4（小写） |
+| `user_id` | `TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE` | 所属用户 ID，删除账户时级联清除 |
+| `name` | `TEXT NOT NULL` | 用户可见连接名称（去首尾空白后 1–80 字符） |
+| `access` | `TEXT NOT NULL CHECK (access IN ('read', 'read-write'))` | 服务端强制执行的权限级别（创建后不可更改） |
+| `auth_hash` | `TEXT NOT NULL` | `authSecret` 的 SHA-256 摘要（43 字符无填充 Base64URL） |
+| `envelope_ciphertext` | `TEXT NOT NULL` | 64 字符无填充 Base64URL 的加密保险库密钥信封（32 字节密文 + 16 字节 GCM Tag） |
+| `envelope_nonce` | `TEXT NOT NULL` | 16 字符无填充 Base64URL 的 96 位 AES-GCM 随机 nonce |
+| `created_at` | `TEXT NOT NULL` | 创建时间（ISO 8601 UTC） |
+| `last_used_at` | `TEXT` | 最近一次有效业务请求成功时间（未使用时为 `NULL`） |
+| `idle_timeout_days` | `INTEGER CHECK (... IN (7, 30, 90))` | 闲置超时天数（`7`、`30`、`90` 或 `NULL` 表示不限） |
+| `expires_at` | `TEXT` | 指定固定到期时间（带时区偏移的 ISO 8601 或 `NULL`） |
+| `revoked_at` | `TEXT` | 撤销时间；非空即视为已撤销（`revoked`） |
+| `removed_at` | `TEXT` | 列表隐藏标记；仅允许在 `revoked_at IS NOT NULL` 后写入 |
+
+表上建有复合索引 `application_connections_user(user_id, created_at)` 以加速按用户列出连接。
+
+### 请求处理与鉴权管线
+
+原生接口请求进入 Fastify 后，按固定钩子顺序依次经过四道边界检查：
+
+```text
+HTTP 请求 (/api/apps/*)
+  │
+  ├─ 1. Origin 同源保护 (registerOriginProtection)
+  │     允许非浏览器客户端省略 Origin；一旦携带 Origin 头则严格校验同源，阻断跨域网页探测 (403)
+  │
+  ├─ 2. 协议与双向版本门禁 (registerProtocolGate)
+  │     写入 X-WebMD-App-Server-Version 响应头；校验路径 v<MAJOR> 与客户端版本区间头，不兼容立即返回 426 / 400 / 404
+  │
+  ├─ 3. 应用凭据鉴权与权限守卫 (authenticateApplication)
+  │     正则校验 Bearer <connectionId>.<authSecret> → 联表核查用户未禁用 → timingSafeEqual 校验 auth_hash (401)
+  │     → 计算有效状态 active / expired / revoked (401) → 非只读白名单路由校验 read-write 权限 (403)
+  │     → 注入 request.applicationPrincipal = { userId, connectionId, access }
+  │
+  └─ 4. 领域路由执行与活动时间刷新 (onSend)
+        下游同步/附件/历史路由仅从 applicationPrincipal 取 userId；非 /connection 路由在状态码 < 400 时更新 last_used_at
+```
+
+关键服务端安全细节：
+
+- **常量时间哈希校验**：`verifyApplicationSecret` 先校验数据库中 `auth_hash` 的规范 43 字符 Base64URL 编码与解码后 32 字节长度（拒绝非规范尾位别名），再使用 `node:crypto` 的 `timingSafeEqual` 比对 SHA-256 摘要。连接不存在、密钥错误与账户已禁用统一返回不可区分的 `401 APPLICATION_INVALID`。
+- **有效状态优先级**：`applicationSummary` 按 `revoked`（`revoked_at` 非空）→ `expired`（`validUntil <= now`）→ `active` 的顺序判定状态。其中 `validUntil = min(expires_at, (last_used_at ?? created_at) + idle_timeout_days)`；连接一旦进入 `revoked` 或 `expired`，`PATCH` 接口拒绝修改或续期（`409 APPLICATION_INACTIVE`）。
+- **只读权限与路由裁剪**：只读连接仅放行 `GET`、`HEAD` 以及专用的正文块批量读取路由 `POST /api/apps/v3/notes/:noteId/body-blocks/read`，其余写方法在鉴权层直接返回 `403 APPLICATION_READ_ONLY`。下游数据路由以 `applicationOnly: true` 挂载，在注册阶段即排除 SSE、永久清除、候选附件回收、归属回填与历史设置／清空等浏览器专属接口。
+- **活动时间防刷新的边界**：`GET /api/apps/v3/connection` 用于引导与状态探针，不会更新 `last_used_at`，防止空闲客户端仅靠轮询 `mint_notes_status` 无限延长闲置有效期；失败请求（状态码 `>= 400`）同样不更新 `last_used_at`。
+- **审计日志脱敏**：服务端仅记录 `application.created`、`application.revoked`、`application.removed` 事件与伪名化 `actorRef`（以及 `426`/`400` 的固定 `reasonCode`），日志绝不写入 `Authorization`、`authSecret`、`vaultEnvelope`、完整连接 ID 或真实用户 ID。
+
+### 撤销联动与 90 天清理周期
+
+- **账户凭证变更联动撤销**：修改主密码（即使保留当前浏览器登录会话）、通过恢复密钥找回账户、以及管理员禁用账户，均在同一数据库事务中调用 `revokeApplicationConnections(db, userId)` 撤销该用户全部应用连接；即使管理员随后重新启用该账户，原应用连接仍保持 `revoked` 状态，必须重新签发。普通浏览器锁定、登出及轮换恢复密钥**不影响**现有应用连接。
+- **已撤销记录隐藏与防重放**：用户在界面点击「移除记录」（`DELETE /:id/record`）仅写入 `removed_at` 使 `GET /` 不再返回该行，数据库仍保留该 `connection_id` 的撤销墓碑，阻止延迟到达的旧 `POST` 注册请求重放恢复同一凭据（返回 `409 APPLICATION_CREATE_CONFLICT`）。
+- **后台维护物理清理**：服务端定时维护任务与 `pnpm storage:maintenance`（`cleanupOperationalRecords`）会物理删除满足以下任一条件且已满 **90 天** 的 `application_connections` 记录（与 90 天操作幂等窗口对齐）：
+  - `revoked_at` 早于 90 天前；
+  - `expires_at` 早于 90 天前；
+  - 启用了 `idle_timeout_days` 且距 `COALESCE(last_used_at, created_at) + idle_timeout_days` 已超过 90 天。
 
 ## 浏览器管理 API
 
@@ -66,11 +165,11 @@ bootstrap 响应声明基础版本字段 `protocolVersion: 3`、`objectSchemaVer
 
 | 方法与路径 | 请求参数 | 响应说明 |
 | --- | --- | --- |
-| `GET /` | 无 | `{ connections: ApplicationConnection[] }`，不含密钥、认证派生值或信封 |
-| `POST /` | `connectionId, name, access, authSecret, vaultEnvelope, idleTimeoutDays, expiresAt` | 创建成功返回 `201 { connection }`；完全一致的重试返回 `200 { connection, idempotent: true }` |
-| `PATCH /:id` | 必须同时提供 `name, idleTimeoutDays, expiresAt` | `{ connection }`；不可修改权限或信封 |
+| `GET /` | 无 | `{ connections: ApplicationConnection[], applicationVersion: string }`，不含密钥、认证派生值或信封 |
+| `POST /` | `connectionId, name, access, authSecret, vaultEnvelope, idleTimeoutDays, expiresAt` | 创建成功返回 `201 { connection }`；完全一致且仍有效的重试返回 `200 { connection, idempotent: true }`（限流：每 15 分钟 10 次） |
+| `PATCH /:id` | 必须同时提供 `name, idleTimeoutDays, expiresAt` | `{ connection }`；仅限 `active` 连接，不可修改权限或信封 |
 | `DELETE /:id` | 无 | `{ ok: true }`，幂等撤销连接 |
-| `DELETE /:id/record` | 无 | `{ ok: true }`，幂等隐藏已撤销条目；对未撤销连接返回 `409` |
+| `DELETE /:id/record` | 无 | `{ ok: true }`，幂等隐藏已撤销条目；对未撤销连接返回 `409 APPLICATION_NOT_REVOKED` |
 | `POST /revoke-all` | 无 | `{ ok: true }`，批量撤销（保留兼容；前端设置页仅提供逐条撤销） |
 
 ### 字段约束与行为
@@ -84,7 +183,7 @@ bootstrap 响应声明基础版本字段 `protocolVersion: 3`、`objectSchemaVer
 
 ## 原生密文 API
 
-统一前缀为 `/api/apps/v3`，请求须携带 `X-WebMD-Protocol: 2` 与专属 Bearer 凭据。
+统一前缀为 `/api/apps/v3`，每个请求须携带 `X-WebMD-Protocol: 3`、`X-WebMD-App-Client-Version`、`X-WebMD-App-Supported-Server` 与专属 `Authorization: Bearer <connectionId>.<authSecret>` 凭据；服务端在所有响应头中返回 `X-WebMD-App-Server-Version`。
 
 - 服务地址必须为纯绝对源（如 `https://notes.example.com`），仅本地开发允许回环 HTTP。
 - 客户端禁止 URL 含用户名、密码、路径、查询参数或片段，禁止跟随 HTTP 重定向，且不携带浏览器 Cookie。
@@ -93,7 +192,7 @@ bootstrap 响应声明基础版本字段 `protocolVersion: 3`、`objectSchemaVer
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /connection` | 获取连接策略、服务器时间、账户 ID、包装信封、协议版本以及 `historyEnabled` / `historyQuotaBytes`（不刷新活动时间） |
+| `GET /connection` | 获取连接策略、服务器时间、账户 ID、包装信封、双向协议版本（`applicationVersion` / `minClientApplicationVersion`）以及 `quotaBytes` / `historyEnabled` / `historyQuotaBytes`（不刷新活动时间） |
 | `GET /sync/status?since=<cursor>&epoch=<epoch>` | 获取 `epoch`、`head`、`floor`、90 天同步凭据 `lease` 与 `reconcile` 标记（上传前必须检查） |
 | `GET /sync/snapshot?epoch=<epoch>&after=<objectId>` | 分页读取当前对象快照（`objects` 与 `next`），用于从状态水位 `H` 开始完整校准 |
 | `GET /sync?since=<cursor>&epoch=<epoch>&limit=200` | 拉取增量变更 `{ changes, cursor, hasMore, epoch, floor }`；收到 reset 须完整校准且保留待提交操作 |
@@ -190,7 +289,10 @@ try {
 | `OFFLINE_WRITE_DISABLED` / `OFFLINE_CACHE_MISSING` | 提示联网后重试；首次使用且无本地缓存时不可离线读取 |
 | `REVISION_CONFLICT` | 在新操作中重新读取并核对最新正文，禁止悄悄调高 `expectedRevision` 覆盖服务器内容 |
 | `OPERATION_EXPIRED` | 保留并检查本地提案；待用户确认后调用 `mint_notes_recover`，禁止更换 ID 重新追加 |
-| `PROTOCOL_UPGRADE_REQUIRED` / `SYNC_RECONCILE_REQUIRED` | 升级客户端或完成全量状态校准；不要清除本地缓存或密钥 |
+| `CLIENT_UPGRADE_REQUIRED` / `PROTOCOL_UPGRADE_REQUIRED` | 立即停止连接并销毁内存密钥，提示用户升级外部适配器（如 `mintnotes-mcp`）；不要清除本地缓存、待提交队列或密钥 |
+| `SERVER_UPGRADE_REQUIRED` | 立即停止连接并销毁内存密钥，提示用户升级 Mint Notes 服务端；不要清除本地缓存、待提交队列或密钥 |
+| `APPLICATION_VERSION_INVALID` | 检查客户端发送的 `X-WebMD-App-*` 版本标头格式；停止请求并排查适配器实现 |
+| `SYNC_RECONCILE_REQUIRED` | 完成全量状态校准；不要清除本地缓存或密钥 |
 | `IDEMPOTENCY_CONFLICT` | 更换新操作 ID 前先查询已有回执，不要篡改旧重试请求 |
 | `NOTE_PENDING` | 恢复网络并先消化既有的待提交队列 |
 | `ATTACHMENT_REFERENCE_CHANGE` | 保留原有附件引用；附件增删需回到 Mint Notes 本体操作 |

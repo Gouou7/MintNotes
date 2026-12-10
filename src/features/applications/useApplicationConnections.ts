@@ -1,8 +1,19 @@
 import { useWorkspaceServices } from "../session/workspaceServices";
 import { useEffect, useRef, useState } from "react";
-import type { ApplicationConnection, ApplicationCredential, ApplicationPolicy, CreateApplicationConnectionRequest } from "@mint-notes/application-client";
+import {
+  SERVER_APPLICATION_VERSION,
+  type ApplicationConnection,
+  type ApplicationCredential,
+  type ApplicationPolicy,
+  type CreateApplicationConnectionRequest
+} from "@mint-notes/application-client";
 
-function connectionList(value: { connections: ApplicationConnection[] }): ApplicationConnection[] {
+interface ConnectionListResponse {
+  connections: ApplicationConnection[];
+  applicationVersion?: string;
+}
+
+function connectionList(value: ConnectionListResponse): ApplicationConnection[] {
   if (!Array.isArray(value.connections)) throw new Error("Invalid application connection list");
   return value.connections;
 }
@@ -12,6 +23,7 @@ const prefix = "/api/account/application-connections";
 export function useApplicationConnections(userId: string, online: boolean) {
   const { transport: { api }, cryptoClient } = useWorkspaceServices();
   const [connections, setConnections] = useState<ApplicationConnection[]>([]);
+  const [applicationVersion, setApplicationVersion] = useState<string>(SERVER_APPLICATION_VERSION);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [applicationKey, setApplicationKey] = useState<string | null>(null);
@@ -35,8 +47,12 @@ export function useApplicationConnections(userId: string, online: boolean) {
     setConnections([]);
     setBusy(online);
     setError(false);
-    if (online) void api<{ connections: ApplicationConnection[] }>(prefix, { signal: controller.signal })
-      .then((value) => { if (lifetime.current === generation) setConnections(connectionList(value)); })
+    if (online) void api<ConnectionListResponse>(prefix, { signal: controller.signal })
+      .then((value) => {
+        if (lifetime.current !== generation) return;
+        setConnections(connectionList(value));
+        if (typeof value.applicationVersion === "string" && value.applicationVersion) setApplicationVersion(value.applicationVersion);
+      })
       .catch(() => { if (lifetime.current === generation) setError(true); })
       .finally(() => { if (lifetime.current === generation) setBusy(false); });
     return () => { ++lifetime.current; abort.current?.abort(); pending.current = null; };
@@ -61,8 +77,10 @@ export function useApplicationConnections(userId: string, online: boolean) {
   };
 
   const refresh = () => run(async (signal, generation) => {
-    const value = await api<{ connections: ApplicationConnection[] }>(prefix, { signal });
-    if (lifetime.current === generation) setConnections(connectionList(value));
+    const value = await api<ConnectionListResponse>(prefix, { signal });
+    if (lifetime.current !== generation) return;
+    setConnections(connectionList(value));
+    if (typeof value.applicationVersion === "string" && value.applicationVersion) setApplicationVersion(value.applicationVersion);
   });
 
   const create = (policy: ApplicationPolicy, access: "read" | "read-write") => run(async (signal, generation) => {
@@ -109,5 +127,5 @@ export function useApplicationConnections(userId: string, online: boolean) {
   });
 
   const dismissKey = () => { setApplicationKey(null); setCreatedAccess(null); pending.current = null; setRetryPending(false); };
-  return { connections, busy, error, applicationKey, createdAccess, retryPending, create, update, revoke, remove, refresh, dismissKey };
+  return { connections, applicationVersion, busy, error, applicationKey, createdAccess, retryPending, create, update, revoke, remove, refresh, dismissKey };
 }

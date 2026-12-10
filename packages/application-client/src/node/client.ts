@@ -1,5 +1,14 @@
 import { operationId as newOperationId, operationTime, operationExpired } from "../lifecycle.js";
-import { ApplicationError, assertApplicationActive, type ApplicationConnectionBootstrap } from "../protocol.js";
+import {
+  ApplicationError,
+  assertApplicationActive,
+  assertSupportedServerVersion,
+  CLIENT_APPLICATION_VERSION,
+  compareApplicationVersions,
+  isVersionMismatchError,
+  parseApplicationVersion,
+  type ApplicationConnectionBootstrap
+} from "../protocol.js";
 import { applicationAuthSecret, b64, fromB64, ownedBuffer, VaultCipher, encryptAttachmentBytes, decryptAttachmentBytes, historyAad, historyMetadataAad } from "../crypto.js";
 import { assertWritableNote, attachmentReferences, noteAccess } from "../policy.js";
 import { AttachmentCloneService } from "../attachmentClone.js";
@@ -76,6 +85,15 @@ export class ApplicationClient {
       || typeof value.userId !== "string" || !Number.isFinite(Date.parse(value.serverTime))) {
       throw new ApplicationError("PROTOCOL_UNSUPPORTED", "Unsupported application protocol");
     }
+    assertSupportedServerVersion(value.applicationVersion);
+    if (value.minClientApplicationVersion !== undefined) {
+      const minClient = parseApplicationVersion(value.minClientApplicationVersion);
+      const clientVersion = parseApplicationVersion(CLIENT_APPLICATION_VERSION)!;
+      if (!minClient) throw new ApplicationError("PROTOCOL_UNSUPPORTED", "Invalid minimum client application version");
+      if (compareApplicationVersions(clientVersion, minClient) < 0) {
+        throw new ApplicationError("CLIENT_UPGRADE_REQUIRED", "Application client upgrade required for this Mint Notes server", 426);
+      }
+    }
     assertApplicationActive(value.connection, Date.parse(value.serverTime));
     const previous = this.store.bootstrap();
     if (previous && previous.userId !== value.userId) throw new ApplicationError("ACCOUNT_MISMATCH", "Cached account does not match this connection");
@@ -127,11 +145,15 @@ export class ApplicationClient {
       if (error instanceof ApplicationError && error.status === 401) {
         this.store.set("rejected", error.code);
         this.cipher?.dispose(); this.cipher = null;
+      } else if (isVersionMismatchError(error)) {
+        this.cipher?.dispose(); this.cipher = null;
+        throw error;
       }
       if (!(error instanceof ApplicationError) || error.code !== "NETWORK_UNAVAILABLE") throw error;
       if (!allowOffline || this.options.offlineReads === false) throw new ApplicationError("OFFLINE_WRITE_DISABLED", "An online connection is required");
       const cached = this.store.bootstrap();
       if (!cached || this.store.get("rejected")) throw new ApplicationError("OFFLINE_CACHE_MISSING", "No verified offline cache is available");
+      assertSupportedServerVersion(cached.applicationVersion);
       assertApplicationActive(cached.connection, Math.max(Date.now(), this.store.get<number>("serverTime") ?? 0));
       if (!this.cipher) {
         this.cipher = await VaultCipher.unlock(this.options.applicationKey, cached);
@@ -536,6 +558,9 @@ export class ApplicationClient {
     } catch (error) {
       if (error instanceof ApplicationError && error.status === 401) {
         this.store.set("rejected", error.code); this.cipher?.dispose(); this.cipher = null; throw error;
+      }
+      if (isVersionMismatchError(error)) {
+        this.cipher?.dispose(); this.cipher = null; throw error;
       }
       operation.result = { ...operation.result, status: "pending", errorCode: operationCode(error) };
       this.store.saveOperation(operation);

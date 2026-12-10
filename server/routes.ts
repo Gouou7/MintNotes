@@ -77,6 +77,7 @@ export async function createRouteApplication(options: RouteApplicationOptions = 
   app.decorateRequest("sessionContext", null);
   app.decorateRequest("applicationPrincipal", null);
 
+  registerOriginProtection(app, config);
   registerProtocolGate(app);
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
@@ -86,7 +87,6 @@ export async function createRouteApplication(options: RouteApplicationOptions = 
       return reply.code(426).send({ error: "Client upgrade required", code: "BROWSER_UPGRADE_REQUIRED" });
     }
   });
-  registerOriginProtection(app, config);
 
   app.get("/api/health", async () => ({ ok: true }));
 

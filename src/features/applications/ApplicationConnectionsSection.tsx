@@ -107,5 +107,6 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
           : <SettingsButton icon={Trash2} variant="destructive" disabled={disabled || Boolean(controller.applicationKey)} onClick={() => setConfirming(row.connectionId)}>{t("applications.revoke")}</SettingsButton>}
       </div>
     </Item>)}</div>
+    <small className="application-protocol-meta">{t("applications.protocolVersion", { version: controller.applicationVersion })}</small>
   </SettingsSection>;
 }

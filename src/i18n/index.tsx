@@ -179,6 +179,7 @@ const messages = {
   "applications.idlePolicy": {"en": "Inactivity timeout: {value}", "zh-CN": "闲置期限：{value}", "zh-TW": "閒置期限：{value}"},
   "applications.expires": {"en": "Expires: {date}", "zh-CN": "到期时间：{date}", "zh-TW": "到期時間：{date}"},
   "applications.edit": {"en": "Edit", "zh-CN": "编辑", "zh-TW": "編輯"},
+  "applications.protocolVersion": {"en": "Connection protocol v{version}", "zh-CN": "连接协议 v{version}", "zh-TW": "連線協定 v{version}"},
   "editor.backToFootnote": { en: "Back to footnote reference", "zh-CN": "返回脚注引用", "zh-TW": "返回註腳引用" },
   "editor.sourceLabel": { en: "Markdown source", "zh-CN": "Markdown 源码", "zh-TW": "Markdown 原始碼" },
   "editor.toggleCallout": { en: "Toggle callout", "zh-CN": "展开或折叠 Callout", "zh-TW": "展開或摺疊 Callout" },

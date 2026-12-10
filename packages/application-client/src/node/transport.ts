@@ -1,4 +1,9 @@
-import { ApplicationError } from "../protocol.js";
+import {
+  APPLICATION_HEADER_SERVER_VERSION,
+  ApplicationError,
+  applicationRequestHeaders,
+  assertSupportedServerVersion
+} from "../protocol.js";
 
 export function normalizeApplicationUrl(value: string): string {
   let url: URL;
@@ -10,7 +15,19 @@ export function normalizeApplicationUrl(value: string): string {
   return url.origin;
 }
 
-const remoteErrorCodes = new Set(["APPLICATION_INVALID", "APPLICATION_REVOKED", "APPLICATION_EXPIRED", "APPLICATION_READ_ONLY", "HISTORY_CLEARED", "OPERATION_EXPIRED", "SYNC_RECONCILE_REQUIRED", "PROTOCOL_UPGRADE_REQUIRED"]);
+const remoteErrorCodes = new Set([
+  "APPLICATION_INVALID",
+  "APPLICATION_REVOKED",
+  "APPLICATION_EXPIRED",
+  "APPLICATION_READ_ONLY",
+  "HISTORY_CLEARED",
+  "OPERATION_EXPIRED",
+  "SYNC_RECONCILE_REQUIRED",
+  "PROTOCOL_UPGRADE_REQUIRED",
+  "CLIENT_UPGRADE_REQUIRED",
+  "SERVER_UPGRADE_REQUIRED",
+  "APPLICATION_VERSION_INVALID"
+]);
 
 export class ApplicationTransport {
   syncLease = "";
@@ -22,7 +39,7 @@ export class ApplicationTransport {
     let response: Response;
     try {
       response = await fetch(`${this.origin}/api/apps/v3${path}`, { ...init, credentials: "omit", redirect: "error", cache: "no-store",
-        signal: AbortSignal.any(signals), headers: { "X-WebMD-Protocol": "3", ...(this.syncLease ? { "X-WebMD-Sync-Lease": this.syncLease } : {}), ...init.headers, Authorization: `Bearer ${this.bearer}` } });
+        signal: AbortSignal.any(signals), headers: { ...(this.syncLease ? { "X-WebMD-Sync-Lease": this.syncLease } : {}), ...init.headers, ...applicationRequestHeaders(), Authorization: `Bearer ${this.bearer}` } });
     } catch {
       if (this.lifetime.aborted || signal?.aborted) throw new ApplicationError("CANCELLED", "Request cancelled");
       throw new ApplicationError("NETWORK_UNAVAILABLE", "The notes server is unavailable");
@@ -30,8 +47,12 @@ export class ApplicationTransport {
     if (!response.ok) {
       const data = await response.json().catch(() => ({})) as { code?: unknown };
       if (response.status >= 500) throw new ApplicationError("NETWORK_UNAVAILABLE", "The notes server is unavailable", response.status);
-      throw new ApplicationError(typeof data.code === "string" && remoteErrorCodes.has(data.code) ? data.code : `HTTP_${response.status}`, "The notes request was rejected", response.status);
+      const code = typeof data.code === "string" && remoteErrorCodes.has(data.code)
+        ? data.code
+        : response.status === 426 ? "PROTOCOL_UPGRADE_REQUIRED" : `HTTP_${response.status}`;
+      throw new ApplicationError(code, "The notes request was rejected", response.status);
     }
+    assertSupportedServerVersion(response.headers.get(APPLICATION_HEADER_SERVER_VERSION));
     return response;
   }
 

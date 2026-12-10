@@ -1,3 +1,4 @@
+import { SERVER_APPLICATION_VERSION } from "@mint-notes/application-client";
 import { userQuotas } from "../storageQuota.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -33,7 +34,7 @@ export function registerApplicationRoutes(app: FastifyInstance, dependencies: {
     reply.header("Cache-Control", "no-store");
     const { userId } = authenticatedScope(request);
     const rows = db.prepare("SELECT * FROM application_connections WHERE user_id = ? AND removed_at IS NULL ORDER BY created_at DESC").all(userId) as ApplicationRow[];
-    return { connections: rows.map((row) => applicationSummary(row)) };
+    return { connections: rows.map((row) => applicationSummary(row)), applicationVersion: SERVER_APPLICATION_VERSION };
   });
   app.post(prefix, { preHandler: authenticate, config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } }, async (request, reply) => {
     const parsed = createSchema.safeParse(request.body);

@@ -1,5 +1,6 @@
 import { browserInject } from "../auth/browserInject.testSupport.js";
-import { operationId as newOperationId } from "@mint-notes/application-client";
+import { applicationRequestHeaders, operationId as newOperationId } from "@mint-notes/application-client";
+import type { InjectOptions } from "fastify";
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -34,6 +35,9 @@ let offline = false;
 let beforeFetch: ((path: string, init: RequestInit) => Promise<void>) | null = null;
 let bearer: string;
 const browser = () => ({ origin, cookie });
+function appInject(options: InjectOptions) {
+  return app.inject({ ...options, headers: { ...applicationRequestHeaders(), ...options.headers } });
+}
 
 async function registerGrant(access: "read" | "read-write" = "read-write") {
   const value = await createApplicationCredential(userId, randomBytes(32));
@@ -54,7 +58,7 @@ beforeEach(async () => {
   userId = response.json().user.id;
   credential = (await registerGrant()).value;
   bearer = `Bearer ${credential.connectionId}.${credential.authSecret}`;
-  const connection = await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } });
+  const connection = await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } });
   expect(connection.statusCode).toBe(200);
   bootstrap = connection.json();
   cipher = await VaultCipher.unlock(credential.applicationKey, bootstrap);
@@ -65,7 +69,7 @@ beforeEach(async () => {
     await beforeFetch?.(url.pathname, init);
     if (init.signal?.aborted) throw new DOMException("cancelled", "AbortError");
     const headers = Object.fromEntries(new Headers(init.headers).entries());
-    const response = await browserInject(app, { method: init.method as "GET" ?? "GET", url: url.pathname + url.search, headers,
+    const response = await app.inject({ method: init.method as "GET" ?? "GET", url: url.pathname + url.search, headers,
       ...(init.body ? { payload: typeof init.body === "string" ? init.body : Buffer.from(init.body as ArrayBuffer) } : {}) });
     return new Response(response.rawPayload, { status: response.statusCode, headers: response.headers as Record<string, string> });
   });
@@ -78,7 +82,7 @@ afterEach(async () => {
 async function putNote(title: string, markdown = "body", locked = false) {
   const note = makeDocument([], "note", title, null, markdown); note.locked = locked;
   const sealed = await cipher.encryptObject(note.objectId, "note", 1, note);
-  const result = await browserInject(app, { method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer },
+  const result = await appInject({ method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer },
     payload: { ...sealed, objectType: "note", baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } });
   expect(result.statusCode).toBe(200); return note;
 }
@@ -95,7 +99,7 @@ describe("application grants and encrypted adapters", () => {
       { method: "GET" as const, url: "/api/apps/v3/sync" },
       { method: "PUT" as const, url: `/api/apps/v3/objects/${crypto.randomUUID()}`, payload: {} }
     ]) {
-      const response = await browserInject(app, { ...request, headers: { authorization } });
+      const response = await appInject({ ...request, headers: { authorization } });
       expect(response.statusCode).toBe(401);
       expect(response.json().code).toBe("APPLICATION_INVALID");
     }
@@ -104,7 +108,7 @@ describe("application grants and encrypted adapters", () => {
         access: "read-write", idleTimeoutDays: 30, expiresAt: null, authSecret: wrongSecret,
         vaultEnvelope: credential.vaultEnvelope } });
     expect(retry.statusCode).toBe(409);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection",
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection",
       headers: { authorization: `Bearer ${credential.connectionId}.${authSecret}` } })).statusCode).toBe(200);
     expect(db.prepare("SELECT last_used_at FROM application_connections WHERE connection_id = ?")
       .get(credential.connectionId)).toEqual({ last_used_at: null });
@@ -116,10 +120,11 @@ describe("application grants and encrypted adapters", () => {
     expect(JSON.stringify(listed.json())).not.toContain(credential.authSecret);
     expect(JSON.stringify(listed.json())).not.toContain("vaultEnvelope");
     expect((await browserInject(app, { method: "GET", url: "/api/auth/me", headers: { authorization: bearer } })).statusCode).toBe(401);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { cookie } })).statusCode).toBe(401);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer, origin: "https://evil.test" } })).statusCode).toBe(403);
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { cookie } })).statusCode).toBe(401);
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer, origin: "https://evil.test" } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer, origin: "https://evil.test" } })).statusCode).toBe(403);
     const read = await registerGrant("read");
-    expect((await browserInject(app, { method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: `Bearer ${read.value.connectionId}.${read.value.authSecret}` }, payload: {} })).statusCode).toBe(403);
+    expect((await appInject({ method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: `Bearer ${read.value.connectionId}.${read.value.authSecret}` }, payload: {} })).statusCode).toBe(403);
     const other = await browserInject(app, { method: "POST", url: "/api/auth/register", headers: { origin }, payload: registration("beta") });
     const otherCookie = (other.headers["set-cookie"] as string[]).map((value) => value.split(";", 1)[0]).join("; ");
     expect((await browserInject(app, { method: "DELETE", url: `/api/account/application-connections/${credential.connectionId}`, headers: { origin, cookie: otherCookie } })).statusCode).toBe(404);
@@ -130,11 +135,11 @@ describe("application grants and encrypted adapters", () => {
       name: "other", access: "read", idleTimeoutDays: 30, expiresAt: null
     } })).statusCode).toBe(201);
     const otherBearer = `Bearer ${otherGrant.connectionId}.${otherGrant.authSecret}`;
-    expect((await browserInject(app, { method: "GET", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: otherBearer } })).statusCode).toBe(404);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/sync", headers: { authorization: otherBearer } })).json().changes).toEqual([]);
+    expect((await appInject({ method: "GET", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: otherBearer } })).statusCode).toBe(404);
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/sync", headers: { authorization: otherBearer } })).json().changes).toEqual([]);
     expect((await browserInject(app, { method: "PATCH", url: `/api/admin/users/${other.json().user.id}`, headers: browser(), payload: { disabled: true } })).statusCode).toBe(200);
     expect((await browserInject(app, { method: "PATCH", url: `/api/admin/users/${other.json().user.id}`, headers: browser(), payload: { disabled: false } })).statusCode).toBe(200);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: otherBearer } })).json().code).toBe("APPLICATION_REVOKED");
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: otherBearer } })).json().code).toBe("APPLICATION_REVOKED");
     const row = db.prepare("SELECT * FROM application_connections WHERE connection_id = ?").get(credential.connectionId) as Record<string, unknown>;
     expect(JSON.stringify(row)).not.toContain(credential.applicationKey);
     expect(row.auth_hash).not.toBe(credential.authSecret);
@@ -152,10 +157,10 @@ describe("application grants and encrypted adapters", () => {
     }
     const listed = (await browserInject(app, { method: "GET", url: "/api/account/application-connections", headers: browser() })).json();
     expect(listed.connections.map((row: { connectionId: string }) => row.connectionId)).toEqual([credential.connectionId]);
-    expect((await browserInject(app, { method: "GET", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer } })).statusCode).toBe(200);
+    expect((await appInject({ method: "GET", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer } })).statusCode).toBe(200);
     const replay = await browserInject(app, { method: "POST", url: "/api/account/application-connections", headers: browser(), payload: grant.body });
     expect(replay.statusCode).toBe(409);
-    const oldCredential = await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: `Bearer ${grant.value.connectionId}.${grant.value.authSecret}` } });
+    const oldCredential = await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: `Bearer ${grant.value.connectionId}.${grant.value.authSecret}` } });
     expect(oldCredential.statusCode).toBe(401);
     expect(oldCredential.json().code).toBe("APPLICATION_REVOKED");
     expect(db.prepare("SELECT removed_at, revoked_at FROM application_connections WHERE connection_id = ?").get(grant.value.connectionId))
@@ -185,7 +190,7 @@ describe("application grants and encrypted adapters", () => {
     await client.execute("mint_notes_status");
     expect(db.prepare("SELECT last_used_at FROM application_connections WHERE connection_id = ?").get(credential.connectionId)).toEqual({ last_used_at: null });
     db.prepare("UPDATE application_connections SET created_at = ? WHERE connection_id = ?").run("2000-01-01T00:00:00.000Z", credential.connectionId);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_EXPIRED");
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_EXPIRED");
     expect((await browserInject(app, { method: "PATCH", url: `/api/account/application-connections/${credential.connectionId}`, headers: browser(), payload: { name: "new", idleTimeoutDays: null, expiresAt: null } })).statusCode).toBe(409);
   });
 
@@ -293,7 +298,7 @@ describe("application grants and encrypted adapters", () => {
       if (!raced && path === `/api/apps/v3/objects/${note.objectId}` && init.method === "PUT") {
         raced = true;
         const sealed = await cipher.encryptObject(note.objectId, "note", 2, { ...note, markdown: "server winner" });
-        expect((await browserInject(app, { method: "PUT", url: path, headers: { authorization: bearer }, payload: { ...sealed, objectType: "note", baseRevision: 1, deleted: false, idempotencyKey: newOperationId() } })).statusCode).toBe(200);
+        expect((await appInject({ method: "PUT", url: path, headers: { authorization: bearer }, payload: { ...sealed, objectType: "note", baseRevision: 1, deleted: false, idempotencyKey: newOperationId() } })).statusCode).toBe(200);
       }
     };
     const args = { noteId: note.objectId, expectedRevision: 1, markdown: "plugin proposal", operationId: newOperationId() };
@@ -311,22 +316,22 @@ describe("application grants and encrypted adapters", () => {
     const image = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]).buffer;
     const attachment = await encryptAttachmentBytes({ userId, attachmentId, ownerNoteId: note.objectId, originalName: "secret.png", mime: "image/png", data: image, chunkSize: 1024 * 1024 });
     for (const chunk of attachment.chunks) {
-      expect((await browserInject(app, { method: "PUT", url: `/api/apps/v3/attachments/${attachmentId}/chunks/${chunk.chunkIndex}`,
+      expect((await appInject({ method: "PUT", url: `/api/apps/v3/attachments/${attachmentId}/chunks/${chunk.chunkIndex}`,
         headers: { authorization: bearer, "content-type": "application/octet-stream", "x-webmd-nonce": chunk.nonce,
           "x-webmd-total-chunks": String(chunk.totalChunks), "x-webmd-owner-note": note.objectId, "x-webmd-encryption-version": "1", "x-webmd-idempotency-key": newOperationId() },
         payload: Buffer.from(chunk.ciphertext) })).statusCode).toBe(200);
     }
     const sealedAttachment = await cipher.encryptObject(attachmentId, "attachment", 1, attachment.metadata);
-    expect((await browserInject(app, { method: "PUT", url: `/api/apps/v3/objects/${attachmentId}`, headers: { authorization: bearer }, payload: { ...sealedAttachment, objectType: "attachment", ownerNoteId: note.objectId, baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } })).statusCode).toBe(200);
+    expect((await appInject({ method: "PUT", url: `/api/apps/v3/objects/${attachmentId}`, headers: { authorization: bearer }, payload: { ...sealedAttachment, objectType: "attachment", ownerNoteId: note.objectId, baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } })).statusCode).toBe(200);
     note.markdown = `![image](WEBMD-ATTACHMENT:${attachmentId.toUpperCase()})`; note.attachmentIds = [attachmentId];
     const sealed = await cipher.encryptObject(note.objectId, "note", 1, note);
-    await browserInject(app, { method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer }, payload: { ...sealed, objectType: "note", baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } });
+    await appInject({ method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer }, payload: { ...sealed, objectType: "note", baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } });
     let raced = false;
     beforeFetch = async (path, init) => {
       if (!raced && path === `/api/apps/v3/objects/${note.objectId}` && init.method === "PUT") {
         raced = true;
         const server = await cipher.encryptObject(note.objectId, "note", 2, { ...note, markdown: note.markdown + "server" });
-        await browserInject(app, { method: "PUT", url: path, headers: { authorization: bearer }, payload: { ...server, objectType: "note", baseRevision: 1, deleted: false, idempotencyKey: newOperationId() } });
+        await appInject({ method: "PUT", url: path, headers: { authorization: bearer }, payload: { ...server, objectType: "note", baseRevision: 1, deleted: false, idempotencyKey: newOperationId() } });
       }
     };
     const result = await client.execute("mint_notes_append", { noteId: note.objectId, expectedRevision: 1, markdown: "proposed", operationId: newOperationId() }) as { status: string; conflictNoteId: string };
@@ -380,7 +385,7 @@ describe("application grants and encrypted adapters", () => {
       newWrappedVaultKey: "z".repeat(32), newWrappedVaultNonce: "y".repeat(24),
       ...(action === "password" ? { currentAuthSecret: account.authSecret } : { username: account.username, recoveryAuthSecret: account.recoveryAuthSecret }) };
     expect((await browserInject(app, { method: "POST", url: `/api/auth/${action}`, headers: browser(), payload })).statusCode).toBe(200);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_REVOKED");
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_REVOKED");
   });
 
   it("keeps application authorization independent of recovery-key rotation and browser logout", async () => {
@@ -389,12 +394,12 @@ describe("application grants and encrypted adapters", () => {
       currentAuthSecret: account.authSecret, recoveryAuthSecret: "rotated-recovery-secret-000001", recoveryWrappedVaultKey: "z".repeat(32), recoveryWrappedVaultNonce: "y".repeat(24)
     } })).statusCode).toBe(200);
     expect((await browserInject(app, { method: "POST", url: "/api/auth/logout", headers: browser() })).statusCode).toBe(200);
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).statusCode).toBe(200);
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).statusCode).toBe(200);
   });
 
   it("revokes application grants together with account credential invalidation", async () => {
     db.transaction(() => revokeUserCredentials(db, userId))();
-    expect((await browserInject(app, { method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_REVOKED");
+    expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_REVOKED");
   });
 
   it("synchronizes long notes by immutable blocks and preserves both concurrent device edits", async () => {
@@ -403,7 +408,7 @@ describe("application grants and encrypted adapters", () => {
     const created = await client.execute("mint_notes_create", { title: "long", markdown }) as any;
     expect(created.status).toBe("committed");
     const id = created.objectId;
-    const current = (await browserInject(app, { method: "GET", url: `/api/apps/v3/objects/${id}`, headers: { authorization: bearer } })).json();
+    const current = (await appInject({ method: "GET", url: `/api/apps/v3/objects/${id}`, headers: { authorization: bearer } })).json();
     expect(current.encryptionVersion).toBe(2);
     expect(current.bodyBlockIds.length).toBeGreaterThan(2);
     const second = await ApplicationClient.open({ baseUrl: origin, applicationKey: credential.applicationKey, stateDir: join(directory, "device-two") });
@@ -540,9 +545,105 @@ describe("application grants and encrypted adapters", () => {
       await expect(reader.execute("mint_notes_get", { noteId: created.objectId })).rejects.toThrow();
       corrupt = false;
       expect((await reader.execute("mint_notes_get", { noteId: created.objectId }) as any).markdown).toBe(markdown);
-      expect((await browserInject(app, { method: "POST", url: `/api/apps/v3/notes/${created.objectId}/body-blocks/batch`, headers: { authorization: bearer }, payload: { blocks: [] } })).statusCode).toBe(403);
+      expect((await appInject({ method: "POST", url: `/api/apps/v3/notes/${created.objectId}/body-blocks/batch`, headers: { authorization: bearer }, payload: { blocks: [] } })).statusCode).toBe(403);
     } finally { vi.stubGlobal("fetch", fetchImpl); await reader.close(); }
   }, 30_000);
+
+  it("negotiates application connection versions bidirectionally and halts safely without losing pending writes", async () => {
+    // 1. Legacy v3.0 client without handshake headers is rejected with 426 PROTOCOL_UPGRADE_REQUIRED
+    const legacy = await app.inject({
+      method: "GET",
+      url: "/api/apps/v3/connection",
+      headers: { authorization: bearer, "x-webmd-protocol": "3" }
+    });
+    expect(legacy.statusCode).toBe(426);
+    expect(legacy.headers["x-webmd-app-server-version"]).toBe("3.1");
+    expect(legacy.json()).toMatchObject({ code: "PROTOCOL_UPGRADE_REQUIRED", serverApplicationVersion: "3.1", minClientApplicationVersion: "3.1" });
+
+    // 2. Older/future major URL prefixes are intercepted before SPA fallback
+    const oldMajor = await app.inject({ method: "GET", url: "/api/apps/v2/connection", headers: { ...applicationRequestHeaders("2.0", "2.0-2.*"), authorization: bearer } });
+    expect(oldMajor.statusCode).toBe(426);
+    expect(oldMajor.json()).toMatchObject({ code: "CLIENT_UPGRADE_REQUIRED", serverApplicationVersion: "3.1" });
+
+    const futureMajor = await app.inject({ method: "GET", url: "/api/apps/v4/connection", headers: { ...applicationRequestHeaders("4.0", "4.0-4.*"), authorization: bearer } });
+    expect(futureMajor.statusCode).toBe(426);
+    expect(futureMajor.json()).toMatchObject({ code: "SERVER_UPGRADE_REQUIRED", serverApplicationVersion: "3.1" });
+
+    const unknownPath = await app.inject({ method: "GET", url: "/api/apps/unknown", headers: { authorization: bearer } });
+    expect(unknownPath.statusCode).toBe(404);
+    expect(unknownPath.json()).toMatchObject({ code: "APPLICATION_ROUTE_NOT_FOUND" });
+
+    // 3. Fine-grained minor version mismatches within v3
+    const clientTooOld = await app.inject({
+      method: "GET",
+      url: "/api/apps/v3/connection",
+      headers: { ...applicationRequestHeaders("3.0", "3.0-3.*"), authorization: bearer }
+    });
+    expect(clientTooOld.statusCode).toBe(426);
+    expect(clientTooOld.json().code).toBe("CLIENT_UPGRADE_REQUIRED");
+
+    const serverTooOld = await app.inject({
+      method: "GET",
+      url: "/api/apps/v3/connection",
+      headers: { ...applicationRequestHeaders("3.2", "3.2-3.*"), authorization: bearer }
+    });
+    expect(serverTooOld.statusCode).toBe(426);
+    expect(serverTooOld.json().code).toBe("SERVER_UPGRADE_REQUIRED");
+
+    const rangeBelowServer = await app.inject({
+      method: "GET",
+      url: "/api/apps/v3/connection",
+      headers: { ...applicationRequestHeaders("3.1", "3.0-3.0"), authorization: bearer }
+    });
+    expect(rangeBelowServer.statusCode).toBe(426);
+    expect(rangeBelowServer.json().code).toBe("CLIENT_UPGRADE_REQUIRED");
+
+    const malformed = await app.inject({
+      method: "GET",
+      url: "/api/apps/v3/connection",
+      headers: { ...applicationRequestHeaders("3.1", "invalid-range"), authorization: bearer }
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().code).toBe("APPLICATION_VERSION_INVALID");
+
+    // 4. Mid-flight version mismatch during flush() aborts immediately without swallowing error,
+    // does not fall back to offline cache, does not brick the key, and preserves pending writes for post-upgrade retry
+    const note = await putNote("version-halt", "initial");
+    expect(await client.execute("mint_notes_get", { noteId: note.objectId })).toMatchObject({ markdown: "initial", offline: false });
+
+    const opId = newOperationId();
+    beforeFetch = async (path, init) => {
+      if (path === `/api/apps/v3/objects/${note.objectId}` && init.method === "PUT") throw new TypeError("network drop");
+    };
+    expect(await client.execute("mint_notes_append", { noteId: note.objectId, expectedRevision: 1, markdown: "+queued", operationId: opId }))
+      .toMatchObject({ status: "pending" });
+    beforeFetch = null;
+
+    const baseFetch = globalThis.fetch;
+    let simulateIncompatibleServer = true;
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
+      if (simulateIncompatibleServer && String(input).includes(`/objects/${note.objectId}`) && init.method === "PUT") {
+        return new Response(JSON.stringify({
+          error: "Application client upgrade required",
+          code: "CLIENT_UPGRADE_REQUIRED",
+          serverApplicationVersion: "4.0"
+        }), { status: 426, headers: { "content-type": "application/json", "x-webmd-app-server-version": "4.0" } });
+      }
+      return baseFetch(input, init);
+    });
+
+    try {
+      await expect(client.execute("mint_notes_get", { noteId: note.objectId }))
+        .rejects.toMatchObject({ code: "CLIENT_UPGRADE_REQUIRED", status: 426 });
+
+      // Compatibility restored (user upgraded client/server): credential was NOT bricked and queued write commits cleanly!
+      simulateIncompatibleServer = false;
+      expect(await client.execute("mint_notes_get", { noteId: note.objectId }))
+        .toMatchObject({ markdown: "initial+queued", revision: 2, pending: false });
+    } finally {
+      vi.stubGlobal("fetch", baseFetch);
+    }
+  });
 
   it("records real bidirectional payload sizes for fixed 256KiB and 1MiB edit samples", async () => {
     const fetchImpl = globalThis.fetch;

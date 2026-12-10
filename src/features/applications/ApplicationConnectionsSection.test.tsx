@@ -105,6 +105,7 @@ it("defaults new connection names to MintNotes MCP and shows an MCP setup comman
   expect(inputs[1].value).toBe("mint-app-v1.00000000-0000-4000-8000-000000000001.secretseed");
   expect(inputs[2].value).toBe(`mintnotes-mcp configure --url ${window.location.origin} --access read-write`);
   expect(inputs[2].value).not.toContain("secretseed");
+  expect(container.querySelector(".application-protocol-meta")?.textContent).toBe("连接协议 v3.1");
 });
 
 vi.mock("../session/workspaceServices", async () => {

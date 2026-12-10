@@ -1,4 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+  APPLICATION_HEADER_CLIENT_VERSION,
+  APPLICATION_HEADER_PROTOCOL,
+  APPLICATION_HEADER_SUPPORTED_SERVER,
+  MIN_CLIENT_APPLICATION_VERSION,
+  SERVER_APPLICATION_VERSION,
+  checkVersionAgainstRange,
+  compareApplicationVersions,
+  parseApplicationVersion,
+  parseApplicationVersionRange
+} from "@mint-notes/application-client";
 import type { FastifyInstance } from "fastify";
 import type { AppDatabase } from "../database.js";
 import { SYNC_LIFETIME_MS, syncState } from "./lifecycle.js";
@@ -25,10 +36,94 @@ export function validSyncMutation(db: AppDatabase, userId: string, headers: Reco
   return headers["x-webmd-sync-epoch"] === syncState(db, userId).epoch
     && validSyncLease(db, userId, headers["x-webmd-sync-lease"]);
 }
+export function validateApplicationProtocol(
+  path: string,
+  headers: Record<string, unknown>,
+  options: { serverVersion?: string; minClientVersion?: string } = {}
+): { status: 400 | 404 | 426; body: Record<string, unknown> } | null {
+  if (!(path === "/api/apps" || path.startsWith("/api/apps/"))) return null;
+  const serverVersionStr = options.serverVersion ?? SERVER_APPLICATION_VERSION;
+  const minClientVersionStr = options.minClientVersion ?? MIN_CLIENT_APPLICATION_VERSION;
+  const serverVersion = parseApplicationVersion(serverVersionStr)!;
+  const minClientVersion = parseApplicationVersion(minClientVersionStr)!;
+  const versionPayload = {
+    protocolVersion: serverVersion.major,
+    serverApplicationVersion: serverVersionStr,
+    minClientApplicationVersion: minClientVersionStr
+  };
+
+  const routeMatch = /^\/api\/apps\/v(\d{1,4})(?:\/|$)/.exec(path);
+  if (!routeMatch) {
+    return {
+      status: 404,
+      body: { error: "Unknown application API version path", code: "APPLICATION_ROUTE_NOT_FOUND", ...versionPayload }
+    };
+  }
+
+  const rawClientVersion = headers[APPLICATION_HEADER_CLIENT_VERSION];
+  const rawSupportedRange = headers[APPLICATION_HEADER_SUPPORTED_SERVER];
+  const hasHandshakeHeaders = rawClientVersion !== undefined || rawSupportedRange !== undefined;
+
+  const requestedMajor = Number(routeMatch[1]);
+  if (requestedMajor < serverVersion.major) {
+    return {
+      status: 426,
+      body: {
+        error: "Application client upgrade required",
+        code: hasHandshakeHeaders ? "CLIENT_UPGRADE_REQUIRED" : "PROTOCOL_UPGRADE_REQUIRED",
+        ...versionPayload
+      }
+    };
+  }
+  if (requestedMajor > serverVersion.major) {
+    return {
+      status: 426,
+      body: { error: "Mint Notes server upgrade required", code: "SERVER_UPGRADE_REQUIRED", ...versionPayload }
+    };
+  }
+
+  if (headers[APPLICATION_HEADER_PROTOCOL] !== String(serverVersion.major) || !hasHandshakeHeaders) {
+    return {
+      status: 426,
+      body: { error: "Application client upgrade required", code: "PROTOCOL_UPGRADE_REQUIRED", ...versionPayload }
+    };
+  }
+
+  const clientVersion = parseApplicationVersion(rawClientVersion);
+  const supportedRange = parseApplicationVersionRange(rawSupportedRange);
+  if (!clientVersion || !supportedRange) {
+    return {
+      status: 400,
+      body: { error: "Invalid application version headers", code: "APPLICATION_VERSION_INVALID", ...versionPayload }
+    };
+  }
+
+  const rangeCheck = checkVersionAgainstRange(serverVersion, supportedRange);
+  if (rangeCheck === "below_min") {
+    return {
+      status: 426,
+      body: { error: "Mint Notes server upgrade required", code: "SERVER_UPGRADE_REQUIRED", ...versionPayload }
+    };
+  }
+  if (rangeCheck === "above_max" || compareApplicationVersions(clientVersion, minClientVersion) < 0) {
+    return {
+      status: 426,
+      body: { error: "Application client upgrade required", code: "CLIENT_UPGRADE_REQUIRED", ...versionPayload }
+    };
+  }
+
+  return null;
+}
+
 export function registerProtocolGate(app: FastifyInstance) {
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
-    if (/^\/api\/apps\/v[12]\//.test(path)) return reply.code(426).send({ error: "Client upgrade required", code: "PROTOCOL_UPGRADE_REQUIRED", protocolVersion: 3 });
+    if (path === "/api/apps" || path.startsWith("/api/apps/")) {
+      reply.header("X-WebMD-App-Server-Version", SERVER_APPLICATION_VERSION);
+      const rejection = validateApplicationProtocol(path, request.headers);
+      if (rejection) return reply.code(rejection.status).send(rejection.body);
+      return;
+    }
     if (/^\/api\/(?:sync(?:\/|$)|objects(?:\/|$)|attachments(?:\/|$)|notes\/)/.test(path)
       && request.headers["x-webmd-protocol"] !== "3"
       && !(path === "/api/sync/events" && new URL(request.url, "http://localhost").searchParams.get("protocol") === "3")) {
