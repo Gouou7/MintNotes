@@ -1,0 +1,3 @@
+[submodule "MintNotes-MCP"]
+	path = MintNotes-MCP
+	url = git@github.com:Gouou7/MintNotes-MCP.git

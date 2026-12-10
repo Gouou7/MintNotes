@@ -2,12 +2,12 @@
 
 [返回项目说明](../README.md) · [系统设计](system-design.md) · [部署指南](deployment.md)
 
-本文面向 OpenClaw 插件、外部读取工具及未来 MCP 适配器的开发者，说明应用连接流程、密文 API 协议与共享客户端（`@mint-notes/application-client`）的调用规范。
+本文面向 MCP 连接器（`MintNotes-MCP`）及其他外部读取／插件适配器的开发者，说明应用连接流程、密文 API 协议与共享客户端（`@mint-notes/application-client`）的调用规范。
 
 > [!NOTE]
 > - 安全边界与信任模型以[系统设计 · 应用连接与委托访问](system-design.md#应用连接与委托访问)为准。
-> - OpenClaw 插件在独立的 `MintNotesOpenClaw` 仓库维护，安装与配置请参见该仓库的 `README.md`。
-> - 本仓库当前提供通用客户端与原生密文 API，尚未内置 MCP 服务。
+> - MCP 服务在子仓库 `MintNotes-MCP` 维护，通过应用密钥接入，不使用主密码登录；安装与配置请参见 `MintNotes-MCP/README.md`。
+> - OpenClaw 等其他插件在独立仓库维护，同样复用本协议与共享客户端。
 
 ## 连接与授权流程
 

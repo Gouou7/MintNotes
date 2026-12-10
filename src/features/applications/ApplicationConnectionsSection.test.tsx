@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ApplicationConnection } from "@mint-notes/application-client";
 import { api } from "../../api";
 import { I18nProvider } from "../../i18n";
+import { testCryptoClient } from "../session/workspaceServices.testSupport";
 import { ApplicationConnectionsSection } from "./ApplicationConnectionsSection";
+
+const cryptoClient = testCryptoClient();
 
 vi.mock("../../api", () => ({ api: vi.fn() }));
 vi.mock("../../crypto/client", () => ({ cryptoClient: { createApplicationCredential: vi.fn() } }));
@@ -55,6 +58,53 @@ it("names the application access setting and revokes or removes only the selecte
   expect(api).toHaveBeenCalledWith("/api/account/application-connections/revoked/record", expect.objectContaining({ method: "DELETE" }));
   expect(entries().map(row => row.querySelector("strong")?.textContent)).toHaveLength(2);
   expect(container.textContent).not.toContain("revoked application");
+});
+
+it("defaults new connection names to MintNotes MCP and shows an MCP setup command without embedding the key", async () => {
+  vi.mocked(cryptoClient.createApplicationCredential).mockResolvedValue({
+    applicationKey: "mint-app-v1.00000000-0000-4000-8000-000000000001.secretseed",
+    connectionId: "00000000-0000-4000-8000-000000000001",
+    authSecret: "auth-secret",
+    vaultEnvelope: { version: 1, ciphertext: "wrapped", nonce: "nonce" }
+  });
+  vi.mocked(api).mockImplementation(async (_path, init) => {
+    if (init?.method === "POST") {
+      return {
+        connection: {
+          connectionId: "00000000-0000-4000-8000-000000000001",
+          name: "MintNotes MCP",
+          access: "read-write",
+          status: "active",
+          createdAt: "2026-10-01T00:00:00Z",
+          lastUsedAt: null,
+          idleTimeoutDays: 30,
+          expiresAt: null,
+          validUntil: null,
+          revokedAt: null
+        }
+      } as never;
+    }
+    return { connections: [] } as never;
+  });
+  localStorage.setItem("webmd-notes-language", "zh-CN");
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<I18nProvider><ApplicationConnectionsSection userId="user" online onNotify={vi.fn()} /></I18nProvider>));
+  const button = (scope: Element, label: string) => [...scope.querySelectorAll("button")].find(node => node.textContent === label)!;
+  await act(async () => button(container, "添加连接").click());
+  const nameInput = container.querySelector<HTMLInputElement>("form input[required]")!;
+  expect(nameInput.value).toBe("MintNotes MCP");
+  expect(nameInput.value).not.toContain("OpenClaw");
+  await act(async () => {
+    container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  const card = container.querySelector(".application-key-card")!;
+  const inputs = [...card.querySelectorAll<HTMLInputElement>("input")];
+  expect(inputs).toHaveLength(3);
+  expect(inputs[1].value).toBe("mint-app-v1.00000000-0000-4000-8000-000000000001.secretseed");
+  expect(inputs[2].value).toBe(`mintnotes-mcp configure --url ${window.location.origin} --access read-write`);
+  expect(inputs[2].value).not.toContain("secretseed");
 });
 
 vi.mock("../session/workspaceServices", async () => {

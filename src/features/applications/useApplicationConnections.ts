@@ -15,6 +15,7 @@ export function useApplicationConnections(userId: string, online: boolean) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [applicationKey, setApplicationKey] = useState<string | null>(null);
+  const [createdAccess, setCreatedAccess] = useState<"read" | "read-write" | null>(null);
   const [retryPending, setRetryPending] = useState(false);
   const pending = useRef<{ credential: ApplicationCredential; request: CreateApplicationConnectionRequest } | null>(null);
   const lifetime = useRef(0);
@@ -29,6 +30,7 @@ export function useApplicationConnections(userId: string, online: boolean) {
     pending.current = null;
     running.current = null;
     setApplicationKey(null);
+    setCreatedAccess(null);
     setRetryPending(false);
     setConnections([]);
     setBusy(online);
@@ -85,6 +87,7 @@ export function useApplicationConnections(userId: string, online: boolean) {
     if (!value?.connection || value.connection.connectionId !== attempt.request.connectionId) throw new Error("Invalid application registration response");
     setConnections((rows) => [value.connection, ...rows.filter((row) => row.connectionId !== value.connection.connectionId)]);
     setApplicationKey(attempt.credential.applicationKey);
+    setCreatedAccess(value.connection.access ?? attempt.request.access);
     pending.current = null;
     setRetryPending(false);
   });
@@ -105,6 +108,6 @@ export function useApplicationConnections(userId: string, online: boolean) {
     if (lifetime.current === generation) setConnections((rows) => rows.filter((row) => row.connectionId !== id));
   });
 
-  const dismissKey = () => { setApplicationKey(null); pending.current = null; setRetryPending(false); };
-  return { connections, busy, error, applicationKey, retryPending, create, update, revoke, remove, refresh, dismissKey };
+  const dismissKey = () => { setApplicationKey(null); setCreatedAccess(null); pending.current = null; setRetryPending(false); };
+  return { connections, busy, error, applicationKey, createdAccess, retryPending, create, update, revoke, remove, refresh, dismissKey };
 }

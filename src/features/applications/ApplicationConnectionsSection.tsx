@@ -15,6 +15,8 @@ import type { ToastTone } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { useApplicationConnections } from "./useApplicationConnections";
 
+const DEFAULT_APPLICATION_NAME = "MintNotes MCP";
+
 function localDateTime(value: string | null): string {
   if (!value) return "";
   const date = new Date(value);
@@ -27,7 +29,7 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
   const { t, formatDateTime } = useI18n();
   const controller = useApplicationConnections(userId, online);
   const [editing, setEditing] = useState<ApplicationConnection | "new" | null>(null);
-  const [name, setName] = useState("OpenClaw");
+  const [name, setName] = useState(DEFAULT_APPLICATION_NAME);
   const [access, setAccess] = useState<"read" | "read-write">("read-write");
   const [idle, setIdle] = useState<ApplicationPolicy["idleTimeoutDays"]>(30);
   const [expiry, setExpiry] = useState("");
@@ -36,7 +38,7 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
   const startEdit = (row: ApplicationConnection | "new") => {
     controller.dismissKey();
     setEditing(row);
-    setName(row === "new" ? "OpenClaw" : row.name);
+    setName(row === "new" ? DEFAULT_APPLICATION_NAME : row.name);
     setAccess(row === "new" ? "read-write" : row.access);
     setIdle(row === "new" ? 30 : row.idleTimeoutDays);
     setExpiry(row === "new" ? "" : localDateTime(row.expiresAt));
@@ -57,7 +59,7 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
     {!online && <p className="session-gate">{t("notice.onlineSessionRequired")}</p>}
     {controller.error && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
     {editing && online && <form className="compact-form application-form" onSubmit={(event) => void submit(event)}>
-      <SettingsItem title={t("applications.name")}>{(control) => <Input {...control} value={name} maxLength={80} required disabled={disabled || controller.retryPending} onChange={(event) => setName(event.target.value)} autoFocus />}</SettingsItem>
+      <SettingsItem title={t("applications.name")}>{(control) => <Input {...control} value={name} placeholder={t("applications.namePlaceholder")} maxLength={80} required disabled={disabled || controller.retryPending} onChange={(event) => setName(event.target.value)} autoFocus />}</SettingsItem>
       {editing === "new" && <SettingsItem title={t("applications.permission")} description={t("applications.permissionHelp")}>{(control) => <Select {...control} value={access}
         disabled={disabled || controller.retryPending} items={[
           { value: "read-write", label: t("applications.readWrite") },
@@ -71,13 +73,17 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
       <SettingsItem title={t("applications.fixedExpiry")}>{(control) => <Input {...control} type="datetime-local" value={expiry} disabled={disabled || controller.retryPending} onChange={(event) => setExpiry(event.target.value)} />}</SettingsItem>
       <div className="settings-actions"><SettingsButton icon={X} type="button" disabled={controller.busy} onClick={() => { controller.dismissKey(); setEditing(null); }}>{t("common.cancel")}</SettingsButton><SettingsButton icon={KeyRound} type="submit" variant="default" disabled={disabled}>{t(controller.retryPending ? "applications.retry" : editing === "new" ? "applications.generate" : "common.save")}</SettingsButton></div>
     </form>}
-    {controller.applicationKey && online && <div className="application-key-card" role="region" aria-label={t("applications.newKey")}>
-      <strong>{t("applications.newKey")}</strong>
-      <p>{t("applications.once")}</p>
-      <label>{t("applications.serverUrl")}<Input readOnly value={window.location.origin} /></label>
-      <label>{t("applications.key")}<Input readOnly autoComplete="off" spellCheck={false} value={controller.applicationKey} /></label>
-      <div className="settings-actions"><SettingsButton icon={Copy} onClick={() => void copy(window.location.origin)}>{t("applications.copyUrl")}</SettingsButton><SettingsButton icon={Copy} onClick={() => void copy(controller.applicationKey!)}>{t("applications.copyKey")}</SettingsButton><SettingsButton icon={X} onClick={controller.dismissKey}>{t("applications.savedKey")}</SettingsButton></div>
-    </div>}
+    {controller.applicationKey && online && (() => {
+      const mcpCommand = `mintnotes-mcp configure --url ${window.location.origin} --access ${controller.createdAccess ?? "read-write"}`;
+      return <div className="application-key-card" role="region" aria-label={t("applications.newKey")}>
+        <strong>{t("applications.newKey")}</strong>
+        <p>{t("applications.once")}</p>
+        <label>{t("applications.serverUrl")}<Input readOnly value={window.location.origin} /></label>
+        <label>{t("applications.key")}<Input readOnly autoComplete="off" spellCheck={false} value={controller.applicationKey} /></label>
+        <label>{t("applications.mcpCommand")}<Input readOnly autoComplete="off" spellCheck={false} value={mcpCommand} /></label>
+        <div className="settings-actions"><SettingsButton icon={Copy} onClick={() => void copy(window.location.origin)}>{t("applications.copyUrl")}</SettingsButton><SettingsButton icon={Copy} onClick={() => void copy(controller.applicationKey!)}>{t("applications.copyKey")}</SettingsButton><SettingsButton icon={Copy} onClick={() => void copy(mcpCommand)}>{t("applications.copyCommand")}</SettingsButton><SettingsButton icon={X} onClick={controller.dismissKey}>{t("applications.savedKey")}</SettingsButton></div>
+      </div>;
+    })()}
     {confirming && online && <AlertDialog open onOpenChange={(open) => { if (!open && !disabled) setConfirming(null); }}>
       <AlertDialogContent className="application-confirm">
       <AlertDialogTitle>{t("applications.revoke")}</AlertDialogTitle>
