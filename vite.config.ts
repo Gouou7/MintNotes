@@ -26,8 +26,8 @@ export default defineConfig({
         name: "Mint Notes",
         short_name: "Mint Notes",
         description: "Local-first encrypted Markdown notes",
-        theme_color: "#e8e9e9",
-        background_color: "#ffffff",
+        theme_color: "#eff1f2",
+        background_color: "#eff1f2",
         display: "standalone",
         start_url: "/",
         // Use the light circular design for unmasked installed icons.

@@ -20,7 +20,7 @@ export function Select<Value extends string | number>({ items, value, disabled, 
     if (next !== null) onValueChange(next);
   }} onOpenChange={(open) => { if (open) setFont(overlayFont(trigger.current)); }}>
     <SelectPrimitive.Trigger ref={trigger} data-slot="select-trigger"
-      className={triggerIcon ? buttonVariants({ variant: "ghost", size: "icon" }) : "inline-flex h-8 w-fit min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-popover px-2.5 text-sm text-popover-foreground outline-none select-none transition-colors hover:bg-accent data-popup-open:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"}
+      className={triggerIcon ? buttonVariants({ variant: "ghost", size: "icon" }) : "inline-flex h-8 w-fit min-w-0 items-center justify-between gap-2 rounded-[10px] border-0 bg-[var(--control-bg)] px-3 text-sm text-popover-foreground outline-none select-none transition-colors hover:bg-[var(--control-hover)] data-popup-open:bg-[var(--control-hover)] focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50"}
       {...triggerProps}>
       <SelectPrimitive.Value className={triggerIcon ? "sr-only" : "truncate"} />
       {triggerIcon ? <AppIcon icon={triggerIcon} /> : <SelectPrimitive.Icon className="shrink-0 text-muted-foreground"><AppIcon icon={ChevronDown} className="size-4" /></SelectPrimitive.Icon>}
@@ -28,7 +28,7 @@ export function Select<Value extends string | number>({ items, value, disabled, 
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner align="start" alignItemWithTrigger={false} sideOffset={4} className="isolate z-50">
         <SelectPrimitive.Popup data-slot="select-content" style={font}
-          className="flex max-h-(--available-height) w-(--anchor-width) min-w-32 max-w-(--available-width) flex-col rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-floating outline-none">
+          className="flex max-h-(--available-height) w-(--anchor-width) min-w-32 max-w-(--available-width) flex-col rounded-[14px] border-0 bg-popover p-1.5 text-popover-foreground shadow-floating outline-none">
           <SelectPrimitive.List className="min-h-0 overflow-y-auto overscroll-contain">
             <SelectPrimitive.Group>
               {items.map((item) => <SelectPrimitive.Item key={item.value} value={item.value} data-slot="select-item"

@@ -451,11 +451,10 @@ export function SettingsPanel({
         </SidebarContent>
       </Sidebar>
       <ScrollArea className="settings-main"
-        header={<header className="settings-header"><DialogCloseButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} /></header>}
+        header={<header className="settings-header"><h2 className="settings-page-title">{pageTitle}</h2><DialogCloseButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} /></header>}
         viewport={{ className: "settings-content", ref: contentRef }}
         contentClassName="settings-scroll-content"
       >
-        <h2 className="settings-page-title">{pageTitle}</h2>
         {!serverSessionVerified && <p className="auth-guidance warning">{t("settings.localOnly")}</p>}
 
         <TabsContent value="general" className="settings-page general-settings">

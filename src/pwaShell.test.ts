@@ -10,8 +10,8 @@ describe("installed PWA shell", () => {
     const shell = new DOMParser().parseFromString(html, "text/html");
     const light = shell.querySelector('meta[name="theme-color"][media="(prefers-color-scheme: light)"]');
     const dark = shell.querySelector('meta[name="theme-color"][media="(prefers-color-scheme: dark)"]');
-    expect(light?.getAttribute("content")).toBe("#e8e9e9");
-    expect(dark?.getAttribute("content")).toBe("#151515");
+    expect(light?.getAttribute("content")).toBe("#eff1f2");
+    expect(dark?.getAttribute("content")).toBe("#1e1e1e");
   });
 
   it("uses the transparent vector logo for browser tabs", () => {
@@ -47,10 +47,10 @@ describe("installed PWA shell", () => {
     expect(styles).toMatch(/\.auth-shell, \.loading-shell\s*\{[^}]*height: 100%;[^}]*overflow: auto/s);
   });
 
-  it("renders each desktop pane boundary as a single line with a wider resize target", () => {
-    expect(styles).toContain("--pane-divider-width: 0.5px;");
+  it("renders each desktop pane boundary as a lineless gutter with a wider resize target", () => {
+    expect(styles).toContain("--pane-divider-width: 10px;");
     expect(styles).toMatch(/\.app-shell\s*\{[^}]*--tree-resizer-track: var\(--pane-divider-width\);[^}]*--outline-resizer-track: var\(--pane-divider-width\);/s);
-    expect(styles).toMatch(/\.pane-resizer\s*\{[^}]*background: var\(--border\);/s);
+    expect(styles).toMatch(/\.pane-resizer\s*\{[^}]*background: transparent;/s);
     expect(styles).toMatch(/\.pane-resizer::before\s*\{[^}]*width: 12px;/s);
   });
 
@@ -72,6 +72,6 @@ describe("installed PWA shell", () => {
     expect(styles).toMatch(/\.editor-area\s*\{[^}]*flex: 1;[^}]*overflow: auto;/s);
     expect(styles).toMatch(/html, body, #root\s*\{[^}]*overflow: hidden;[^}]*overscroll-behavior: none;/s);
     expect(styles).toMatch(/\.app-shell\s*\{[^}]*position: fixed;[^}]*top: var\(--workspace-viewport-top, 0px\);/s);
-    expect(styles).toMatch(/\.note-pane-top\s*\{[^}]*position: fixed;[^}]*right: var\(--note-pane-right\);[^}]*left: var\(--note-pane-left\);/s);
+    expect(styles).toMatch(/\.note-pane-top\s*\{[^}]*flex: 0 0 auto;/s);
   });
 });

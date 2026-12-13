@@ -89,11 +89,11 @@ export function showToast(tone: ToastTone, content: ToastContent): ToastEntry {
 const edgeInset = "max(16px, var(--safe-area-left), var(--safe-area-right))";
 const offset = { bottom: "calc(40px + var(--safe-area-bottom))", left: edgeInset, right: edgeInset };
 const style = {
-  "--width": "min(356px, calc(100vw - 2 * var(--toast-edge-inset)))",
+  "--width": "min(380px, calc(100vw - 2 * var(--toast-edge-inset)))",
   "--toast-edge-inset": edgeInset,
-  "--normal-bg": "var(--surface-raised)",
-  "--normal-border": "var(--border)",
-  "--normal-text": "var(--text)",
+  "--normal-bg": "var(--toast-info-bg)",
+  "--normal-border": "transparent",
+  "--normal-text": "var(--text-strong)",
   "--border-radius": "var(--radius-xl)"
 } as CSSProperties;
 const icons = {

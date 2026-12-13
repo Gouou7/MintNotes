@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { revealScrollRect } from "../editor/product/viewport";
@@ -49,7 +50,7 @@ const OutlineBranch = memo(function OutlineBranch(props: Omit<OutlineLevelProps,
 export function OutlinePanel({ items, activeId, onSelect }: { items: readonly OutlineItem[]; activeId: string | null; onSelect: (item: OutlineItem) => void }) {
   const { t } = useI18n();
   const groupPrefix = useId();
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const currentSelect = useRef(onSelect);
   currentSelect.current = onSelect;
   const { nodes, paths } = useMemo(() => {
@@ -83,9 +84,10 @@ export function OutlinePanel({ items, activeId, onSelect }: { items: readonly Ou
     return next;
   }), []);
   const select = useCallback((node: OutlineNode) => currentSelect.current(node.item), []);
-  return <nav className="outline-list" ref={panel} aria-label={t("app.noteOutline")}>
+  return <ScrollArea className="outline-scroll" render={<nav aria-label={t("app.noteOutline")} />} header={null}
+    viewport={{ className: "outline-list", ref: panel }} contentClassName="outline-scroll-content">
     {nodes.length ? <ul className="outline-tree"><OutlineLevel nodes={nodes} collapsed={collapsed} activePath={activePath} groupPrefix={groupPrefix}
       onToggle={toggle} onSelect={select} /></ul>
       : <p className="outline-empty">{t("app.outlineEmpty")}</p>}
-  </nav>;
+  </ScrollArea>;
 }

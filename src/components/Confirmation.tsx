@@ -1,8 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { useI18n } from "../i18n";
+import { AppIcon } from "./AppIcon";
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle
+  AlertDialogHeader, AlertDialogMedia, AlertDialogTitle
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 
@@ -61,12 +63,13 @@ export function Confirmation({ current }: { current: PendingConfirmation | null 
   return <AlertDialog open onOpenChange={(open) => { if (!open) current.finish(false); }}>
     <AlertDialogContent initialFocus={cancelButton}>
       <AlertDialogHeader>
+        {current.destructive && <AlertDialogMedia className="confirm-danger-badge"><AppIcon icon={TriangleAlert} size={18} /></AlertDialogMedia>}
         <AlertDialogTitle>{current.title}</AlertDialogTitle>
         <AlertDialogDescription>{current.message}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
         <Button ref={cancelButton} variant="secondary" onClick={() => current.finish(false)}>{t("common.cancel")}</Button>
-        <Button variant={current.destructive ? "destructive" : "default"} onClick={() => current.finish(true)}>{current.action}</Button>
+        <Button variant={current.destructive ? "destructive" : "default"} className={current.destructive ? "confirm-destructive-action" : undefined} onClick={() => current.finish(true)}>{current.action}</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

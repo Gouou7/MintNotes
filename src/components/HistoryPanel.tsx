@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Bookmark, BookmarkX, ClockPlus, Ellipsis, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { RowActionMenu } from "./RowActionMenu";
@@ -81,7 +82,7 @@ export function HistoryPanel({
       <Button disabled={disabled} onClick={onSave}><AppIcon icon={ClockPlus} data-icon="inline-start" />{t("history.saveNow")}</Button>
       <Button variant="destructive" disabled={disabled || !items.length} onClick={onClear}><AppIcon icon={Trash2} data-icon="inline-start" />{t("history.clearNote")}</Button>
     </div>
-    <div className="history-list" aria-label={t("history.list")}>
+    <ScrollArea className="history-scroll" header={null} viewport={{ className: "history-list", "aria-label": t("history.list") }} contentClassName="history-scroll-content">
       {groups.map((group) => <section className="history-day" key={group.day}>
         <h3>{group.day}</h3>
         {group.items.map((item) => {
@@ -116,6 +117,6 @@ export function HistoryPanel({
       {!items.length && !loading && <p className="outline-empty">{t("history.empty")}</p>}
       {loading && <p className="history-loading">{t("history.loading")}</p>}
       {hasMore && !loading && <Button variant="secondary" className="w-full" onClick={onLoadMore}>{t("history.loadMore")}</Button>}
-    </div>
+    </ScrollArea>
   </div>;
 }

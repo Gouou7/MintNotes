@@ -1,6 +1,7 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select } from "@/components/ui/select";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -78,8 +79,15 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         <Button variant="ghost" size="icon" onClick={props.onCollapseAll} title={t("app.collapseAll")} aria-label={t("app.collapseAll")}><AppIcon icon={ChevronsDownUp} /></Button>
       </span>
     </nav>
-    {props.pinned}
-    {props.children}
+    <ScrollArea
+      className="tree-scroll"
+      header={null}
+      viewport={{ className: "tree-scroll-viewport" }}
+      contentClassName="tree-scroll-content"
+    >
+      {props.pinned}
+      {props.children}
+    </ScrollArea>
     <SidebarFooter className="side-footer flex-row">
       <div className="sidebar-user" title={props.displayName}>
         <Avatar className="sidebar-avatar" aria-hidden="true">
