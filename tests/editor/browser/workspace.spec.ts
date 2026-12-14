@@ -5,6 +5,31 @@ test.use({
   launchOptions: async ({ browserName, launchOptions }, use) => use(browserName === "chromium" ? { ...launchOptions, args: [...(launchOptions.args ?? []), "--force-device-scale-factor=2"] } : launchOptions),
 });
 
+test("active note toolbar buttons use the accent color without a backplate", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/workspace.html");
+  const toolbar = page.locator(".note-toolbar");
+  const reading = toolbar.getByRole("button", { name: "Read-only", exact: true });
+  const source = toolbar.getByRole("button", { name: "Source", exact: true });
+  await reading.click();
+  await source.click();
+  await expect(reading).toHaveAttribute("aria-pressed", "true");
+  await expect(reading).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(source).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  await toolbar.getByRole("button", { name: "Protect note", exact: true }).click();
+  await expect(reading).toBeDisabled();
+  const active = toolbar.locator('button[aria-pressed="true"]');
+  await expect(active).toHaveCount(3);
+  for (const [theme, accent] of [["dark", "rgb(97, 210, 153)"], ["light", "rgb(34, 156, 106)"]] as const) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const button of await active.all()) {
+      await expect(button).toHaveCSS("color", accent);
+      await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    }
+  }
+});
+
 test("keeps the workspace footer at the viewport bottom when narrowing a loaded window", async ({ page }) => {
   await page.setViewportSize({ width: 1445, height: 780 });
   await page.goto("/workspace.html");
@@ -46,7 +71,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
       await expect(source).toHaveCSS("border-width", "0px");
       expect(await page.evaluate(() => ["--accent", "--accent-text"].map(name => getComputedStyle(document.documentElement).getPropertyValue(name).trim()))).toEqual(theme === "dark" ? ["#61d299", "#61d299"] : ["#61d2a0", "#61d2a0"]);
       await page.mouse.move(width - 10, height - 10);
-      await expect(source).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(source).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(page.locator("textarea.typora-web-source:not([hidden])")).toBeVisible();
       await source.click();
       await expect(source).toHaveAttribute("aria-pressed", "false");

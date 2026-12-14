@@ -1,6 +1,7 @@
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Item, ItemContent, ItemMedia } from "@/components/ui/item";
 import { Badge } from "@/components/ui/badge";
+import { AppDialog } from "../components/AppDialog";
 import { Confirmation, ConfirmationDialog, useConfirmation } from "../components/Confirmation";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceServices } from "./session/workspaceServices";
@@ -12,7 +13,7 @@ import { QuotaFields, quotaDraft, quotaPayload } from "./storage/QuotaFields";
 import { formatHistoryBytes } from "./history";
 import { capacityLevel } from "../storage/storageStatus";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { Copy, HardDrive, KeyRound, Trash2, UserRound, UserRoundCheck, UserRoundX, X } from "lucide-react";
+import { Copy, HardDrive, KeyRound, Trash2, UserRound, UserRoundCheck, UserRoundPlus, UserRoundX, X } from "lucide-react";
 import { AppIcon } from "../components/AppIcon";
 import { SettingsButton } from "../components/SettingsButton";
 import type { ToastTone } from "../components/Toast";
@@ -40,8 +41,9 @@ export function AdminPanel({ currentUser, onNotify }: { currentUser: User; onNot
   const { transport: { api }, cryptoClient } = useWorkspaceServices();
   const { formatDateTime, t } = useI18n();
   const confirmation = useConfirmation();
-  const createFormId = useId();
   const deleteFormId = useId();
+  const createUsernameInput = useRef<HTMLInputElement>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [defaultQuotaBytes, setDefaultQuotaBytes] = useState(2 * 1024 * 1024 * 1024);
   const [newQuota, setNewQuota] = useState(() => quotaDraft("inherit", null));
   const [quotaTarget, setQuotaTarget] = useState<ManagedUser | null>(null);
@@ -60,14 +62,23 @@ export function AdminPanel({ currentUser, onNotify }: { currentUser: User; onNot
     .catch((value) => onNotify(translateError(value, t, "admin.loadFailed"), "warning"));
   useEffect(() => { void load(); }, []);
 
+  const closeCreate = () => {
+    setCreateOpen(false);
+    setUsername("");
+    setDisplayName("");
+    setNewQuota(quotaDraft("inherit", null));
+  };
+
   const create = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     try {
       const result = await api<{ activationCode: string }>("/api/admin/account-setups", { method: "POST", body: JSON.stringify({ username, displayName, expiresInHours: 72, storageQuota: quotaPayload(newQuota) }) });
-      setActivation(result.activationCode); setUsername(""); setDisplayName(""); setNewQuota(quotaDraft("inherit", null));
+      setActivation(result.activationCode);
       onNotify(t("admin.codeCreated"), "info");
       await load();
+      closeCreate();
     } catch (value) { onNotify(translateError(value, t, "admin.createFailed"), "warning"); }
     finally { setBusy(false); }
   };
@@ -124,22 +135,32 @@ export function AdminPanel({ currentUser, onNotify }: { currentUser: User; onNot
   };
 
   return <div className="settings-page admin-panel">
-    <SettingsSection title={t("admin.userManagement")} className="admin-user-management">
-      <div className="admin-subsection">
-        <SettingsItem title={t("admin.createPending")} description={t("admin.createPendingHelp")}><SettingsButton icon={KeyRound} type="submit" form={createFormId} variant="default" disabled={busy}>{t("admin.createCode")}</SettingsButton></SettingsItem>
-        <form id={createFormId} className="admin-create" onSubmit={create}>
-          <SettingsItem title={t("auth.username")}>{(control) => <Input {...control} value={username} onChange={(event) => setUsername(event.target.value)} pattern="[a-z0-9][a-z0-9._-]{2,47}" required />}</SettingsItem>
-          <SettingsItem title={t("auth.displayName")}>{(control) => <Input {...control} value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />}</SettingsItem>
-          <QuotaFields label={t("storage.totalQuota")} defaultBytes={defaultQuotaBytes} value={newQuota} onChange={setNewQuota} disabled={busy} />
-        </form>
+    <SettingsSection title={t("admin.userManagement")} className="admin-user-management"
+      actions={<SettingsButton icon={UserRoundPlus} variant="default" disabled={busy} aria-haspopup="dialog" onClick={() => setCreateOpen(true)}>{t("admin.createPending")}</SettingsButton>}>
+      {(activation || setups.length > 0) && <div className="admin-subsection">
         {activation && <div className="activation-result"><strong>{t("admin.codeShownOnce")}</strong><code>{activation}</code><SettingsButton icon={Copy} onClick={() => navigator.clipboard.writeText(activation)}>{t("common.copy")}</SettingsButton></div>}
         {!!setups.length && <><h4>{t("admin.pending")}</h4><div className="user-list settings-list">{setups.map((entry) => <Item className="user-row settings-list-row" key={entry.id}><ItemMedia className="settings-list-icon"><AppIcon icon={UserRound} size={20} /></ItemMedia><ItemContent className="settings-list-details"><strong>{entry.displayName}</strong><small>@{entry.username} · {t("admin.expires", { date: formatDateTime(entry.expiresAt) })}</small></ItemContent><div className="settings-list-actions"><SettingsButton icon={X} disabled={busy} onClick={() => void cancel(entry)}>{t("common.cancel")}</SettingsButton></div></Item>)}</div></>}
-      </div>
+      </div>}
       <div className="admin-subsection">
         <h4>{t("admin.existingUsers")}</h4><div className="user-list settings-list">{users.map((entry) => <Item className="user-row settings-list-row" key={entry.id}><ItemMedia className="settings-list-icon"><AppIcon icon={UserRound} size={20} /></ItemMedia><ItemContent className="settings-list-details"><strong>{entry.displayName}{entry.id === currentUser.id && <Badge variant="outline" render={<em />}>{t("admin.currentAccount")}</Badge>}</strong><small>@{entry.username} · {entry.role === "admin" ? t("admin.roleAdmin") : t("admin.roleUser")}</small><small className="user-storage">{formatHistoryBytes(entry.totalBytes ?? entry.encryptedBytes)} / {entry.quotaBytes === null ? t("storage.unlimited") : formatHistoryBytes(entry.quotaBytes ?? defaultQuotaBytes)} · {t(`storage.level.${capacityLevel(entry.totalBytes ?? entry.encryptedBytes, entry.quotaBytes ?? (entry.quotaMode === "unlimited" ? null : defaultQuotaBytes))}`)}</small></ItemContent><div className="user-actions settings-list-actions"><SettingsButton icon={HardDrive} disabled={busy} onClick={() => setQuotaTarget(entry)}>{t("storage.editQuota")}</SettingsButton><SettingsButton icon={entry.disabled ? UserRoundCheck : UserRoundX} disabled={busy || entry.id === currentUser.id} onClick={() => void toggle(entry)}>{entry.disabled ? t("admin.enable") : t("admin.disable")}</SettingsButton>{entry.id !== currentUser.id && <SettingsButton icon={Trash2} variant="destructive" disabled={busy} onClick={() => beginDelete(entry)}>{t("admin.delete")}</SettingsButton>}</div></Item>)}</div>
       </div>
     </SettingsSection>
     <DatabaseStorageSection />
+    {createOpen && <AppDialog className="admin-create-dialog settings-section" title={t("admin.createPending")}
+      onClose={closeCreate} dismissible={!busy} initialFocus={createUsernameInput}>
+      <p className="settings-help">{t("admin.createPendingHelp")}</p>
+      <form onSubmit={create}>
+        <SettingsItem title={t("auth.username")}>{(control) => <Input {...control} ref={createUsernameInput} value={username}
+          onChange={(event) => setUsername(event.target.value)} pattern={String.raw`[a-z0-9][a-z0-9._\-]{2,47}`} required disabled={busy} />}</SettingsItem>
+        <SettingsItem title={t("auth.displayName")}>{(control) => <Input {...control} value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)} required disabled={busy} />}</SettingsItem>
+        <QuotaFields label={t("storage.totalQuota")} defaultBytes={defaultQuotaBytes} value={newQuota} onChange={setNewQuota} disabled={busy} />
+        <div className="settings-actions">
+          <SettingsButton icon={X} disabled={busy} onClick={closeCreate}>{t("common.cancel")}</SettingsButton>
+          <SettingsButton icon={KeyRound} type="submit" variant="default" disabled={busy}>{t("admin.createCode")}</SettingsButton>
+        </div>
+      </form>
+    </AppDialog>}
     {quotaTarget && <AdminQuotaEditor user={quotaTarget} defaultBytes={defaultQuotaBytes} onSaved={load} onClose={() => setQuotaTarget(null)} onNotify={onNotify} />}
     {deleteTarget && <ConfirmationDialog title={t("admin.deleteUserTitle", { username: deleteTarget.username })}
       message={t("admin.deleteWarning")} action={t("admin.deleteUser")} destructive busy={busy}

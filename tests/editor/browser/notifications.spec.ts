@@ -2,6 +2,39 @@ import { expect, test } from "@playwright/test";
 
 const activeToast = "[data-sonner-toast]:not([data-removed=true], :has([data-toast-cleared]))";
 
+test("all notification icons are centered in their badges", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/workspace.html");
+  await expect(page.getByRole("button", { name: "Source", exact: true })).toBeVisible();
+
+  const notice = page.locator(activeToast);
+  const icon = notice.locator("[data-icon] svg");
+  for (const [width, height, theme] of [[1445, 956, "dark"], [320, 568, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const tone of ["info", "warning", "critical"] as const) {
+      await page.evaluate(value => window.mintWorkspaceFixture.notify(
+        "A notification message that can wrap on a narrow screen.",
+        value,
+        value === "critical" ? { label: "Review", run: () => {} } : undefined
+      ), tone);
+      await expect(icon).toBeVisible();
+      const offset = await icon.evaluate(element => {
+        const glyph = element.getBoundingClientRect();
+        const badge = element.closest("[data-icon]")!.getBoundingClientRect();
+        return {
+          x: glyph.x + glyph.width / 2 - badge.x - badge.width / 2,
+          y: glyph.y + glyph.height / 2 - badge.y - badge.height / 2
+        };
+      });
+      expect(offset.x, `${theme} ${tone} horizontal offset`).toBeCloseTo(0, 0);
+      expect(offset.y, `${theme} ${tone} vertical offset`).toBeCloseTo(0, 0);
+      await notice.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(notice).toHaveCount(0);
+    }
+  }
+});
+
 for (const [name, width, height] of [["desktop", 1445, 956], ["mobile", 320, 568]] as const) {
   test(`${name} notifications enter at the bottom center within safe areas`, async ({ page }) => {
     await page.setViewportSize({ width, height });

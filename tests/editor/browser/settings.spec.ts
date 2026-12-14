@@ -58,6 +58,52 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
+test("adding a user opens a readable form only on demand", async ({ page }) => {
+  for (const [theme, width, height] of [["dark", 1440, 1000], ["light", 320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/settings.html?theme=${theme}`);
+
+    await page.getByRole("tab", { name: "Devices & connections", exact: true }).click();
+    await page.getByRole("button", { name: "Add a connection", exact: true }).click();
+    const applicationForm = page.locator(".application-form");
+    await expect(applicationForm.getByRole("textbox", { name: "Application name" })).not.toHaveCSS(
+      "background-color", await applicationForm.evaluate(element => getComputedStyle(element).backgroundColor)
+    );
+
+    await page.getByRole("tab", { name: "Administrator settings", exact: true }).click();
+    const add = page.getByRole("button", { name: "Add user", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Add user", exact: true });
+    const username = dialog.getByRole("textbox", { name: "Username", exact: true });
+    const displayName = dialog.getByRole("textbox", { name: "Display name", exact: true });
+    const quota = dialog.getByRole("combobox", { name: "Total quota", exact: true });
+    await expect(page.getByRole("textbox", { name: "Username", exact: true })).toHaveCount(0);
+    await add.click();
+    await expect(username).toBeFocused();
+    const background = await dialog.evaluate(element => getComputedStyle(element).backgroundColor);
+    await expect(username).not.toHaveCSS("background-color", background);
+    await expect(displayName).not.toHaveCSS("background-color", background);
+    await expectOptions(quota, ["Unlimited", "100MiB", "200MiB", "500MiB", "1GiB", "2GiB", "Custom"]);
+    await chooseSetting(quota, "Custom");
+    await expect(dialog.getByRole("spinbutton", { name: "Capacity (MiB)", exact: true })).toBeVisible();
+    await expect(dialog.locator(".quota-custom")).not.toHaveCSS("background-color", background);
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+
+    await username.fill("discarded");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await add.click();
+    await expect(username).toHaveValue("");
+    await expect(quota).toHaveText("2GiB");
+    await username.fill("new-user");
+    await displayName.fill("New User");
+    const created = page.waitForRequest(request => request.url().endsWith("/api/admin/account-setups") && request.method() === "POST");
+    await dialog.getByRole("button", { name: "Create activation code", exact: true }).click();
+    expect((await created).postDataJSON()).toMatchObject({ username: "new-user", displayName: "New User", storageQuota: { mode: "inherit", bytes: null } });
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".activation-result code")).toHaveText("fixture-activation-code");
+  }
+});
+
 for (const [name, width] of [["desktop", 1440], ["mobile", 320]] as const) {
   test(`${name} unlimited storage remains readable in Chinese with large text`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -275,17 +321,11 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
           await expect(databaseSection.locator(".storage-categories dt")).toHaveText(["Main database file", "WAL file", "Shared memory file"]);
           await expect(databaseSection.locator(".database-supplement")).toContainText("Stored separately");
           expect(await databaseSection.locator(".storage-composition").evaluate(element => Math.abs([...element.children].reduce((sum, segment) => sum + segment.getBoundingClientRect().width, 0) - element.clientWidth))).toBeLessThanOrEqual(1);
-          const form = content.locator(".admin-create");
           if (name !== "mobile") {
-            const inputs = await form.locator("input:not([aria-hidden]), [role=combobox]").all();
-            const bounds = await Promise.all(inputs.map(input => input.boundingBox()));
-            expect(Math.max(...bounds.map(box => box!.x + box!.width)) - Math.min(...bounds.map(box => box!.x + box!.width))).toBeLessThanOrEqual(2);
             const row = content.locator(".user-row").first();
             const identity = (await row.locator(".settings-list-details").boundingBox())!, actions = (await row.locator(".user-actions").boundingBox())!;
             expect(actions.x).toBeGreaterThanOrEqual(identity.x + identity.width);
           }
-          const newQuota = content.locator(".admin-create .quota-fields");
-          await expectOptions(newQuota.getByRole("combobox"), ["Unlimited", "100MiB", "200MiB", "500MiB", "1GiB", "2GiB", "Custom"]);
           await page.getByRole("button", { name: "Edit quota", exact: true }).first().click();
           const dialog = page.locator(".quota-dialog");
           if (name !== "mobile") {
@@ -345,13 +385,6 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
     const logout = page.getByRole("alertdialog", { name: "Sign out of this device?", exact: true });
     await expect(logout.locator(".storage-pending-item strong")).toHaveText(["12", "3", "24"]);
     await logout.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.locator(".settings-tabs").getByRole("tab", { name: "Administrator settings", exact: true }).click();
-    await page.locator(".admin-create input").nth(0).fill("new-user");
-    await page.locator(".admin-create input").nth(1).fill("New User");
-    const created = page.waitForRequest(request => request.url().endsWith("/api/admin/account-setups") && request.method() === "POST");
-    await page.locator(".admin-user-management").getByRole("button", { name: "Create activation code", exact: true }).click();
-    expect((await created).postDataJSON()).toMatchObject({ username: "new-user", displayName: "New User", storageQuota: { mode: "inherit", bytes: null } });
-    await expect(page.locator(".activation-result code")).toHaveText("fixture-activation-code");
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await expect(page.locator(".settings-modal")).toHaveCount(0);
   });
