@@ -5,7 +5,7 @@ const source = 'Above\n\n![preview](https://images.example.test/preview.png "Cap
 for (const [name, width, height] of [['desktop', 1440, 900], ['tablet', 834, 1112], ['mobile', 390, 844]] as const) {
   test(`${name} images show rounded previews and edit source above the selected image`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.route('https://images.example.test/preview.png', route => route.fulfill({ path: 'public/icon-512.png', contentType: 'image/png' }));
+    await page.route('https://images.example.test/preview.png', route => route.fulfill({ path: 'public/icons/v3/icon-512.png', contentType: 'image/png' }));
     await page.goto('/');
     await page.evaluate(text => window.mintFixture.load(text), source);
     const image = page.locator('img.image-render'), paragraph = page.locator('.ProseMirror p').filter({ has: image });

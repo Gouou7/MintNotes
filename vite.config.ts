@@ -1,10 +1,32 @@
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
-import { VitePWA } from "vite-plugin-pwa";
+import { VitePWA, type ManifestOptions } from "vite-plugin-pwa";
 import { configDefaults, defineConfig } from "vitest/config";
 
 const appVersion = process.env.APP_VERSION?.trim() || "development";
+
+function installIcons(design: "icon" | "icon-circle" | "icon-maskable", purpose: "any" | "maskable") {
+  return [192, 512, 1024].map((size) => ({
+    src: `/icons/v3/${design}-${size}.png`,
+    sizes: `${size}x${size}`,
+    type: "image/png",
+    purpose
+  }));
+}
+
+const manifest = {
+  name: "Mint Notes",
+  short_name: "Mint Notes",
+  description: "Local-first encrypted Markdown notes",
+  theme_color: "#eff1f2",
+  background_color: "#eff1f2",
+  display: "standalone",
+  start_url: "/",
+  scope: "/",
+  lang: "en",
+  icons: [...installIcons("icon", "any"), ...installIcons("icon-maskable", "maskable")]
+} satisfies Partial<ManifestOptions>;
 
 export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
@@ -16,78 +38,26 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: "prompt",
-      includeAssets: [
-        "icon.svg", "icon-light.svg", "icon-dark.svg", "icon-round.svg", "icon-maskable.svg", "favicon.ico",
-        "icon-192.png", "icon-512.png", "icon-1024.png",
-        "icon-maskable-192.png", "icon-maskable-512.png", "icon-maskable-1024.png",
-        "apple-touch-icon.png"
-      ],
-      manifest: {
-        name: "Mint Notes",
-        short_name: "Mint Notes",
-        description: "Local-first encrypted Markdown notes",
-        theme_color: "#eff1f2",
-        background_color: "#eff1f2",
-        display: "standalone",
-        start_url: "/",
-        // Use the light circular design for unmasked installed icons.
-        icons: [
-          {
-            src: "/icon-round.svg",
-            sizes: "any",
-            type: "image/svg+xml",
-            purpose: "any"
-          },
-          {
-            src: "/icon-192.png",
-            sizes: "192x192",
-            type: "image/png",
-            purpose: "any"
-          },
-          {
-            src: "/icon-512.png",
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "any"
-          },
-          {
-            src: "/icon-1024.png",
-            sizes: "1024x1024",
-            type: "image/png",
-            purpose: "any"
-          },
-          {
-            src: "/icon-maskable.svg",
-            sizes: "any",
-            type: "image/svg+xml",
-            purpose: "maskable"
-          },
-          {
-            src: "/icon-maskable-192.png",
-            sizes: "192x192",
-            type: "image/png",
-            purpose: "maskable"
-          },
-          {
-            src: "/icon-maskable-512.png",
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "maskable"
-          },
-          {
-            src: "/icon-maskable-1024.png",
-            sizes: "1024x1024",
-            type: "image/png",
-            purpose: "maskable"
-          }
-        ]
-      },
+      includeAssets: ["icon.svg", "favicon.ico", "apple-touch-icon.png"],
+      manifest,
       workbox: {
         navigateFallback: "/index.html",
         runtimeCaching: [],
+        ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^iconVersion$/],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"]
       }
-    })
+    }),
+    {
+      name: "mint-notes:windows-manifest",
+      apply: "build",
+      generateBundle() {
+        this.emitFile({
+          type: "asset",
+          fileName: "manifest-windows.webmanifest",
+          source: JSON.stringify({ ...manifest, icons: installIcons("icon-circle", "any") })
+        });
+      }
+    }
   ],
   server: {
     host: "127.0.0.1",

@@ -5,18 +5,14 @@ import { applyDocumentTheme, watchDocumentTheme } from "./theme";
 
 const shell = new DOMParser().parseFromString(readFileSync(resolve("index.html"), "utf8"), "text/html");
 const styles = readFileSync(resolve("src/styles.css"), "utf8");
+const shellFavicon = shell.querySelector<HTMLLinkElement>("#app-favicon")!;
 let systemTheme: EventTarget & { matches: boolean };
 const cleanups: (() => void)[] = [];
 
 beforeEach(() => {
   systemTheme = Object.assign(new EventTarget(), { matches: false });
   vi.spyOn(window, "matchMedia").mockReturnValue(systemTheme as MediaQueryList);
-  const favicon = document.createElement("link");
-  favicon.id = "app-favicon";
-  favicon.rel = "icon";
-  favicon.type = "image/svg+xml";
-  favicon.href = "/icon.svg";
-  document.head.append(favicon);
+  document.head.append(document.importNode(shellFavicon, true));
   const style = document.createElement("style");
   style.id = "theme-test-styles";
   // happy-dom mis-matches :root[data-theme].
@@ -43,7 +39,7 @@ afterEach(() => {
 function expectTheme(theme: "light" | "dark") {
   expect(document.documentElement.dataset.theme).toBe(theme);
   expect(document.documentElement.style.colorScheme).toBe(theme);
-  expect(document.querySelector("#app-favicon")?.getAttribute("href")).toBe("/icon.svg");
+  expect(document.querySelector("#app-favicon")?.getAttribute("href")).toBe(shellFavicon.getAttribute("href"));
   const initialColor = shell.querySelector<HTMLMetaElement>(
     `meta[name="theme-color"][media="(prefers-color-scheme: ${theme})"]`,
   )?.content;

@@ -17,9 +17,11 @@ describe("installed PWA shell", () => {
   it("uses the transparent vector logo for browser tabs", () => {
     const document = new DOMParser().parseFromString(html, "text/html");
     const favicon = document.querySelector("#app-favicon");
-    expect(favicon?.getAttribute("href")).toBe("/icon.svg");
+    expect(favicon?.getAttribute("href")).toBe("/icon.svg?iconVersion=3");
     expect(favicon?.getAttribute("type")).toBe("image/svg+xml");
     expect(favicon?.getAttribute("sizes")).toBe("any");
+    expect(document.querySelector('link[rel="icon"][href^="/favicon.ico"]')?.getAttribute("href"))
+      .toBe("/favicon.ico?iconVersion=3");
   });
 
   it("requests a non-translucent iOS status bar while retaining device safe areas", () => {
