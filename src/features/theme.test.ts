@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyDocumentTheme, watchDocumentTheme } from "./theme";
 
-const html = readFileSync(resolve("index.html"), "utf8");
+const shell = new DOMParser().parseFromString(readFileSync(resolve("index.html"), "utf8"), "text/html");
 const styles = readFileSync(resolve("src/styles.css"), "utf8");
 let systemTheme: EventTarget & { matches: boolean };
 const cleanups: (() => void)[] = [];
@@ -19,11 +19,9 @@ beforeEach(() => {
   document.head.append(favicon);
   const style = document.createElement("style");
   style.id = "theme-test-styles";
-  // happy-dom mis-matches :root[data-theme] and cannot resolve color-mix().
-  style.textContent = styles.replaceAll(":root", "html")
-    .replace("color-mix(in srgb, #000000 30%, var(--sidebar))", "#151515");
+  // happy-dom mis-matches :root[data-theme].
+  style.textContent = styles.replaceAll(":root", "html");
   document.head.append(style);
-  const shell = new DOMParser().parseFromString(html, "text/html");
   for (const meta of shell.querySelectorAll('meta[name="theme-color"]')) {
     document.head.append(document.importNode(meta, true));
   }
@@ -46,10 +44,13 @@ function expectTheme(theme: "light" | "dark") {
   expect(document.documentElement.dataset.theme).toBe(theme);
   expect(document.documentElement.style.colorScheme).toBe(theme);
   expect(document.querySelector("#app-favicon")?.getAttribute("href")).toBe("/icon.svg");
+  const initialColor = shell.querySelector<HTMLMetaElement>(
+    `meta[name="theme-color"][media="(prefers-color-scheme: ${theme})"]`,
+  )?.content;
   const themeColors = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
   expect(themeColors).toHaveLength(2);
   for (const meta of themeColors) {
-    expect(meta.content).toBe(theme === "light" ? "#e8e9e9" : "#151515");
+    expect(meta.content).toBe(initialColor);
   }
 }
 
