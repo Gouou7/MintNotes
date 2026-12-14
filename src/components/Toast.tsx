@@ -89,7 +89,7 @@ export function showToast(tone: ToastTone, content: ToastContent): ToastEntry {
 const edgeInset = "max(16px, var(--safe-area-left), var(--safe-area-right))";
 const offset = { bottom: "calc(40px + var(--safe-area-bottom))", left: edgeInset, right: edgeInset };
 const style = {
-  "--width": "min(380px, calc(100vw - 2 * var(--toast-edge-inset)))",
+  "--width": "min(404px, calc(100vw - 2 * var(--toast-edge-inset)))",
   "--toast-edge-inset": edgeInset,
   "--normal-bg": "var(--toast-info-bg)",
   "--normal-border": "transparent",
@@ -97,9 +97,9 @@ const style = {
   "--border-radius": "var(--radius-xl)"
 } as CSSProperties;
 const icons = {
-  info: <AppIcon icon={Info} />,
-  warning: <AppIcon icon={TriangleAlert} />,
-  error: <AppIcon icon={CircleAlert} />
+  info: <AppIcon icon={Info} size={16} />,
+  warning: <AppIcon icon={TriangleAlert} size={16} />,
+  error: <AppIcon icon={CircleAlert} size={16} />
 };
 
 export function ToastStack() {

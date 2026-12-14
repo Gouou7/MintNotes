@@ -10,6 +10,8 @@ test("keeps the workspace footer at the viewport bottom when narrowing a loaded 
   await page.goto("/workspace.html");
   const statusBar = page.locator(".status-bar");
   await expect(statusBar).toBeVisible();
+  await expect(statusBar).toHaveCSS("height", "24px");
+  await expect(page.locator(".note-toolbar")).toHaveCSS("height", "44px");
 
   await page.setViewportSize({ width: 834, height: 980 });
   await expect(page.locator('.workspace-drawer[data-side="right"]')).toBeAttached();
@@ -27,7 +29,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
     const hairline = /^(0\.5|1)px$/;
     for (const theme of ["dark", "light"]) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-      await expect(page.locator(".note-toolbar")).toHaveCSS("height", "48px");
+      await expect(page.locator(".note-toolbar")).toHaveCSS("height", "44px");
       if (name === "mobile") await page.getByRole("button", { name: "Open left sidebar" }).click();
       await expect(page.locator(".tree-pane")).toHaveCSS("background-color", theme === "dark" ? "rgb(30, 30, 30)" : "rgb(232, 233, 233)");
       await expect(page.locator(".side-header").first()).toHaveCSS("border-bottom-color", theme === "dark" ? "rgb(51, 51, 51)" : "rgb(226, 226, 226)");

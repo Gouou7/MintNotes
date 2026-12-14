@@ -133,14 +133,21 @@ export function useVaultTrash(options: Options) {
     const roots = selectionRoots(documentsRef.current, objectIds);
     const targets = roots.map((id) => documentsRef.current.find((entry) => entry.objectId === id && entry.deleted)).filter(Boolean) as OpenDocument[];
     if (!targets.length) return;
+    const singleNote = targets.length === 1 && targets[0].kind === "note";
     const label = targets.length === 1
-      ? t("notice.purgeSingleLabel", { title: targets[0].title })
+      ? t("notice.purgeSingleLabel", { title: targets[0].title || t("app.untitled") })
       : t("notice.purgeMultipleLabel", { count: targets.length });
     const epoch = await readSyncEpoch(userId);
     if (!epoch) return showMessage(t("notice.purgeWaitSync"));
     const version = targetVersion(roots);
     const action = t("settings.permanentDelete");
-    if (await confirm({ title: action, message: t("notice.purgeConfirm", { label }), action, destructive: true })) await purgeTrash(roots, version, epoch);
+    if (await confirm({
+      title: t(singleNote ? "notice.purgeNoteTitle" : "notice.purgeItemsTitle"),
+      message: t(singleNote ? "notice.purgeNoteConfirm" : "notice.purgeConfirm"),
+      details: t("notice.purgeTarget", { label }),
+      action,
+      destructive: true
+    })) await purgeTrash(roots, version, epoch);
   };
 
   const requestClearTrash = async () => {

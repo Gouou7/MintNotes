@@ -1,8 +1,7 @@
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Item, ItemContent, ItemMedia } from "@/components/ui/item";
 import { Badge } from "@/components/ui/badge";
-import { AppDialog } from "../components/AppDialog";
-import { Confirmation, useConfirmation } from "../components/Confirmation";
+import { Confirmation, ConfirmationDialog, useConfirmation } from "../components/Confirmation";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceServices } from "./session/workspaceServices";
 import { SettingsSection } from "../components/SettingsSection";
@@ -42,6 +41,7 @@ export function AdminPanel({ currentUser, onNotify }: { currentUser: User; onNot
   const { formatDateTime, t } = useI18n();
   const confirmation = useConfirmation();
   const createFormId = useId();
+  const deleteFormId = useId();
   const [defaultQuotaBytes, setDefaultQuotaBytes] = useState(2 * 1024 * 1024 * 1024);
   const [newQuota, setNewQuota] = useState(() => quotaDraft("inherit", null));
   const [quotaTarget, setQuotaTarget] = useState<ManagedUser | null>(null);
@@ -141,7 +141,15 @@ export function AdminPanel({ currentUser, onNotify }: { currentUser: User; onNot
     </SettingsSection>
     <DatabaseStorageSection />
     {quotaTarget && <AdminQuotaEditor user={quotaTarget} defaultBytes={defaultQuotaBytes} onSaved={load} onClose={() => setQuotaTarget(null)} onNotify={onNotify} />}
-    {deleteTarget && <AppDialog className="danger-confirm" title={t("admin.deleteUserTitle", { username: deleteTarget.username })} onClose={() => setDeleteTarget(null)} dismissible={!busy}><p>{t("admin.deleteWarning")}</p><form onSubmit={deleteUser}><Field><FieldLabel>{t("admin.confirmUsername")}<Input value={confirmationUsername} onChange={(event) => setConfirmationUsername(event.target.value)} placeholder={deleteTarget.username} required /></FieldLabel></Field><Field><FieldLabel>{t("admin.yourPassword")}<Input type="password" autoComplete="current-password" value={administratorPassword} onChange={(event) => setAdministratorPassword(event.target.value)} required /></FieldLabel></Field><div className="settings-actions"><SettingsButton icon={X} type="button" onClick={() => setDeleteTarget(null)}>{t("common.cancel")}</SettingsButton><SettingsButton icon={Trash2} type="submit" variant="destructive" disabled={busy || confirmationUsername !== deleteTarget.username}>{t("admin.deleteUser")}</SettingsButton></div></form></AppDialog>}
+    {deleteTarget && <ConfirmationDialog title={t("admin.deleteUserTitle", { username: deleteTarget.username })}
+      message={t("admin.deleteWarning")} action={t("admin.deleteUser")} destructive busy={busy}
+      actionForm={deleteFormId} actionDisabled={confirmationUsername !== deleteTarget.username}
+      onCancel={() => setDeleteTarget(null)}>
+      <form id={deleteFormId} onSubmit={deleteUser}>
+        <Field><FieldLabel>{t("admin.confirmUsername")}<Input value={confirmationUsername} onChange={(event) => setConfirmationUsername(event.target.value)} placeholder={deleteTarget.username} required /></FieldLabel></Field>
+        <Field><FieldLabel>{t("admin.yourPassword")}<Input type="password" autoComplete="current-password" value={administratorPassword} onChange={(event) => setAdministratorPassword(event.target.value)} required /></FieldLabel></Field>
+      </form>
+    </ConfirmationDialog>}
     <Confirmation current={confirmation.current} />
   </div>;
 }

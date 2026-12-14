@@ -24,10 +24,10 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["mobile", 320, 568
     expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
     expect(box.x).toBeGreaterThanOrEqual(20);
     expect(box.x + box.width).toBeLessThanOrEqual(width - 20);
-    for (const [theme, color] of [["light", "rgb(108, 82, 12)"], ["dark", "rgb(244, 220, 138)"]] as const) {
+    for (const [theme, color] of [["light", "rgb(92, 62, 0)"], ["dark", "rgb(249, 235, 184)"]] as const) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await expect(notice).toHaveCSS("color", color);
-      await expect(notice).toHaveCSS("backdrop-filter", "blur(12px)");
+      await expect(notice).toHaveCSS("backdrop-filter", "blur(14px)");
     }
     await page.emulateMedia({ forcedColors: "active" });
     await expect(notice).toHaveCSS("backdrop-filter", "none");
@@ -68,6 +68,10 @@ test("notification actions fit narrow screens and remain clickable while setting
   const action = notice.getByRole("button", { name: "A long action label that wraps inside the notification" });
   await expect(action).toBeVisible();
   const box = (await notice.boundingBox())!, actionBox = (await action.boundingBox())!;
+  const message = (await notice.getByText("An action is available.").boundingBox())!;
+  const close = (await notice.getByRole("button", { name: "Close", exact: true }).boundingBox())!;
+  expect(close.x + close.width).toBeLessThan(actionBox.x);
+  expect(actionBox.y).toBeGreaterThan(message.y + message.height);
   expect(actionBox.x).toBeGreaterThanOrEqual(box.x);
   expect(actionBox.x + actionBox.width).toBeLessThanOrEqual(box.x + box.width);
   await action.click();

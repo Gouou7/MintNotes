@@ -37,7 +37,7 @@ import {
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { AppDialog } from "../components/AppDialog";
 import { AppIcon } from "../components/AppIcon";
-import { Confirmation, useConfirmation } from "../components/Confirmation";
+import { Confirmation, ConfirmationDialog, useConfirmation } from "../components/Confirmation";
 import { SettingsButton } from "../components/SettingsButton";
 import { SettingsItem } from "../components/SettingsItem";
 import { SettingsSection } from "../components/SettingsSection";
@@ -309,7 +309,7 @@ export function SettingsPanel({
   const revokeDeviceEndpoint = async (endpointId: string, deviceName: string) => {
     if (!requireServerSession()) return;
     const action = t("settings.signOut");
-    if (!await confirmation.request({ title: action, message: t("notice.signOutDeviceConfirm", { device: deviceName }), action, destructive: true })) return;
+    if (!await confirmation.request({ title: action, message: t("notice.signOutDeviceConfirm", { device: deviceName }), action, icon: LogOut, destructive: true })) return;
     const latest = currentDevices.current;
     const device = latest.deviceEndpoints?.endpoints.find((entry) => entry.id === endpointId);
     if (!latest.serverSessionVerified || latest.revokingSessionId === endpointId || !latest.deviceEndpoints?.canRevokeOthers || !device || device.current || !(device.active || device.resumable)) return;
@@ -771,16 +771,13 @@ export function SettingsPanel({
       </>}
     </AppDialog>}
 
-    {logoutConfirming && <AppDialog className="danger-confirm logout-confirm settings-section" title={t("settings.logoutTitle")} onClose={() => setLogoutConfirming(false)} dismissible={true}>
-      <p>{t("settings.logoutWarning")}</p>
+    {logoutConfirming && <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}
+      message={t("settings.logoutWarning")} action={t("app.logout")} icon={LogOut} destructive
+      onCancel={() => setLogoutConfirming(false)} onConfirm={() => void onLogout()}
+      extraActions={<Button type="button" variant="secondary" onClick={() => void onExport()}><AppIcon icon={Download} data-icon="inline-start" />{t("storage.exportAll")}</Button>}>
       <PendingStorage status={storageStatus} />
-      <div className="settings-actions">
-        <SettingsButton icon={X} type="button" onClick={() => setLogoutConfirming(false)}>{t("common.cancel")}</SettingsButton>
-        <SettingsButton type="button" icon={Download} onClick={() => void onExport()}>{t("storage.exportAll")}</SettingsButton>
-        <SettingsButton icon={LogOut} type="button" variant="destructive" onClick={() => void onLogout()}>{t("app.logout")}</SettingsButton>
-      </div>
       {confirmationDialog}
-    </AppDialog>}
+    </ConfirmationDialog>}
 
     <Confirmation current={confirmation.current} />
     {!logoutConfirming && confirmationDialog}

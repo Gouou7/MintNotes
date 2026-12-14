@@ -1,6 +1,6 @@
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Alert } from "@/components/ui/alert";
-import { AppDialog } from "../components/AppDialog";
+import { ConfirmationDialog } from "../components/Confirmation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type FormEvent, useState } from "react";
@@ -60,12 +60,8 @@ export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwit
         {onSwitch && <Button variant="ghost" size="lg" type="button" disabled={busy} onClick={onSwitch}><AppIcon icon={UserRoundCog} data-icon="inline-start" />{t("account.switch")}</Button>}
       </div>
     </section>
-    {logoutConfirming && <AppDialog className="danger-confirm logout-confirm settings-section" title={t("settings.logoutTitle")} onClose={() => setLogoutConfirming(false)} dismissible={!busy}>
-      <p>{t("settings.logoutWarning")}</p>
-      <div className="settings-actions">
-        <Button variant="secondary" type="button" disabled={busy} onClick={() => setLogoutConfirming(false)}>{t("common.cancel")}</Button>
-        <Button type="button" variant="destructive" disabled={busy} onClick={() => void logout()}><AppIcon icon={LogOut} data-icon="inline-start" />{t("app.logout")}</Button>
-      </div>
-    </AppDialog>}
+    {logoutConfirming && <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}
+      message={t("settings.logoutWarning")} action={t("app.logout")} icon={LogOut} destructive
+      busy={busy} onCancel={() => setLogoutConfirming(false)} onConfirm={() => void logout()} />}
   </main>;
 }

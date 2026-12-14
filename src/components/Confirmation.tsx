@@ -1,10 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Info, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { cn } from "cn";
 import { useI18n } from "../i18n";
+import { DialogContainer } from "./AppDialog";
 import { AppIcon } from "./AppIcon";
 import {
-  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogMedia, AlertDialogTitle
+  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 
@@ -13,6 +14,8 @@ export interface ConfirmationOptions {
   message: string;
   action: string;
   destructive?: boolean;
+  details?: string;
+  icon?: LucideIcon;
 }
 
 export type RequestConfirmation = (options: ConfirmationOptions, signal?: AbortSignal) => Promise<boolean>;
@@ -56,21 +59,50 @@ export function useConfirmation() {
   return { request, cancel, current };
 }
 
-export function Confirmation({ current }: { current: PendingConfirmation | null }) {
+interface ConfirmationDialogProps extends ConfirmationOptions {
+  onCancel: () => void;
+  onConfirm?: () => void;
+  busy?: boolean;
+  actionDisabled?: boolean;
+  actionForm?: string;
+  className?: string;
+  extraActions?: ReactNode;
+  children?: ReactNode;
+}
+
+export function ConfirmationDialog({
+  title, message, action, destructive, details, icon, onCancel, onConfirm,
+  busy, actionDisabled, actionForm, className, extraActions, children
+}: ConfirmationDialogProps) {
   const { t } = useI18n();
+  const messageId = useId();
+  const detailsId = useId();
   const cancelButton = useRef<HTMLButtonElement>(null);
-  if (!current) return null;
-  return <AlertDialog open onOpenChange={(open) => { if (!open) current.finish(false); }}>
-    <AlertDialogContent initialFocus={cancelButton}>
-      <AlertDialogHeader>
-        {current.destructive && <AlertDialogMedia className="confirm-danger-badge"><AppIcon icon={TriangleAlert} size={18} /></AlertDialogMedia>}
-        <AlertDialogTitle>{current.title}</AlertDialogTitle>
-        <AlertDialogDescription>{current.message}</AlertDialogDescription>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <Button ref={cancelButton} variant="secondary" onClick={() => current.finish(false)}>{t("common.cancel")}</Button>
-        <Button variant={current.destructive ? "destructive" : "default"} className={current.destructive ? "confirm-destructive-action" : undefined} onClick={() => current.finish(true)}>{current.action}</Button>
-      </AlertDialogFooter>
+  const container = useContext(DialogContainer);
+  return <AlertDialog open onOpenChange={(open) => { if (!open && !busy) onCancel(); }}>
+    <AlertDialogContent className={cn("confirmation-dialog", className)} overlayClassName="confirmation-backdrop"
+      portalContainer={container} initialFocus={cancelButton} data-tone={destructive ? "danger" : "info"}
+      aria-describedby={details ? `${messageId} ${detailsId}` : messageId}>
+      <header className="confirmation-heading">
+        <span className="confirmation-icon"><AppIcon icon={icon ?? (destructive ? Trash2 : Info)} size={18} /></span>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription id={messageId}>{message}</AlertDialogDescription>
+      </header>
+      {details && <p id={detailsId} className="confirmation-details"><AppIcon icon={destructive ? TriangleAlert : Info} size={14} /><span>{details}</span></p>}
+      {children}
+      <footer className="confirmation-actions">
+        <Button ref={cancelButton} type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t("common.cancel")}</Button>
+        {extraActions}
+        <Button type={actionForm ? "submit" : "button"} form={actionForm}
+          variant={destructive ? "destructive" : "default"} className="confirmation-primary"
+          disabled={busy || actionDisabled} onClick={onConfirm}>{action}</Button>
+      </footer>
     </AlertDialogContent>
   </AlertDialog>;
+}
+
+export function Confirmation({ current }: { current: PendingConfirmation | null }) {
+  if (!current) return null;
+  const { finish, ...options } = current;
+  return <ConfirmationDialog {...options} onCancel={() => finish(false)} onConfirm={() => finish(true)} />;
 }

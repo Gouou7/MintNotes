@@ -341,8 +341,8 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
     const profile = page.getByRole("dialog", { name: "Edit profile", exact: true });
     await expect(profile.getByRole("button", { name: "Upload avatar", exact: true })).toBeVisible();
     await profile.getByRole("button", { name: "Close", exact: true }).first().click();
-    await page.getByRole("button", { name: "Log out", exact: true }).click();
-    const logout = page.getByRole("dialog", { name: "Log out of this device?", exact: true });
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    const logout = page.getByRole("alertdialog", { name: "Sign out of this device?", exact: true });
     await expect(logout.locator(".storage-pending-item strong")).toHaveText(["12", "3", "24"]);
     await logout.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.locator(".settings-tabs").getByRole("tab", { name: "Administrator settings", exact: true }).click();

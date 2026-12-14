@@ -1,4 +1,3 @@
-import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from "@/components/ui/alert-dialog";
 import { Alert } from "@/components/ui/alert";
 import { Item, ItemContent, ItemMedia } from "@/components/ui/item";
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import { SettingsSection } from "../../components/SettingsSection";
+import { ConfirmationDialog } from "../../components/Confirmation";
 import { SettingsItem } from "../../components/SettingsItem";
 import { useId, useState, type FormEvent } from "react";
 import { Copy, KeyRound, Pencil, Plug, Trash2, X } from "lucide-react";
@@ -59,7 +59,7 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
   return <SettingsSection title={t("applications.title")} className="application-connections">
     <SettingsItem title={t("applications.authorization")} description={t("applications.help")}><SettingsButton icon={Plug} variant="default" disabled={disabled || Boolean(editing) || Boolean(controller.applicationKey)} onClick={() => startEdit("new")}>{t("applications.add")}</SettingsButton></SettingsItem>
     {!online && <p className="session-gate">{t("notice.onlineSessionRequired")}</p>}
-    {controller.error && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
+    {controller.error && !(confirming && online) && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
     {editing && online && <form className="compact-form application-form" onSubmit={(event) => void submit(event)}>
       <SettingsItem title={t("applications.name")}>{(control) => <Input {...control} value={name} maxLength={80} required disabled={disabled || controller.retryPending} onChange={(event) => setName(event.target.value)} autoFocus />}</SettingsItem>
       {editing === "new" && <SettingsItem title={t("applications.permission")} description={t("applications.permissionHelp")}>{(control) => <Select {...control} value={access}
@@ -107,13 +107,12 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
         </div>
       </div>;
     })()}
-    {confirming && online && <AlertDialog open onOpenChange={(open) => { if (!open && !disabled) setConfirming(null); }}>
-      <AlertDialogContent className="application-confirm">
-      <AlertDialogTitle>{t("applications.revoke")}</AlertDialogTitle>
-      <AlertDialogDescription>{t("applications.confirmOne")}</AlertDialogDescription>
-      <div className="settings-actions"><SettingsButton icon={X} disabled={disabled} onClick={() => setConfirming(null)}>{t("common.cancel")}</SettingsButton><SettingsButton icon={Trash2} variant="destructive" disabled={disabled} onClick={() => void controller.revoke(confirming).then((ok) => { if (ok) setConfirming(null); })}>{t("applications.revoke")}</SettingsButton></div>
-      </AlertDialogContent>
-    </AlertDialog>}
+    {confirming && online && <ConfirmationDialog title={t("applications.revoke")}
+      message={t("applications.confirmOne")} details={controller.connections.find((row) => row.connectionId === confirming)?.name}
+      action={t("applications.revoke")} icon={Plug} destructive busy={disabled}
+      onCancel={() => setConfirming(null)} onConfirm={() => void controller.revoke(confirming).then((ok) => { if (ok) setConfirming(null); })}>
+      {controller.error && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
+    </ConfirmationDialog>}
     {online && controller.connections.length === 0 && !controller.busy && <p className="settings-help">{t("applications.empty")}</p>}
     <div className="session-list settings-list">{controller.connections.map((row) => <Item className="session-row settings-list-row" key={row.connectionId} render={<article />}>
       <ItemMedia className="settings-list-icon"><AppIcon icon={Plug} size={20} /></ItemMedia>
