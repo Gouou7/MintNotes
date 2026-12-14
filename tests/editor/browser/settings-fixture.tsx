@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createApiClient } from "../../../src/api";
+import { DialogPresence } from "../../../src/components/ui/dialog-presence";
 import { createCryptoClient } from "../../../src/crypto/client";
 import { SettingsPanelLoading } from "../../../src/features/SettingsPanelLoading";
 import { WorkspaceServicesContext } from "../../../src/features/session/workspaceServices";
@@ -43,7 +44,10 @@ function SettingsFixture() {
   return <div className="app-shell">
     <aside className="tree-pane"><div className="side-header">Mint Notes</div><button onClick={() => setOpen(true)}>Open settings</button></aside>
     <main className="note-pane"><div className="note-pane-top"><div className="note-toolbar">Note title</div></div></main>
-    {open && <Suspense fallback={<SettingsPanelLoading onClose={() => setOpen(false)} />}><SettingsPanel
+    <Suspense fallback={
+      <DialogPresence value={open}>{() => <SettingsPanelLoading onClose={() => setOpen(false)} />}</DialogPresence>
+    }>
+    <DialogPresence value={open}>{() => <SettingsPanel
       storageStatus={{ localReady: true, usage: unlimitedStorage
         ? { totalBytes: 7065, contentBytes: 5734, noteBytes: 5734, attachmentBytes: 0, historyBytes: 1331, profileBytes: 0, trashBytes: 4096,
           activeBytes: { noteBytes: 1638, attachmentBytes: 0, historyBytes: 1331 }, quotaBytes: null, historyQuotaBytes: null, checkedAt: "2026-11-03T15:46:00Z" }
@@ -56,7 +60,8 @@ function SettingsFixture() {
       onImport={done} onExport={done} onDisplayName={noop} onUsername={noop} avatarUrl={null} onAvatarChange={noop}
       trashItems={trashItems} purging={false} onRestoreTrash={done} onPurgeTrash={noop} onClearTrash={noop}
       historySettings={historySettings} onHistorySettings={noop} onRefreshHistorySettings={async () => historySettings} onClearHistory={done} onNotify={noop}
-    /></Suspense>}
+    />}</DialogPresence>
+    </Suspense>
   </div>;
 }
 

@@ -32,10 +32,10 @@ test("settings fill the shell and keep their title above the scrollable content"
         expect(title.y).toBeCloseTo(shell!.y, 0);
         expect(content.y + content.height).toBeCloseTo(shell!.y + shell!.height, 0);
         expect(content.x + content.width).toBeCloseTo(shell!.x + shell!.width, 0);
-        await expect(viewport).toHaveCSS("border-top-left-radius", "28px");
+        await expect(viewport).toHaveCSS("border-top-left-radius", "18px");
         await expect(viewport).toHaveCSS("border-top-right-radius", "0px");
         await expect(viewport).toHaveCSS("border-bottom-left-radius", "0px");
-        await expect(viewport).toHaveCSS("border-bottom-right-radius", "28px");
+        await expect(viewport).toHaveCSS("border-bottom-right-radius", "18px");
       }
       await viewport.evaluate(element => { element.scrollTop = 200; });
       await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
@@ -63,6 +63,55 @@ test("settings fill the shell and keep their title above the scrollable content"
   await expect(openTrash).toBeFocused();
   await modal.getByRole("tab", { name: "About", exact: true }).click();
   await expect(modal.locator(".settings-brand-icon")).toHaveAttribute("src", "/icon.svg");
+});
+
+test("dialogs share their window and backdrop styles and finish closing before removal", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/settings.html?theme=light");
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(settings).toHaveCSS("border-radius", "18px");
+  const shadow = await settings.evaluate(element => getComputedStyle(element).boxShadow);
+  expect(shadow).not.toBe("none");
+
+  const trigger = settings.getByRole("button", { name: "View shortcuts", exact: true });
+  await trigger.click();
+  const help = page.locator(".shortcuts-dialog");
+  await expect(help).toHaveCSS("border-radius", "18px");
+  await expect(help).toHaveCSS("box-shadow", shadow);
+  await expect(help).toHaveCSS("opacity", "1");
+  await expect(help).toHaveCSS("scale", "none");
+  const helpBackdrop = help.locator('xpath=preceding-sibling::*[@data-slot="dialog-overlay"]');
+  await expect(helpBackdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0.38)");
+  await expect(helpBackdrop).toHaveCSS("backdrop-filter", "none");
+  await expect(helpBackdrop).toHaveCSS("transition-property", "opacity");
+
+  const closing = await help.evaluate(element => {
+    const close = element.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')!;
+    return new Promise<{ properties: string[]; inert: boolean }>(resolve => {
+      element.addEventListener("transitionrun", () => {
+        resolve({
+          properties: element.getAnimations().filter(animation => animation instanceof CSSTransition)
+            .map(animation => animation.transitionProperty),
+          inert: element.hasAttribute("inert")
+        });
+      }, { once: true });
+      close.click();
+    });
+  });
+  expect(closing.inert).toBe(true);
+  expect(closing.properties.sort()).toEqual(["opacity", "scale"]);
+  await expect(help).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await settings.getByRole("button", { name: "Sign out", exact: true }).click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation).toHaveCSS("border-radius", "18px");
+  await expect(confirmation).toHaveCSS("box-shadow", shadow);
+  await expect(confirmation).toHaveCSS("transition-duration", "0s");
+  await expect(confirmation).toHaveCSS("scale", "none");
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator(".confirmation-dialog")).toHaveCount(0);
 });
 
 async function chooseSetting(trigger: Locator, label: string) {
@@ -184,7 +233,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
     await page.setViewportSize({ width, height });
     await page.goto("/settings.html");
     const content = page.locator(".settings-content"), header = page.locator(".settings-header");
-    await expect(page.locator(".settings-backdrop")).toHaveCSS("backdrop-filter", "blur(4px)");
+    await expect(page.locator(".settings-backdrop")).toHaveCSS("backdrop-filter", "none");
     await expect(page.locator(".settings-tabs button")).toHaveText(tabs);
     await expect(page.locator(".settings-tabs")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(page.locator(".settings-tabs")).toHaveAttribute("data-orientation", width <= 720 ? "horizontal" : "vertical");
@@ -251,9 +300,9 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
           const padding = await page.locator(".settings-tabs").evaluate(element => { const style = getComputedStyle(element); return [style.paddingTop, style.paddingBottom]; });
           expect(padding[0]).toBe(padding[1]);
           expect(parseFloat(padding[0])).toBeGreaterThan(0);
-          await expect(page.locator(".settings-sidebar")).toHaveCSS("backdrop-filter", "blur(25px)");
+          await expect(page.locator(".settings-sidebar")).toHaveCSS("backdrop-filter", "none");
         } else {
-          await expect(header).toHaveCSS("backdrop-filter", "blur(25px)");
+          await expect(header).toHaveCSS("backdrop-filter", "none");
           const headerBounds = (await header.boundingBox())!;
           expect(Math.abs(headerBounds.x - contentBounds.x)).toBeLessThanOrEqual(1);
         }
@@ -436,9 +485,11 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
     await page.goto("/settings.html?loading&offline&theme=light");
     const modal = page.locator(".settings-modal");
     await expect(page.locator(".settings-loading-content")).toHaveAttribute("aria-busy", "true");
+    await expect(modal).toHaveCSS("scale", "none");
     const bounds = await modal.boundingBox();
     await page.evaluate(() => window.mintSettingsFixture.finishLoading());
     await expect(page.getByRole("combobox", { name: "Theme", exact: true })).toBeVisible();
+    await expect(modal).toHaveCSS("scale", "none");
     expect(await modal.boundingBox()).toEqual(bounds);
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await expect(modal).toHaveCount(0);

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { DialogPresence } from "@/components/ui/dialog-presence";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
 import { Calendar, CheckCircle2, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
@@ -164,11 +165,14 @@ export function VaultWorkspace(props: VaultAppProps) {
   const inTreeDrawer = compactTree && treeOpen;
   const inRightDrawer = compactRight && outlineOpen;
   const confirmDialog = visible && <Confirmation current={confirmation.current} />;
-  const settingsDialog = settingsOpen && visible && !closingWorkspace && (
-    <Suspense fallback={<SettingsPanelLoading onClose={closeSettings} />}>
-      <SettingsPanel
-        initialTab={settingsInitialTab}
-        confirmationDialog={confirmDialog}
+  const settingsEntry = settingsOpen ? settingsInitialTab ?? "general" : null;
+  const settingsDialog = visible && !closingWorkspace && (
+    <Suspense fallback={
+      <DialogPresence value={settingsEntry}>{() => <SettingsPanelLoading onClose={closeSettings} />}</DialogPresence>
+    }>
+      <DialogPresence value={settingsEntry}>{(initialTab) => <SettingsPanel
+        initialTab={initialTab}
+        confirmationDialog={settingsOpen ? confirmDialog : null}
         storageStatus={storageStatus}
         user={{ ...user, displayName }}
         noteBodies={{
@@ -200,7 +204,7 @@ export function VaultWorkspace(props: VaultAppProps) {
         onRefreshHistorySettings={history.refreshHistorySettings}
         onClearHistory={historyActions.clearAllHistory}
         onNotify={showMessage}
-      />
+      />}</DialogPresence>
     </Suspense>
   );
 
@@ -458,12 +462,18 @@ export function VaultWorkspace(props: VaultAppProps) {
           {inRightDrawer && !settingsOpen && confirmDialog}
         </WorkspaceDrawer>
 
-        <DialogContainer.Provider value={shell}>
-          {visible && shortcutDialog === "switcher" && <QuickSwitcher documents={documents}
-            onSelect={(id) => void tree.selectDocument(id)} onClose={() => setShortcutDialog(null)} />}
-          {visible && shortcutDialog === "help" && <ShortcutsHelpDialog onClose={() => setShortcutDialog(null)} />}
-        </DialogContainer.Provider>
-        {visible && importExport.result && <ImportResultPanel result={importExport.result} onClose={importExport.dismiss} />}
+        {visible && !closingWorkspace && <>
+          <DialogContainer.Provider value={shell}>
+            <DialogPresence value={shortcutDialog === "switcher"}>{() => <QuickSwitcher documents={documents}
+              onSelect={(id) => void tree.selectDocument(id)} onClose={() => setShortcutDialog(null)} />}</DialogPresence>
+            <DialogPresence value={shortcutDialog === "help"}>{() =>
+              <ShortcutsHelpDialog onClose={() => setShortcutDialog(null)} />
+            }</DialogPresence>
+          </DialogContainer.Provider>
+          <DialogPresence value={importExport.result}>{(result) =>
+            <ImportResultPanel result={result} onClose={importExport.dismiss} />
+          }</DialogPresence>
+        </>}
         {!inTreeDrawer && settingsDialog}
         {!inTreeDrawer && !inRightDrawer && !settingsOpen && confirmDialog}
       </div>

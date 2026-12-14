@@ -1,6 +1,7 @@
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Alert } from "@/components/ui/alert";
 import { ConfirmationDialog } from "../components/Confirmation";
+import { DialogPresence } from "../components/ui/dialog-presence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type FormEvent, useState } from "react";
@@ -60,8 +61,8 @@ export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwit
         {onSwitch && <Button variant="ghost" size="lg" type="button" disabled={busy} onClick={onSwitch}><AppIcon icon={UserRoundCog} data-icon="inline-start" />{t("account.switch")}</Button>}
       </div>
     </section>
-    {logoutConfirming && <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}
+    <DialogPresence value={logoutConfirming}>{() => <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}
       message={t("settings.logoutWarning")} action={t("app.logout")} icon={LogOut} destructive
-      busy={busy} onCancel={() => setLogoutConfirming(false)} onConfirm={() => void logout()} />}
+      busy={busy} onCancel={() => setLogoutConfirming(false)} onConfirm={() => void logout()} />}</DialogPresence>
   </main>;
 }

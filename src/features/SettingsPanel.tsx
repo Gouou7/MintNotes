@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { AppDialog } from "../components/AppDialog";
+import { DialogPresence } from "../components/ui/dialog-presence";
 import { AppIcon } from "../components/AppIcon";
 import { Confirmation, ConfirmationDialog, useConfirmation } from "../components/Confirmation";
 import { SettingsButton } from "../components/SettingsButton";
@@ -459,11 +460,11 @@ export function SettingsPanel({
   const activeTab = settingsTabs.find((entry) => entry.id === tab) ?? settingsTabs[0];
   const currentFontSize = normalizeFontSize(preferences.fontSize);
   const settingsStyle = { "--settings-font-size": currentFontSize + "px" } as CSSProperties;
-  const trashManager = (close: () => void) => <TrashManagerDialog
+  const trashManager = (close: () => void, confirmation: ReactNode) => <TrashManagerDialog
     style={settingsStyle} onClose={close} trashItems={trashItems} purging={purging}
     onRestoreTrash={onRestoreTrash} onPurgeTrash={onPurgeTrash} onClearTrash={onClearTrash}
-    onNotify={onNotify} confirmationDialog={confirmationDialog} />;
-  if (initialTab === "trash") return trashManager(onClose);
+    onNotify={onNotify} confirmationDialog={confirmation} />;
+  if (initialTab === "trash") return trashManager(onClose, confirmationDialog);
 
   const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
   const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
@@ -702,7 +703,7 @@ export function SettingsPanel({
       </SidebarFooter>
     </Tabs>
 
-    {profileDialogOpen && <AppDialog className="danger-confirm profile-edit-dialog settings-section" title={t("settings.editProfile")} onClose={closeProfileDialog} dismissible={!busy}>
+    <DialogPresence value={profileDialogOpen}>{() => <AppDialog className="danger-confirm profile-edit-dialog settings-section" title={t("settings.editProfile")} onClose={closeProfileDialog} dismissible={!busy}>
       <div className="profile-avatar-editor">
         <strong>{t("settings.avatar")}</strong>
         <Avatar className="profile-avatar">
@@ -727,9 +728,9 @@ export function SettingsPanel({
       <div className="settings-actions profile-dialog-footer">
         <SettingsButton icon={X} type="button" className="profile-action-button" disabled={busy} onClick={closeProfileDialog}>{t("common.close")}</SettingsButton>
       </div>
-    </AppDialog>}
+    </AppDialog>}</DialogPresence>
 
-    {usernameDialogOpen && <AppDialog className="danger-confirm username-change-dialog settings-section" title={pendingUsernameRecoveryReset ? t("settings.saveReplacementRecovery") : t("settings.verifyUsernameChange")} onClose={closeUsernameDialog} dismissible={!busy}>
+    <DialogPresence value={usernameDialogOpen}>{() => <AppDialog className="danger-confirm username-change-dialog settings-section" title={pendingUsernameRecoveryReset ? t("settings.saveReplacementRecovery") : t("settings.verifyUsernameChange")} onClose={closeUsernameDialog} dismissible={!busy}>
       {!pendingUsernameRecoveryReset ? <>
         <p>{t("settings.usernameVerificationHelp")}</p>
         <form className="compact-form" onSubmit={saveUsername}>
@@ -758,11 +759,11 @@ export function SettingsPanel({
           <SettingsButton icon={Check} type="button" variant="default" disabled={busy || !usernameRecoveryConfirmed} onClick={() => void saveUsernameWithRecoveryReset()}>{t("settings.finishUsernameChange")}</SettingsButton>
         </div>
       </>}
-    </AppDialog>}
+    </AppDialog>}</DialogPresence>
 
-    {pinDialogMode && <AppDialog className="danger-confirm pin-change-dialog settings-section" title={t(pinDialogMode === "save" ? (hasDevicePin(credential) ? "settings.changePin" : "settings.setPin") : "settings.removePin")} onClose={closePinDialog} dismissible={!busy}>
-      <p>{t(pinDialogMode === "save" ? "settings.pinVerificationHelp" : "settings.removePinHelp")}</p>
-      {pinDialogMode === "save" ? (
+    <DialogPresence value={pinDialogMode}>{(mode) => <AppDialog className="danger-confirm pin-change-dialog settings-section" title={t(mode === "save" ? (hasDevicePin(credential) ? "settings.changePin" : "settings.setPin") : "settings.removePin")} onClose={closePinDialog} dismissible={!busy}>
+      <p>{t(mode === "save" ? "settings.pinVerificationHelp" : "settings.removePinHelp")}</p>
+      {mode === "save" ? (
         <form className="compact-form" onSubmit={savePin}>
           <Field><FieldLabel>{t("auth.masterPassword")}<Input type="password" autoComplete="current-password" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="next" autoFocus required /></FieldLabel></Field>
           <Field><FieldLabel>{t("settings.newPin")}<Input type="password" minLength={4} value={newPin} onChange={(event) => setNewPin(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" placeholder={t("settings.pinMin")} required /></FieldLabel></Field>
@@ -780,10 +781,10 @@ export function SettingsPanel({
           </div>
         </form>
       )}
-    </AppDialog>}
+    </AppDialog>}</DialogPresence>
 
-    {accountCredentialDialogMode && <AppDialog className="danger-confirm account-credential-dialog settings-section" title={t(accountCredentialDialogMode === "password" ? "settings.changePassword" : "settings.resetRecovery")} onClose={closeAccountCredentialDialog} dismissible={!busy && !newRecoveryKey}>
-      {accountCredentialDialogMode === "password" ? <>
+    <DialogPresence value={accountCredentialDialogMode}>{(mode) => <AppDialog className="danger-confirm account-credential-dialog settings-section" title={t(mode === "password" ? "settings.changePassword" : "settings.resetRecovery")} onClose={closeAccountCredentialDialog} dismissible={!busy && !newRecoveryKey}>
+      {mode === "password" ? <>
         <p>{t("settings.changePasswordHelp")}</p>
         <form className="compact-form" onSubmit={changePassword}>
           <Field><FieldLabel>{t("auth.currentPassword")}<Input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="next" autoFocus required /></FieldLabel></Field>
@@ -827,24 +828,22 @@ export function SettingsPanel({
           </div>
         </div>
       </>}
-    </AppDialog>}
+    </AppDialog>}</DialogPresence>
 
-    {logoutConfirming && <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}
+    <DialogPresence value={logoutConfirming}>{() => <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}
       message={t("settings.logoutWarning")} action={t("app.logout")} icon={LogOut} destructive
       onCancel={() => setLogoutConfirming(false)} onConfirm={() => void onLogout()}
       extraActions={<Button type="button" variant="secondary" onClick={() => void onExport()}><AppIcon icon={Download} data-icon="inline-start" />{t("storage.exportAll")}</Button>}>
       <PendingStorage status={storageStatus} />
-      {confirmationDialog}
-    </ConfirmationDialog>}
+      {logoutConfirming && confirmationDialog}
+    </ConfirmationDialog>}</DialogPresence>
 
-    {shortcutsOpen && <ShortcutsHelpDialog onClose={() => {
-      setShortcutsOpen(false);
-      restoreSettingsActionFocus(shortcutsTrigger.current);
-    }} />}
-    {trashOpen && trashManager(() => {
-      setTrashOpen(false);
-      restoreSettingsActionFocus(trashTrigger.current);
-    })}
+    <DialogPresence value={shortcutsOpen} onExitComplete={() => restoreSettingsActionFocus(shortcutsTrigger.current)}>{() =>
+      <ShortcutsHelpDialog onClose={() => setShortcutsOpen(false)} />
+    }</DialogPresence>
+    <DialogPresence value={trashOpen} onExitComplete={() => restoreSettingsActionFocus(trashTrigger.current)}>{() =>
+      trashManager(() => setTrashOpen(false), trashOpen ? confirmationDialog : null)
+    }</DialogPresence>
     <Confirmation current={confirmation.current} />
     {!logoutConfirming && !trashOpen && confirmationDialog}
   </SettingsDialog>;

@@ -7,6 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select } from "@/components/ui/select";
 import { SettingsSection } from "../../components/SettingsSection";
 import { ConfirmationDialog } from "../../components/Confirmation";
+import { DialogPresence } from "../../components/ui/dialog-presence";
 import { SettingsItem } from "../../components/SettingsItem";
 import { useId, useState, type FormEvent } from "react";
 import { Copy, KeyRound, Pencil, Plug, Trash2, X } from "lucide-react";
@@ -108,12 +109,12 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
         </div>
       </div>;
     })()}
-    {confirming && online && <ConfirmationDialog title={t("applications.revoke")}
-      message={t("applications.confirmOne")} details={controller.connections.find((row) => row.connectionId === confirming)?.name}
+    <DialogPresence value={online && confirming}>{(connectionId) => <ConfirmationDialog title={t("applications.revoke")}
+      message={t("applications.confirmOne")} details={controller.connections.find((row) => row.connectionId === connectionId)?.name}
       action={t("applications.revoke")} icon={Plug} destructive busy={disabled}
-      onCancel={() => setConfirming(null)} onConfirm={() => void controller.revoke(confirming).then((ok) => { if (ok) setConfirming(null); })}>
+      onCancel={() => setConfirming(null)} onConfirm={() => void controller.revoke(connectionId).then((ok) => { if (ok) setConfirming(null); })}>
       {controller.error && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
-    </ConfirmationDialog>}
+    </ConfirmationDialog>}</DialogPresence>
     <small className="application-protocol-meta">{t("applications.protocolVersion", { version: controller.applicationVersion })}</small>
   </SettingsSection>
   <SettingsSection title={t("applications.connectedApps")} className="application-connections">

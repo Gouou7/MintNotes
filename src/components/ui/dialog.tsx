@@ -7,9 +7,17 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 import { AppIcon } from "../AppIcon"
+import { DialogPresenceContext, resetDialogPresence } from "./dialog-presence"
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+function Dialog({ children, ...props }: DialogPrimitive.Root.Props) {
+  const presence = React.useContext(DialogPresenceContext)
+  return (
+    <DialogPrimitive.Root data-slot="dialog" {...props} {...presence}>
+      {typeof children === "function"
+        ? (payload) => resetDialogPresence(children(payload))
+        : resetDialogPresence(children)}
+    </DialogPrimitive.Root>
+  )
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -39,8 +47,9 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
+      forceRender
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50",
         className
       )}
       {...props}
@@ -65,8 +74,9 @@ function DialogContent({
       <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        render={(elementProps, state) => <div {...elementProps} inert={!state.open} />}
         className={cn(
-          "fixed inset-0 z-50 m-auto grid h-fit w-full max-w-[calc(100%-2rem)] gap-4 rounded-[18px] bg-popover p-5 text-sm text-popover-foreground shadow-overlay outline-none sm:max-w-sm",
+          "fixed inset-0 z-50 m-auto grid h-fit w-full max-w-[calc(100%-2rem)] gap-4 bg-popover p-5 text-sm text-popover-foreground outline-none sm:max-w-sm",
           className
         )}
         {...props}

@@ -8,6 +8,7 @@ import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogTitle
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { DialogPresence } from "./ui/dialog-presence";
 
 export interface ConfirmationOptions {
   title: string;
@@ -80,7 +81,7 @@ export function ConfirmationDialog({
   const cancelButton = useRef<HTMLButtonElement>(null);
   const container = useContext(DialogContainer);
   return <AlertDialog open onOpenChange={(open) => { if (!open && !busy) onCancel(); }}>
-    <AlertDialogContent className={cn("confirmation-dialog", className)} overlayClassName="confirmation-backdrop"
+    <AlertDialogContent className={cn("confirmation-dialog", className)}
       portalContainer={container} initialFocus={cancelButton} data-tone={destructive ? "danger" : "info"}
       aria-describedby={details ? `${messageId} ${detailsId}` : messageId}>
       <header className="confirmation-heading">
@@ -102,7 +103,7 @@ export function ConfirmationDialog({
 }
 
 export function Confirmation({ current }: { current: PendingConfirmation | null }) {
-  if (!current) return null;
-  const { finish, ...options } = current;
-  return <ConfirmationDialog {...options} onCancel={() => finish(false)} onConfirm={() => finish(true)} />;
+  return <DialogPresence value={current}>{({ finish, ...options }) =>
+    <ConfirmationDialog {...options} onCancel={() => finish(false)} onConfirm={() => finish(true)} />
+  }</DialogPresence>;
 }
