@@ -1,27 +1,68 @@
 import { expect, test, type Locator } from "@playwright/test";
 
-const tabs = ["General", "Account and security", "Notes and storage", "Administrator settings", "About"];
+const tabs = ["General", "Account & security", "Application connections", "Sync & storage", "History & trash", "Import & export", "Administrator settings", "About"];
 const database = { databaseBytes: 83886080, walBytes: 4194304, shmBytes: 32768, backupsBytes: 167772160,
   reusableBytes: 1048576, logicalBytes: 52428800, userCount: 1, sqliteVersion: "3.50.0", schemaVersion: 4,
   journalMode: "wal", checkedAt: "2026-10-23T10:30:00Z", available: true };
 
-test("the settings scrollbar starts below the glass header on wide and narrow layouts", async ({ page }) => {
-  await page.goto("/settings.html");
-  await page.getByRole("tab", { name: "Notes and storage" }).click();
-  const viewport = page.locator(".settings-content");
-  const track = page.locator(".settings-main [data-slot='scroll-area-scrollbar'][data-orientation='vertical']");
-  const thumb = track.locator("[data-slot='scroll-area-thumb']");
-  for (const width of [1440, 834, 390]) {
-    await page.setViewportSize({ width, height: 568 });
-    await viewport.evaluate(element => element.scrollTop = 0);
-    await expect(thumb).toBeVisible();
-    const header = page.locator(width > 720 ? ".settings-header" : ".settings-tabs");
-    const box = (await header.boundingBox())!;
-    expect((await track.boundingBox())!.y).toBeCloseTo(box.y + box.height, 0);
-    await expect.poll(async () => (await thumb.boundingBox())!.y).toBeCloseTo(box.y + box.height, 0);
-    await viewport.evaluate(element => element.scrollTop = 200);
-    expect((await viewport.locator(".settings-page-title").boundingBox())!.y).toBeLessThan(box.y + box.height);
+test("settings fill the shell and keep their title above the scrollable content", async ({ page }) => {
+  const modal = page.getByRole("dialog", { name: "Settings", exact: true });
+  const viewport = modal.locator(".settings-content");
+  const header = modal.locator(".settings-header");
+  const track = modal.locator(".settings-main [data-slot=scroll-area-scrollbar][data-orientation=vertical]");
+  for (const [theme, shellColor, contentColor] of [
+    ["dark", "rgb(32, 32, 32)", "rgb(47, 47, 47)"],
+    ["light", "rgb(239, 241, 242)", "rgb(250, 251, 251)"],
+  ]) {
+    await page.goto("/settings.html?theme=" + theme);
+    await expect(modal).toHaveCSS("background-color", shellColor);
+    await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(viewport).toHaveCSS("background-color", contentColor);
+    for (const [width, inset] of [[1440, 26], [834, 18], [390, 16]]) {
+      await page.setViewportSize({ width, height: 568 });
+      await modal.getByRole("tab", { name: "Sync & storage", exact: true }).click();
+      await expect(header.getByRole("heading", { name: "Sync & storage", exact: true })).toBeVisible();
+      await expect(header.locator("p")).toHaveCount(0);
+      const title = (await header.boundingBox())!;
+      const content = (await viewport.boundingBox())!;
+      expect(content.y).toBeCloseTo(title.y + title.height, 0);
+      if (width > 720) {
+        const [shell, sidebar] = await Promise.all([modal.boundingBox(), modal.locator(".settings-sidebar").boundingBox()]);
+        expect(content.x).toBeCloseTo(sidebar!.x + sidebar!.width, 0);
+        expect(title.y).toBeCloseTo(shell!.y, 0);
+        expect(content.y + content.height).toBeCloseTo(shell!.y + shell!.height, 0);
+        expect(content.x + content.width).toBeCloseTo(shell!.x + shell!.width, 0);
+        await expect(viewport).toHaveCSS("border-top-left-radius", "28px");
+        await expect(viewport).toHaveCSS("border-top-right-radius", "0px");
+        await expect(viewport).toHaveCSS("border-bottom-left-radius", "0px");
+        await expect(viewport).toHaveCSS("border-bottom-right-radius", "28px");
+      }
+      await viewport.evaluate(element => { element.scrollTop = 200; });
+      await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+      expect((await track.boundingBox())!.y).toBeGreaterThanOrEqual(title.y + title.height - 2);
+      expect(await header.boundingBox()).toEqual(title);
+      expect(await viewport.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await viewport.evaluate(element => { element.scrollTop = 0; });
+      const card = (await modal.getByRole("tabpanel").locator(".settings-card").first().boundingBox())!;
+      expect(card.y - content.y).toBeCloseTo(inset, 0);
+      expect(card.x - content.x).toBeCloseTo(inset, 0);
+      expect(content.x + content.width - card.x - card.width).toBeCloseTo(inset, 0);
+    }
   }
+  await modal.getByRole("tab", { name: "History & trash", exact: true }).click();
+  const clear = modal.getByRole("button", { name: "Clear trash", exact: true });
+  const openTrash = modal.getByRole("button", { name: "Open Trash", exact: true });
+  const background = await openTrash.evaluate(element => getComputedStyle(element).backgroundColor);
+  expect(background).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(clear).toHaveCSS("background-color", background);
+  await expect(modal.locator(".settings-group-title svg")).toHaveCount(0);
+  await openTrash.click();
+  const trash = page.getByRole("dialog", { name: "Trash", exact: true });
+  await expect(trash.getByRole("searchbox", { name: /^search trash$/i })).toBeVisible();
+  await trash.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(openTrash).toBeFocused();
+  await modal.getByRole("tab", { name: "About", exact: true }).click();
+  await expect(modal.locator(".settings-brand-icon")).toHaveAttribute("src", "/icon.svg");
 });
 
 async function chooseSetting(trigger: Locator, label: string) {
@@ -109,20 +150,21 @@ for (const [name, width] of [["desktop", 1440], ["mobile", 320]] as const) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto("/settings.html?unlimited&language=zh-CN");
     await chooseSetting(page.getByRole("combobox", { name: "字体大小", exact: true }), "17（大）");
-    await page.locator(".settings-tabs").getByRole("tab", { name: "用户和安全", exact: true }).click();
+    await page.locator(".settings-tabs").getByRole("tab", { name: "账户与安全", exact: true }).click();
     const deviceSecurity = page.locator(".settings-group").filter({ has: page.getByRole("heading", { name: "本机安全", exact: true }) });
-    await expect(deviceSecurity.locator(".settings-item-title")).toHaveText(["本机 PIN", "无操作后自动锁定"]);
+    await expect(deviceSecurity.locator(".settings-item-title")).toHaveText(["本机 PIN", "自动锁定时间"]);
     await deviceSecurity.screenshot({ path: info.outputPath(`${name}-device-security-zh.png`) });
-    await page.locator(".settings-tabs").getByRole("tab", { name: "笔记和存储", exact: true }).click();
+    await page.locator(".settings-tabs").getByRole("tab", { name: "同步与存储", exact: true }).click();
     const usage = page.locator(".storage-usage");
     await expect(usage.locator(".storage-total")).toContainText("配额：不限");
     await expect(usage.getByRole("progressbar")).toHaveCount(0);
     await expect(usage.locator(".storage-composition > span")).toHaveCount(3);
     await expect(usage.locator(".storage-categories dt")).toHaveText(["笔记", "附件", "笔记历史", "回收站"]);
-    await expect(usage.locator(".storage-pending > div:last-child dd")).toHaveText("0 篇");
-    await expect(usage.locator(".storage-pending-item strong")).toHaveText(["0", "0", "0"]);
+    await expect(page.locator(".settings-sync-metrics > div:last-child dd")).toHaveText("0 篇");
+    await expect(page.locator(".settings-sync-metrics > div:nth-child(2) dd")).toHaveText("0");
     expect(await usage.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await usage.screenshot({ path: info.outputPath(`${name}-storage-zh.png`) });
+    await page.getByRole("tab", { name: "历史与回收站", exact: true }).click();
     const history = page.locator(".history-usage");
     await expect(history.getByRole("progressbar")).toHaveCount(0);
     await expect(history.locator(".settings-help")).toHaveText("1.3 KiB / 不限 · 2 个版本");
@@ -163,7 +205,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
         await expect(content.locator(".settings-item-title").first()).toHaveCSS("font-size", `${size}px`);
         await expect(page.locator(".settings-tabs button").first()).toHaveCSS("font-size", `${size}px`);
         await expect(content.locator("h3").first()).toHaveCSS("font-size", `${Number(size) + 2}px`);
-        await expect(content.locator(".settings-page-title")).toHaveCSS("font-size", `${Number(size) + 10}px`);
+        await expect(header.locator(".settings-page-title")).toHaveCSS("font-size", `${Number(size) + 10}px`);
       }
       await page.getByRole("tab", { name: "About", exact: true }).click();
       for (const title of tabs) {
@@ -171,7 +213,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
         await nav.click();
         await expect(nav).toHaveAttribute("aria-selected", "true");
         if (title === "General") await expect(content.locator(".profile-summary")).toHaveCount(0);
-        if (title === "Account and security") {
+        if (title === "Account & security") {
           await expect(content.locator(".security-settings > .profile-summary").first()).toContainText("Mint Notes");
           const pin = content.locator(".settings-item").filter({ has: page.getByRole("button", { name: "Set PIN", exact: true }) });
           await expect(content.locator(".security-settings > .settings-group > h3")).toHaveText(["Account credentials", "Device security", "Login devices", "Application connections"]);
@@ -183,7 +225,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
             expect(Math.abs(description.y + description.height / 2 - action.y - action.height / 2)).toBeLessThanOrEqual(1);
           }
         }
-        await expect(content.locator(".settings-page-title")).toHaveText(title);
+        await expect(header.locator(".settings-page-title")).toHaveText(title);
         // Section headings are above the rounded card rather than inside its surface.
         expect(await content.locator(".settings-group").evaluateAll(groups => groups.every(group => {
           const heading = group.querySelector(":scope > h3")!;
@@ -245,14 +287,14 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
           expect(modal.x + modal.width - close.x - close.width).toBeLessThanOrEqual(10);
           expect(close.y - modal.y).toBeLessThanOrEqual(10);
         }
-        if (title === "Notes and storage") {
+        if (title === "Sync & storage") {
           await expect(content.locator(".storage-categories dt")).toHaveText(["Notes", "Attachments", "Note history", "Avatar", "Trash"]);
           await expect(content.locator(".storage-categories dd")).toHaveText(["8.0 MiB", "232.0 MiB", "115.0 MiB", "1.0 MiB", "15.0 MiB"]);
           const categories = content.locator(".storage-categories");
           expect(await categories.locator(".storage-count-item").evaluateAll(items => items.every(item => item.querySelector("dt")!.getBoundingClientRect().right <= item.querySelector("dd")!.getBoundingClientRect().left))).toBe(true);
           const composition = content.locator(".storage-composition");
-          expect((await content.locator(".storage-quota-progress").boundingBox())!.height).toBe((await composition.boundingBox())!.height);
-          expect(await composition.evaluate(element => Math.abs([...element.children].reduce((sum, segment) => sum + segment.getBoundingClientRect().width, 0) - element.clientWidth))).toBeLessThanOrEqual(1);
+          await expect(composition).toHaveAttribute("role", "progressbar");
+          expect(await composition.evaluate(element => Math.abs([...element.children].reduce((sum, segment) => sum + segment.getBoundingClientRect().width, 0) - element.clientWidth * (Number(element.getAttribute("aria-valuenow")) / Number(element.getAttribute("aria-valuemax")))))).toBeLessThanOrEqual(1);
           await expect(content.locator(".history-settings details")).toHaveCount(0);
           await expect(content.getByRole("combobox", { name: "Note history quota", exact: true })).toBeVisible();
           await expect(content.locator(".history-settings .settings-item-description").first()).toBeVisible();
@@ -340,12 +382,12 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
         }
         await page.screenshot({ path: info.outputPath(`${name}-${theme}-${title.replaceAll(" ", "-")}.png`) });
         const footerBefore = await page.locator(".settings-logout-section").boundingBox();
-        const chrome = await header.boundingBox(), titleBefore = (await content.locator(".settings-page-title").boundingBox())!;
+        const chrome = await header.boundingBox(), titleBefore = (await header.locator(".settings-page-title").boundingBox())!;
         await content.evaluate(element => { element.scrollTop = element.scrollHeight; });
         expect(await header.boundingBox()).toEqual(chrome);
         expect(await page.locator(".settings-logout-section").boundingBox()).toEqual(footerBefore);
         const scrolled = await content.evaluate(element => element.scrollTop);
-        expect((await content.locator(".settings-page-title").boundingBox())!.y).toBeCloseTo(titleBefore.y - scrolled, 0);
+        expect((await header.locator(".settings-page-title").boundingBox())!.y).toBeCloseTo(titleBefore.y - scrolled, 0);
         const last = content.locator("button:not(:disabled)").last();
         if (await last.count()) {
           await last.focus();
@@ -367,7 +409,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
         const { fontSize, fontWeight } = getComputedStyle(button);
         return fontSize === "17px" && fontWeight === "500" ? [] : [button.textContent];
       }))).toEqual([]);
-      if (title === "Notes and storage") {
+      if (title === "Sync & storage") {
         const labels = content.locator(".storage-pending-item > span");
         expect(await labels.evaluateAll(items => items.every(label => label.getBoundingClientRect().right <= label.parentElement!.getBoundingClientRect().right + 1))).toBe(true);
         await expectInlineQuota(content.locator(".history-budget .quota-fields"));
@@ -376,7 +418,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
     }
     await page.getByRole("tab", { name: "General", exact: true }).click();
     await chooseSetting(page.getByRole("combobox", { name: "Font size", exact: true }), "14 (Default)");
-    await page.getByRole("tab", { name: "Account and security", exact: true }).click();
+    await page.getByRole("tab", { name: "Account & security", exact: true }).click();
     await page.getByRole("button", { name: "Edit profile", exact: true }).click();
     const profile = page.getByRole("dialog", { name: "Edit profile", exact: true });
     await expect(profile.getByRole("button", { name: "Upload avatar", exact: true })).toBeVisible();
@@ -439,7 +481,7 @@ test("settings rows keep available space and move complete action groups when na
         if (width >= 390) expect(Math.abs(copy.y + copy.height / 2 - control.y - control.height / 2)).toBeLessThanOrEqual(1);
         else expect(control.y).toBeGreaterThanOrEqual(copy.y + copy.height);
       }
-      await page.locator(".settings-tabs").getByRole("tab", { name: "用户和安全", exact: true }).click();
+      await page.locator(".settings-tabs").getByRole("tab", { name: "账户与安全", exact: true }).click();
       const profile = content.locator(".profile-summary");
       const avatar = (await profile.locator(".profile-avatar").boundingBox())!;
       const edit = (await profile.getByRole("button").boundingBox())!;
@@ -479,8 +521,8 @@ test("offline settings retain a visible notice and respect forced colors", async
 
 test("application connection fields retain accessible names and descriptions at wide and narrow widths", async ({ page }, info) => {
   await page.goto("/settings.html");
-  await page.getByRole("tab", { name: "Account and security", exact: true }).click();
-  await page.getByRole("button", { name: "Add application", exact: true }).click();
+  await page.getByRole("tab", { name: "Application connections", exact: true }).click();
+  await page.getByRole("button", { name: "Add a connection", exact: true }).click();
   const form = page.locator(".application-form");
   const fields = form.locator(".settings-item-control :is(input:not([aria-hidden]), [role=combobox])");
   await expect(fields).toHaveCount(4);
@@ -545,8 +587,8 @@ test("settings controls distinguish switch states and keep theme borders and key
     await page.getByText("Wrap code blocks", { exact: true }).click(); await expect(toggle).not.toBeChecked();
   }
   await chooseSetting(themeSelect, "Light");
-  await page.getByRole("tab", { name: "Account and security", exact: true }).click();
-  const logout = page.getByRole("button", { name: "Log out", exact: true });
+  await page.getByRole("tab", { name: "Account & security", exact: true }).click();
+  const logout = page.getByRole("button", { name: "Sign out", exact: true });
   await logout.focus(); await page.keyboard.press(backTabKey); await page.keyboard.press(tabKey);
   await expect(logout).toBeFocused();
   await expect(logout).not.toHaveCSS("box-shadow", "none");

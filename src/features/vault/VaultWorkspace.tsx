@@ -17,13 +17,13 @@ import { DEFAULT_FONT_SIZE } from "../appearance";
 import { canDeleteHistory } from "../history";
 import { ImportResultPanel } from "../ImportResultPanel";
 import { formatNoteTime } from "../noteTime";
-import type { SettingsTab } from "../SettingsPanel";
 import { SettingsPanelLoading } from "../SettingsPanelLoading";
 import { useMediaQuery } from "../useMediaQuery";
 import { focusEditorFromTitle } from "./editorFocus";
 import { NotePaneLayout } from "./NotePaneLayout";
 import { EmptyEditor, NoteToolbar } from "./NoteToolbar";
-import { QuickSwitcher, ShortcutsHelpDialog } from "./QuickSwitcher";
+import { ShortcutsHelpDialog } from "../WorkspaceShortcutList";
+import { QuickSwitcher } from "./QuickSwitcher";
 import { useWorkspaceControllers } from "./useWorkspaceControllers";
 import { handleTreeKeyDown, useWorkspaceShortcuts } from "./useWorkspaceShortcuts";
 import type { VaultAppProps } from "./VaultApp";
@@ -167,7 +167,7 @@ export function VaultWorkspace(props: VaultAppProps) {
   const settingsDialog = settingsOpen && visible && !closingWorkspace && (
     <Suspense fallback={<SettingsPanelLoading onClose={closeSettings} />}>
       <SettingsPanel
-        initialTab={(settingsInitialTab as SettingsTab | undefined) ?? "general"}
+        initialTab={settingsInitialTab}
         confirmationDialog={confirmDialog}
         storageStatus={storageStatus}
         user={{ ...user, displayName }}
@@ -248,6 +248,7 @@ export function VaultWorkspace(props: VaultAppProps) {
             onLock={hasDevicePin(credential) ? onLock : undefined}
             accountSwitcher={hasDevicePin(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
             onSettings={() => openSettings("general")}
+            onOpenTrash={() => openSettings("trash")}
             pinned={derived.pinned.length > 0 && <div className="pinned-section" role="tree" aria-label={t("app.pinned")}>
               <div className="tree-section-label"><AppIcon icon={Pin} size={8} />{t("app.pinned")}</div>
               {derived.pinned.map((entry) => <TreeRowMenu key={`pinned-${entry.objectId}`} document={entry} actions={menuActions} onOpen={() => tree.openTreeContext(entry)} row={(more) => <div className={`tree-row pinned-row ${entry.objectId === activeId ? "active" : ""} ${selectedIds.has(entry.objectId) ? "selected" : ""}`} role="treeitem" aria-selected={selectedIds.has(entry.objectId)}>

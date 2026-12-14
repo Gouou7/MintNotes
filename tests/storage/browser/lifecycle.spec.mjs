@@ -51,15 +51,13 @@ test("protected history follows a note through trash, restore and permanent clea
   };
   const openTrash = async () => {
     await sidebar();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("tab", { name: "Notes and storage", exact: true }).click();
-    await expect(page.locator(".note-storage-settings .storage-pending-item strong")).toHaveText(["0", "0", "0"]);
+    await page.getByRole("button", { name: "Open Trash", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Trash", exact: true })).toBeVisible();
   };
-  await trashNote(); await openTrash();
-  const headings = await page.locator(".note-storage-settings h3").allTextContents();
-  expect(headings.filter((value) => ["Note history", "Trash", "Note migration", "Storage usage"].includes(value))).toEqual(["Note history", "Trash", "Note migration", "Storage usage"]);
-  expect(headings.at(-1)).toBe("Storage usage");
-  await expect(page.getByText("Local status", { exact: true })).toBeVisible();
+  await trashNote(); await sidebar();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "History & trash", exact: true }).click();
+  await expect(page.locator(".history-trash-settings h3")).toHaveText(["Note history", "History storage", "Trash"]);
   const budgetSaved = page.waitForResponse((response) => response.url().endsWith("/api/account/note-history-settings") && response.request().method() === "PATCH");
   const budget = page.locator(".history-budget").getByRole("combobox");
   await budget.click();
@@ -76,24 +74,19 @@ test("protected history follows a note through trash, restore and permanent clea
     const quotaSaved = page.waitForResponse((response) => response.url().endsWith("/storage-quota") && response.request().method() === "PATCH");
     await page.locator(".quota-dialog").getByRole("button", { name: "Save quota", exact: true }).click();
     expect((await (await quotaSaved).json()).quotaBytes).toBe(1048576);
-    await page.getByRole("tab", { name: "Notes and storage", exact: true }).click();
   }
-  await expect(page.locator(".settings-page-title")).toHaveText("Notes and storage");
-  await expect(page.locator(".note-storage-settings > .settings-group > .settings-card")).toHaveCount(5);
-  const counts = page.locator(".note-storage-settings .storage-pending-item");
-  await expect(counts).toHaveCount(3);
-  expect(await counts.evaluateAll((items) => {
-    const gap = Number.parseFloat(getComputedStyle(items[0].parentElement).columnGap);
-    const bounds = items.map((item) => item.getBoundingClientRect());
-    return bounds.slice(1).every((item, index) =>
-      item.top > bounds[index].top || item.left - bounds[index].right >= gap - 1);
-  })).toBe(true);
+  await page.getByRole("tab", { name: "Sync & storage", exact: true }).click();
+  await expect(page.locator(".sync-storage-settings h3")).toHaveText(["Sync status", "Offline availability", "Account storage", "Device storage"]);
+  await expect(page.locator(".settings-sync-metrics > div:nth-child(2) dd")).toHaveText("0");
   const content = page.locator(".settings-content");
   expect(await content.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await content.evaluate((element) => element.scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath("storage-settings.png") });
+  await page.getByRole("tab", { name: "History & trash", exact: true }).click();
+  await page.getByRole("button", { name: "Open Trash", exact: true }).click();
   await page.getByRole("button", { name: "Restore Lifecycle sample", exact: true }).click();
   await expect(page.locator(".trash-row").filter({ hasText: "Lifecycle sample" })).toHaveCount(0);
+  await page.getByRole("dialog", { name: "Trash", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
   await expect(page.locator(".status-synced")).toBeVisible();
   await sidebar();
@@ -107,7 +100,7 @@ test("protected history follows a note through trash, restore and permanent clea
   await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirmation.getByRole("button", { name: "Clear trash", exact: true }).click();
   await expect(page.locator(".trash-row")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await page.getByRole("dialog", { name: "Trash", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
   await sidebar();
   await expect(page.locator(".tree-title").filter({ hasText: "Lifecycle sample" })).toHaveCount(0);
 });

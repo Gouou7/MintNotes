@@ -30,7 +30,7 @@ async function render() {
 describe("database storage presentation", () => {
   it("keeps backups, logical usage and reusable pages out of the file composition total", async () => {
     const container = await render();
-    expect(container.querySelector(".storage-total strong")?.textContent).toBe("10 KiB");
+    expect(container.querySelector(".database-supplement dd")?.textContent).toBe("10 KiB");
     expect([...container.querySelectorAll<HTMLElement>(".storage-composition > span")].map(node => node.style.width)).toEqual(["60%", "30%", "10%"]);
     expect(container.querySelector(".database-supplement")?.textContent).toContain("20 KiB");
     await act(async () => container.querySelector<HTMLButtonElement>(".storage-details button")!.click());
@@ -41,7 +41,7 @@ describe("database storage presentation", () => {
     const container = await render();
     vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click());
-    expect(container.querySelector(".storage-total strong")?.textContent).toBe("10 KiB");
+    expect(container.querySelector(".database-supplement dd")?.textContent).toBe("10 KiB");
     expect(container.querySelector(".storage-summary")?.textContent).toContain("Cached");
     expect(container.querySelector(".storage-db-state")).toBeNull();
     expect(container.querySelector(".warning")?.textContent).toBe("Could not read the database status. Refresh to try again.");

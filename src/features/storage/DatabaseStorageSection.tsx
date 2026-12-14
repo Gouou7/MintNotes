@@ -2,7 +2,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { useWorkspaceServices } from "../session/workspaceServices";
 import { SettingsSection } from "../../components/SettingsSection";
 import { useEffect, useState } from "react";
-import { Archive, CircleAlert, CircleCheck, Database, Files, RefreshCw } from "lucide-react";
+import { CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
 import { AppIcon } from "../../components/AppIcon";
 import { SettingsButton } from "../../components/SettingsButton";
 import { useI18n } from "../../i18n";
@@ -29,29 +29,22 @@ export function DatabaseStorageSection() {
   const { t, formatDateTime } = useI18n();
   const { status, failed, busy, refresh } = useDatabaseStorage();
   const totalBytes = status ? status.databaseBytes + status.walBytes + status.shmBytes : 0;
-  return <SettingsSection title={t("storage.database")} className="database-storage">
-    <div className="storage-heading database-heading">
-      <span className="storage-section-label"><AppIcon icon={Database} size={17} />{t("storage.databaseFiles")}</span>
-      <div className="database-actions">
-        {status && !failed && <span className={`storage-db-state${status.available ? "" : " warning"}`}><AppIcon icon={status.available ? CircleCheck : CircleAlert} size={15} />{t(status.available ? "storage.databaseReady" : "storage.databaseFailed")}</span>}
-        <SettingsButton icon={RefreshCw} iconOnly aria-label={t("storage.refresh")} title={t("storage.refresh")} disabled={busy} onClick={refresh} />
-      </div>
-    </div>
+  return <SettingsSection title={t("settings.serverStorage")} className="database-storage" actions={<div className="database-actions">
+    {status && !failed && <span className={`storage-db-state${status.available ? "" : " warning"}`}><AppIcon icon={status.available ? CircleCheck : CircleAlert} size={15} />{t(status.available ? "storage.databaseReady" : "storage.databaseFailed")}</span>}
+    <SettingsButton icon={RefreshCw} iconOnly aria-label={t("storage.refresh")} title={t("storage.refresh")} disabled={busy} onClick={refresh} />
+  </div>}>
     {failed && <p className="settings-help warning">{t("storage.databaseFailed")}</p>}
-    {status && <><div className="storage-overview database-overview">
-      <div className="storage-server">
-        <p className="storage-total"><strong>{formatHistoryBytes(totalBytes)}</strong></p>
-        <StorageBreakdown label={t("storage.breakdown")} totalBytes={totalBytes} categories={[
-          { label: t("storage.databaseFile"), bytes: status.databaseBytes, tone: "notes" },
-          { label: t("storage.wal"), bytes: status.walBytes, tone: "attachments" },
-          { label: t("storage.shm"), bytes: status.shmBytes, tone: "history" },
-        ]} />
-      </div>
-      <dl className="database-supplement">
-        <div><dt><AppIcon icon={Files} size={17} />{t("storage.allUserData")}</dt><dd>{formatHistoryBytes(status.logicalBytes)}</dd><dd className="database-metric-help">{t("storage.logicalHelp")}</dd></div>
-        <div><dt><AppIcon icon={Archive} size={17} />{t("storage.backups")}</dt><dd>{formatHistoryBytes(status.backupsBytes)}</dd><dd className="database-metric-help">{t("storage.backupsSeparate")}</dd></div>
+    {status && <>
+      <dl className="settings-sync-metrics database-supplement">
+        <div><dt>{t("storage.databaseFiles")}</dt><dd>{formatHistoryBytes(totalBytes)}</dd></div>
+        <div><dt>{t("storage.allUserData")}</dt><dd>{formatHistoryBytes(status.logicalBytes)}</dd><dd className="settings-help">{t("storage.logicalHelp")}</dd></div>
+        <div><dt>{t("storage.backups")}</dt><dd>{formatHistoryBytes(status.backupsBytes)}</dd><dd className="settings-help">{t("storage.backupsSeparate")}</dd></div>
       </dl>
-    </div>
+      <StorageBreakdown label={t("storage.breakdown")} totalBytes={totalBytes} categories={[
+        { label: t("storage.databaseFile"), bytes: status.databaseBytes, tone: "notes" },
+        { label: t("storage.wal"), bytes: status.walBytes, tone: "attachments" },
+        { label: t("storage.shm"), bytes: status.shmBytes, tone: "history" },
+      ]} />
       <Collapsible className="storage-details"><CollapsibleTrigger>{t("storage.databaseDetails")}</CollapsibleTrigger><CollapsibleContent>
       <p className="settings-help">{t("storage.databaseState", { sqlite: status.sqliteVersion, schema: status.schemaVersion, journal: status.journalMode })}</p>
       <dl className="storage-metrics"><div><dt>{t("storage.reusable")}</dt><dd>{formatHistoryBytes(status.reusableBytes)}</dd></div></dl>

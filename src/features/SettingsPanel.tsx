@@ -12,16 +12,20 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowLeftRight,
+  ArrowUpRight,
+  Database,
+  ExternalLink,
   Check,
   Copy,
   Download,
   History as HistoryIcon,
   Info,
   KeyRound,
+  Keyboard,
   Laptop,
   LogOut,
   Minus,
-  Notebook,
+  Plug,
   Pencil,
   Plus,
   RotateCcw,
@@ -57,22 +61,53 @@ import { normalizeNoteDownloadMode } from "./noteSyncPreferences";
 import { downloadRecoveryKey } from "./recoveryKey";
 import { useWorkspaceServices } from "./session/workspaceServices";
 import { SettingsDialog } from "./SettingsDialog";
-import { WorkspaceShortcutList } from "./WorkspaceShortcutList";
+import { ShortcutsHelpDialog } from "./WorkspaceShortcutList";
 import { HistoryStorageSection } from "./storage/HistoryStorageSection";
 import { MigrationStorageSection } from "./storage/MigrationStorageSection";
 import { RecoveryStorageSection } from "./storage/RecoveryStorageSection";
-import { TrashStorageSection } from "./storage/TrashStorageSection";
+import { TrashManagerDialog } from "./storage/TrashStorageSection";
 import type { StorageStatus } from "./storage/useStorageStatus";
-import { PendingStorage, StorageUsage } from "./storageUsage";
+import { LocalStorageSettings, PendingStorage, StorageUsage, SyncStatusSection } from "./storageUsage";
 import { type PendingUsernameRecoveryReset, useAccountCredentials } from "./useAccountCredentials";
 import { useMediaQuery } from "./useMediaQuery";
 
-export type SettingsTab = "general" | "account" | "devices" | "storage" | "historyTrash" | "migration" | "users" | "about";
+const settingsGroups = [
+  { label: "settings.navPreferences", tabs: [
+    { id: "general", label: "settings.general", icon: SlidersHorizontal },
+    { id: "account", label: "settings.account", icon: UserRoundCog },
+    { id: "applications", label: "applications.title", icon: Plug }
+  ] },
+  { label: "settings.navData", tabs: [
+    { id: "storage", label: "settings.syncAndStorage", icon: Database },
+    { id: "historyTrash", label: "settings.historyAndTrash", icon: HistoryIcon },
+    { id: "migration", label: "settings.importExport", icon: ArrowLeftRight }
+  ] },
+  { label: "settings.navSystem", tabs: [
+    { id: "users", label: "settings.admin", icon: ShieldCheck },
+    { id: "about", label: "settings.about", icon: Info }
+  ] }
+] as const;
+
+type SettingsPage = (typeof settingsGroups)[number]["tabs"][number];
+const settingsTabs = settingsGroups.flatMap<SettingsPage>((group) => group.tabs);
+export type SettingsTab = SettingsPage["id"];
+export type SettingsEntry = SettingsTab | "trash";
 type PinDialogMode = "save" | "remove";
 type AccountCredentialDialogMode = "password" | "recovery";
 
+function restoreSettingsActionFocus(action: HTMLButtonElement | null) {
+  // The parent dialog restores focus to its popup on the first frame after a child closes.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!action?.isConnected) return;
+    const { activeElement, body } = action.ownerDocument;
+    if (activeElement === body || activeElement === action.closest(".settings-modal")) {
+      action.focus({ preventScroll: true });
+    }
+  }));
+}
+
 interface Props {
-  initialTab?: SettingsTab;
+  initialTab?: SettingsEntry;
   confirmationDialog?: ReactNode;
   storageStatus: StorageStatus;
   noteBodies?: { ready: number; total: number; catalogLoading: boolean };
@@ -138,7 +173,13 @@ export function SettingsPanel({
   const { formatDateTime, setLanguagePreference, t } = useI18n();
   const confirmation = useConfirmation();
   const compactTabs = useMediaQuery("(max-width: 720px)");
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [selectedTab, setTab] = useState<SettingsTab>(initialTab === "trash" ? "historyTrash" : initialTab);
+  const adminVisible = user.role === "admin" && serverSessionVerified;
+  const tab = selectedTab === "users" && !adminVisible ? "general" : selectedTab;
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const trashTrigger = useRef<HTMLButtonElement>(null);
+  const shortcutsTrigger = useRef<HTMLButtonElement>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -189,20 +230,20 @@ export function SettingsPanel({
   });
   const { busy, setBusy, requireServerSession } = credentials;
 
-  useEffect(() => { setTab(initialTab); }, [initialTab]);
-  useEffect(() => { if (tab === "devices" && serverSessionVerified) void loadDeviceSessions(); }, [serverSessionVerified, tab]);
+  useEffect(() => { setTab(initialTab === "trash" ? "historyTrash" : initialTab); }, [initialTab]);
+  useEffect(() => { if (tab === "account" && serverSessionVerified) void loadDeviceSessions(); }, [serverSessionVerified, tab]);
   useEffect(() => {
-    if (tab !== "historyTrash" || !serverSessionVerified) return;
+    if (initialTab === "trash" || tab !== "historyTrash" || !serverSessionVerified) return;
     void onRefreshHistorySettings().catch((value) => {
       onNotify(translateError(value, t, "notice.historySettingsLoadFailed"), "warning");
     });
-  }, [serverSessionVerified, tab]);
+  }, [initialTab, serverSessionVerified, tab]);
   useEffect(() => {
-    if (!serverSessionVerified) return;
+    if (initialTab === "trash" || !serverSessionVerified) return;
     void api<{ days: number | null }>("/api/account/trash-retention")
       .then((result) => setTrashRetentionDays(result.days))
       .catch((value) => onNotify(translateError(value, t, "notice.loadTrashRetentionFailed"), "warning"));
-  }, [serverSessionVerified]);
+  }, [initialTab, serverSessionVerified]);
 
   const updateTrashRetention = async (days: number | null) => {
     if (!requireServerSession()) return;
@@ -415,23 +456,20 @@ export function SettingsPanel({
     setTab(next);
     if (contentRef.current) contentRef.current.scrollTop = 0;
   };
-  const pageTitle = t(({
-    general: "settings.general",
-    account: "settings.account",
-    devices: "settings.devicesAndConnections",
-    storage: "settings.syncAndStorage",
-    historyTrash: "settings.historyAndTrash",
-    migration: "settings.importExport",
-    about: "settings.about",
-    users: "settings.admin"
-  } as const)[tab]);
-
+  const activeTab = settingsTabs.find((entry) => entry.id === tab) ?? settingsTabs[0];
   const currentFontSize = normalizeFontSize(preferences.fontSize);
+  const settingsStyle = { "--settings-font-size": currentFontSize + "px" } as CSSProperties;
+  const trashManager = (close: () => void) => <TrashManagerDialog
+    style={settingsStyle} onClose={close} trashItems={trashItems} purging={purging}
+    onRestoreTrash={onRestoreTrash} onPurgeTrash={onPurgeTrash} onClearTrash={onClearTrash}
+    onNotify={onNotify} confirmationDialog={confirmationDialog} />;
+  if (initialTab === "trash") return trashManager(onClose);
+
   const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
   const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
 
   return <SettingsDialog onClose={onClose} dismissible={!newRecoveryKey}
-    style={{ "--settings-font-size": `${currentFontSize}px` } as CSSProperties}>
+    style={settingsStyle}>
     <Tabs value={tab} onValueChange={(value) => changeTab(value as SettingsTab)} orientation={compactTabs ? "horizontal" : "vertical"} className="settings-layout">
       <Sidebar className="settings-sidebar h-auto w-full">
         <SidebarHeader className="p-0">
@@ -439,19 +477,20 @@ export function SettingsPanel({
         </SidebarHeader>
         <SidebarContent>
           <TabsList className="settings-tabs" variant="line" aria-label={t("settings.title")}>
-            <TabsTrigger value="general"><AppIcon icon={SlidersHorizontal} data-icon="inline-start" />{t("settings.general")}</TabsTrigger>
-            <TabsTrigger value="account"><AppIcon icon={UserRoundCog} data-icon="inline-start" />{t("settings.account")}</TabsTrigger>
-            <TabsTrigger value="devices"><AppIcon icon={Laptop} data-icon="inline-start" />{t("settings.devicesAndConnections")}</TabsTrigger>
-            <TabsTrigger value="storage"><AppIcon icon={Notebook} data-icon="inline-start" />{t("settings.syncAndStorage")}</TabsTrigger>
-            <TabsTrigger value="historyTrash"><AppIcon icon={HistoryIcon} data-icon="inline-start" />{t("settings.historyAndTrash")}</TabsTrigger>
-            <TabsTrigger value="migration"><AppIcon icon={ArrowLeftRight} data-icon="inline-start" />{t("settings.importExport")}</TabsTrigger>
-            {user.role === "admin" && serverSessionVerified && <TabsTrigger value="users" className="admin-tab"><AppIcon icon={ShieldCheck} data-icon="inline-start" />{t("settings.admin")}</TabsTrigger>}
-            <TabsTrigger value="about"><AppIcon icon={Info} data-icon="inline-start" />{t("settings.about")}</TabsTrigger>
+            {settingsGroups.map((group) => <div className="settings-tab-group" key={group.label}>
+              <span className="settings-tab-group-label" aria-hidden="true">{t(group.label)}</span>
+              {group.tabs.filter((entry) => entry.id !== "users" || adminVisible).map((entry) => <TabsTrigger key={entry.id} value={entry.id} className={entry.id === "users" ? "admin-tab" : undefined}>
+                <AppIcon icon={entry.icon} data-icon="inline-start" />{t(entry.label)}
+              </TabsTrigger>)}
+            </div>)}
           </TabsList>
         </SidebarContent>
       </Sidebar>
       <ScrollArea className="settings-main"
-        header={<header className="settings-header"><h2 className="settings-page-title">{pageTitle}</h2><DialogCloseButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} /></header>}
+        header={<header className="settings-header">
+          <h2 className="settings-page-title">{t(activeTab.label)}</h2>
+          <DialogCloseButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} />
+        </header>}
         viewport={{ className: "settings-content", ref: contentRef }}
         contentClassName="settings-scroll-content"
       >
@@ -520,9 +559,11 @@ export function SettingsPanel({
               />}
             </SettingsItem>
           </SettingsSection>
-          <SettingsSection title={t("app.shortcutsTitle")}>
-            <WorkspaceShortcutList />
-          </SettingsSection>
+          <div className="settings-section settings-card">
+            <SettingsItem title={t("app.shortcutsTitle")} description={t("settings.shortcutsHelp")}>
+              <SettingsButton ref={shortcutsTrigger} icon={Keyboard} onClick={() => setShortcutsOpen(true)} aria-haspopup="dialog">{t("settings.openShortcuts")}</SettingsButton>
+            </SettingsItem>
+          </div>
         </TabsContent>
 
         <TabsContent value="account" className="settings-page security-settings">
@@ -532,23 +573,20 @@ export function SettingsPanel({
               <AvatarFallback><AppIcon icon={UserRound} size={30} /></AvatarFallback>
             </Avatar>
             <span className="profile-identity"><strong>{user.displayName}</strong><small>@{user.username}</small></span>
-            <SettingsButton icon={Pencil} variant="default" disabled={busy || !serverSessionVerified} onClick={openProfileDialog}>{t("settings.editProfile")}</SettingsButton>
+            <SettingsButton icon={Pencil} disabled={busy || !serverSessionVerified} onClick={openProfileDialog}>{t("settings.editProfile")}</SettingsButton>
           </div>
           <SettingsSection title={t("settings.accountCredentials")}>
             <SettingsItem title={t("auth.masterPassword")} description={t("settings.changePasswordHelp")}>
-              <SettingsButton icon={KeyRound} type="button" variant="default" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("password")}>{t("settings.changePassword")}</SettingsButton>
+              <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("password")}>{t("settings.changePassword")}</SettingsButton>
             </SettingsItem>
             <SettingsItem title={t("settings.recoveryKey")} description={t("settings.recoveryHelp")}>
               <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("recovery")}>{t("settings.resetRecovery")}</SettingsButton>
             </SettingsItem>
           </SettingsSection>
-        </TabsContent>
-
-        <TabsContent value="devices" className="settings-page security-settings">
           <SettingsSection title={t("settings.deviceSecurity")}>
             <SettingsItem title={t("settings.devicePin")} description={t(hasDevicePin(credential) ? "settings.pinConfiguredHelp" : "settings.pinHelp")}>
-              <SettingsButton icon={KeyRound} type="button" variant="default" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("save")}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>
-              {hasDevicePin(credential) && <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("remove")}>{t("settings.removePin")}</SettingsButton>}
+              <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("save")}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>
+              {hasDevicePin(credential) && <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("remove")}>{t("settings.removePin")}</SettingsButton>}
             </SettingsItem>
             <SettingsItem title={t("settings.autoLockAfter")} description={t("settings.autoLockHelp")}>{(control) => <Select {...control} disabled={busy} value={autoLock}
               items={[{ value: 0, label: t("settings.offDefault") }, ...[1, 2, 5, 10, 15, 30, 60].map((minutes) => ({
@@ -580,11 +618,15 @@ export function SettingsPanel({
               </div>
             </>}
           </SettingsSection>
+        </TabsContent>
+
+        <TabsContent value="applications" className="settings-page">
           <ApplicationConnectionsSection userId={user.id} online={serverSessionVerified} onNotify={onNotify} />
         </TabsContent>
 
-        <TabsContent value="storage" className="settings-page note-storage-settings">
-          <SettingsSection title={t("storage.bodyDownload")}>
+        <TabsContent value="storage" className="settings-page note-storage-settings sync-storage-settings">
+          <SyncStatusSection status={storageStatus} />
+          <SettingsSection title={t("storage.offlineAccess")}>
             <SettingsItem title={t("storage.bodyDownload")} description={t("storage.bodyDownloadHelp")}>{(control) =>
               <Select<NoteDownloadMode> {...control} value={normalizeNoteDownloadMode(preferences.noteDownloadMode)} items={[
                 { value: "on-demand", label: t("storage.bodyDemand") },
@@ -602,13 +644,24 @@ export function SettingsPanel({
             </SettingsItem>}
             {noteBodies && <p className="settings-help">{noteBodies.catalogLoading ? t("storage.loadingCatalog") : t("storage.bodyCoverage", { count: noteBodies.ready, total: noteBodies.total })}</p>}
           </SettingsSection>
-          <RecoveryStorageSection userId={user.id} onNotify={onNotify} />
           <StorageUsage status={storageStatus} />
+          <LocalStorageSettings status={storageStatus} />
+          <RecoveryStorageSection userId={user.id} onNotify={onNotify} />
         </TabsContent>
 
-        <TabsContent value="historyTrash" className="settings-page note-storage-settings">
+        <TabsContent value="historyTrash" className="settings-page note-storage-settings history-trash-settings">
           <HistoryStorageSection historySettings={historySettings} busy={busy} serverSessionVerified={serverSessionVerified} updateHistorySettings={updateHistorySettings} onClearHistory={onClearHistory} />
-          <TrashStorageSection trashItems={trashItems} busy={busy} purging={purging} serverSessionVerified={serverSessionVerified} trashRetentionDays={trashRetentionDays} updateTrashRetention={updateTrashRetention} onRestoreTrash={onRestoreTrash} onPurgeTrash={onPurgeTrash} onClearTrash={onClearTrash} onNotify={onNotify} />
+          <SettingsSection title={t("settings.trash")}>
+            <SettingsItem title={t("settings.autoDelete")} description={t("settings.trashHelp")}>{(control) => <Select {...control} disabled={busy || !serverSessionVerified}
+              value={trashRetentionDays ?? "never"} items={[
+                ...[7, 30, 90, 180, 365].map((days) => ({ value: days, label: t(days === 30 ? "settings.daysDefault" : "settings.days", { count: days }) })),
+                { value: "never", label: t("settings.keepForever") }
+              ]} onValueChange={(days) => void updateTrashRetention(days === "never" ? null : days)} />}</SettingsItem>
+            <SettingsItem title={t("settings.deletedItems")} description={trashItems.length ? t("settings.trashItemCount", { count: trashItems.length }) : t("settings.trashEmpty")}>
+              {trashItems.length > 0 && <SettingsButton icon={Trash2} variant="destructive" disabled={purging} onClick={onClearTrash}>{t("settings.clearTrash")}</SettingsButton>}
+              <SettingsButton ref={trashTrigger} icon={ArrowUpRight} onClick={() => setTrashOpen(true)} aria-haspopup="dialog">{t("settings.openTrash")}</SettingsButton>
+            </SettingsItem>
+          </SettingsSection>
         </TabsContent>
 
         <TabsContent value="migration" className="settings-page note-storage-settings">
@@ -617,30 +670,35 @@ export function SettingsPanel({
 
         <TabsContent value="about" className="settings-page about-settings">
           <section className="settings-section settings-card about-overview">
+            <img className="settings-brand-icon" src="/icon.svg" alt="" />
             <div className="about-product">
               <h3>Mint Notes</h3>
-              <p>{t("settings.version")} {APP_VERSION}</p>
+              <p>{t("settings.aboutTagline")}</p>
             </div>
-            <div className="about-introduction">
-              <p>{t("settings.aboutDescription")}</p>
-            </div>
+            <Badge variant="secondary" aria-label={t("settings.version")}>{APP_VERSION}</Badge>
           </section>
           <SettingsSection title={t("settings.acknowledgements")}>
             <p className="settings-help">{t("settings.aboutHelp")}</p>
             <ul className="about-credits">
-              <li><a href="https://github.com/Yuyz0112/typora-web" target="_blank" rel="noreferrer">typora-web</a><span>{t("settings.editorCoreOrigin")}</span></li>
-              <li><a href="https://katex.org/" target="_blank" rel="noreferrer">KaTeX</a><span>{t("settings.mathFormulaRendering")}</span></li>
-              <li><a href="https://mermaid.js.org/" target="_blank" rel="noreferrer">Mermaid</a><span>{t("settings.diagramRendering")}</span></li>
-              <li><a href="https://ui.shadcn.com/" target="_blank" rel="noreferrer">shadcn/ui</a><span>{t("settings.uiComponentLibrary")}</span></li>
-              <li><a href="https://lucide.dev" target="_blank" rel="noreferrer">Lucide React</a><span>{t("settings.iconLibrary")}</span></li>
+              <li><span><strong>typora-web</strong><span>{t("settings.editorCoreOrigin")}</span></span><a className="settings-about-link" href="https://github.com/Yuyz0112/typora-web" target="_blank" rel="noreferrer" aria-label="typora-web"><AppIcon icon={ExternalLink} size={16} /></a></li>
+              <li><span><strong>KaTeX</strong><span>{t("settings.mathFormulaRendering")}</span></span><a className="settings-about-link" href="https://katex.org/" target="_blank" rel="noreferrer" aria-label="KaTeX"><AppIcon icon={ExternalLink} size={16} /></a></li>
+              <li><span><strong>Mermaid</strong><span>{t("settings.diagramRendering")}</span></span><a className="settings-about-link" href="https://mermaid.js.org/" target="_blank" rel="noreferrer" aria-label="Mermaid"><AppIcon icon={ExternalLink} size={16} /></a></li>
+              <li><span><strong>shadcn/ui</strong><span>{t("settings.uiComponentLibrary")}</span></span><a className="settings-about-link" href="https://ui.shadcn.com/" target="_blank" rel="noreferrer" aria-label="shadcn/ui"><AppIcon icon={ExternalLink} size={16} /></a></li>
+              <li><span><strong>Lucide React</strong><span>{t("settings.iconLibrary")}</span></span><a className="settings-about-link" href="https://lucide.dev" target="_blank" rel="noreferrer" aria-label="Lucide React"><AppIcon icon={ExternalLink} size={16} /></a></li>
+            </ul>
+          </SettingsSection>
+          <SettingsSection title={t("settings.projectAndLicenses")}>
+            <ul className="about-credits">
+              <li><strong>{t("settings.projectHome")}</strong><a className="settings-about-link" href="https://github.com/Gouou7/MintNotes" target="_blank" rel="noreferrer" aria-label={t("settings.projectHome")}><AppIcon icon={ExternalLink} size={16} /></a></li>
+              <li><strong>{t("settings.thirdPartyNotices")}</strong><a className="settings-about-link" href="/THIRD_PARTY_NOTICES.txt" target="_blank" rel="noreferrer" aria-label={t("settings.thirdPartyNotices")}><AppIcon icon={ExternalLink} size={16} /></a></li>
             </ul>
           </SettingsSection>
         </TabsContent>
 
-        {user.role === "admin" && serverSessionVerified && <TabsContent value="users" className="admin-settings"><AdminPanel currentUser={user} onNotify={onNotify} /></TabsContent>}
+        {adminVisible && <TabsContent value="users" className="admin-settings"><AdminPanel currentUser={user} onNotify={onNotify} /></TabsContent>}
       </ScrollArea>
       <SidebarFooter className="settings-logout-section flex-row">
-        <SettingsButton icon={LogOut} onClick={() => setLogoutConfirming(true)}>{t("app.logout")}</SettingsButton>
+        <SettingsButton icon={LogOut} variant="ghost" className="settings-sign-out" onClick={() => setLogoutConfirming(true)}>{t("app.logout")}</SettingsButton>
       </SidebarFooter>
     </Tabs>
 
@@ -779,7 +837,15 @@ export function SettingsPanel({
       {confirmationDialog}
     </ConfirmationDialog>}
 
+    {shortcutsOpen && <ShortcutsHelpDialog onClose={() => {
+      setShortcutsOpen(false);
+      restoreSettingsActionFocus(shortcutsTrigger.current);
+    }} />}
+    {trashOpen && trashManager(() => {
+      setTrashOpen(false);
+      restoreSettingsActionFocus(trashTrigger.current);
+    })}
     <Confirmation current={confirmation.current} />
-    {!logoutConfirming && confirmationDialog}
+    {!logoutConfirming && !trashOpen && confirmationDialog}
   </SettingsDialog>;
 }

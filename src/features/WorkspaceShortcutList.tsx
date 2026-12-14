@@ -1,3 +1,4 @@
+import { AppDialog } from "../components/AppDialog";
 import { Fragment } from "react";
 import { useI18n } from "../i18n";
 
@@ -25,4 +26,11 @@ export function WorkspaceShortcutList() {
       </div>
     ))}
   </dl>;
+}
+
+export function ShortcutsHelpDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
+  return <AppDialog className="workspace-shortcut-dialog shortcuts-dialog" title={t("app.shortcutsTitle")} onClose={onClose} dismissOnOutsidePress>
+    <WorkspaceShortcutList />
+  </AppDialog>;
 }

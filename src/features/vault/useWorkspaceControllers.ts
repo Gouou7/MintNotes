@@ -5,6 +5,7 @@ import type { OpenDocument, OutlineItem } from "../../types";
 import { attachmentIdsIn, attachmentMarkdown, decryptAttachmentBlob } from "../attachments";
 import { focusAndSelectName } from "../focusName";
 import { isLockedNote } from "../noteLock";
+import type { SettingsEntry } from "../SettingsPanel";
 import { useWorkspaceServices } from "../session/workspaceServices";
 import { NameReservations } from "../siblingNames";
 import { useStorageStatus } from "../storage/useStorageStatus";
@@ -85,7 +86,7 @@ export function useWorkspaceControllers({
   const [treeOpen, setTreeOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsEntry>();
 
   const searchInput = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
@@ -300,7 +301,7 @@ export function useWorkspaceControllers({
     userId: user.id,
     endpointId: endpoint.id,
     online: serverSessionVerified,
-    detailed: settingsOpen,
+    detailed: settingsOpen && settingsInitialTab !== "trash",
     enabled: workspaceLoaded && !logoutStarted.current,
     notify: showMessage,
     getUnsavedCount: () => getUnsavedNoteIds().size
@@ -522,7 +523,7 @@ export function useWorkspaceControllers({
     setOutlineOpen(false);
   };
 
-  const openSettings = (tab?: string) => {
+  const openSettings = (tab: SettingsEntry = "general") => {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   };

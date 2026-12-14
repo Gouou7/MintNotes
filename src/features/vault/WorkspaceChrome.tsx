@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   SquarePen,
+  Trash2,
   X
 } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
@@ -44,6 +45,7 @@ interface WorkspaceSidebarProps {
   onLock?: () => void;
   accountSwitcher?: ReactNode;
   onSettings: () => void;
+  onOpenTrash?: () => void;
 }
 
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
@@ -99,6 +101,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       <div className="side-footer-actions">
         {props.onLock && <Button variant="ghost" size="icon" onClick={props.onLock} title={t("app.lock")} aria-label={t("app.lock")}><AppIcon icon={LockKeyhole} /></Button>}
         {props.accountSwitcher}
+        {props.onOpenTrash && <Button variant="ghost" size="icon" onClick={props.onOpenTrash} title={t("settings.openTrash")} aria-label={t("settings.openTrash")}><AppIcon icon={Trash2} /></Button>}
         <Button variant="ghost" size="icon" onClick={props.onSettings} title={t("settings.title")} aria-label={t("settings.title")}><AppIcon icon={Settings} /></Button>
       </div>
     </SidebarFooter>

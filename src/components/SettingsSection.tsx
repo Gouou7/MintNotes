@@ -11,12 +11,12 @@ export function SettingsSection({ title, description, actions, className = "", c
 }) {
   const titleId = useId();
   return <section className="settings-group" aria-labelledby={titleId}>
-    <h3 className="settings-group-title" id={titleId}>{title}</h3>
     <Card className={cn("settings-section settings-card", className)}>
-      {(description || actions) && <div className="settings-card-intro">
-        {description && <div className="settings-card-description">{description}</div>}
+      <div className="settings-section-heading">
+        <h3 className="settings-group-title" id={titleId}>{title}</h3>
         {actions && <div className="settings-actions">{actions}</div>}
-      </div>}
+      </div>
+      {description && <div className="settings-card-description">{description}</div>}
       {children}
     </Card>
   </section>;

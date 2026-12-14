@@ -43,7 +43,7 @@ it("names the application access setting and revokes or removes only the selecte
   root = createRoot(container);
   await act(async () => root!.render(<I18nProvider><ApplicationConnectionsSection userId="user" online onNotify={vi.fn()} /></I18nProvider>));
   const button = (scope: Element, label: string) => [...scope.querySelectorAll("button")].find(node => node.textContent === label)!;
-  expect(container.querySelector(".settings-item-title")?.textContent).toBe("应用授权");
+  expect(container.querySelector(".settings-item-title")?.textContent).toBe("创建应用连接");
   expect(button(container.querySelector(".settings-item")!, "添加连接")).toBeTruthy();
   expect(button(container, "刷新")).toBeUndefined();
   expect(button(container, "撤销所有连接")).toBeUndefined();

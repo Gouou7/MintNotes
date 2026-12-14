@@ -1,9 +1,6 @@
-import { Progress } from "@/components/ui/progress";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SettingsSection } from "../components/SettingsSection";
 import { SettingsItem } from "../components/SettingsItem";
-import { HardDrive, Laptop, RefreshCw, ShieldCheck } from "lucide-react";
-import { AppIcon } from "../components/AppIcon";
+import { RefreshCw, ShieldCheck } from "lucide-react";
 import { SettingsButton } from "../components/SettingsButton";
 import { useI18n } from "../i18n";
 import { formatHistoryBytes } from "./history";
@@ -25,6 +22,36 @@ export function PendingStorage({ status }: { status: StorageStatus }) {
     <div><dt>{t("storage.unsaved")}</dt><dd className={status.unsaved ? "storage-capacity warning" : undefined}>{t("storage.noteCount", { count: status.unsaved })}</dd></div>
   </dl>;
 }
+export function SyncStatusSection({ status }: { status: StorageStatus }) {
+  const { formatDateTime, t } = useI18n();
+  const { objects, attachments, history } = status.local;
+  return <SettingsSection title={t("storage.syncStatus")} className="sync-status-settings">
+    <dl className="settings-sync-metrics">
+      <div><dt>{t("storage.lastCompleteSync")}</dt><dd>{status.lastSync ? formatDateTime(status.lastSync) : t("storage.neverSynced")}</dd></div>
+      <div><dt>{t("storage.pending")}</dt><dd>{status.localReady ? objects + attachments + history : t("storage.unknown")}</dd></div>
+      <div><dt>{t("storage.unsaved")}</dt><dd className={status.localReady && status.unsaved ? "storage-capacity warning" : undefined}>{status.localReady ? t("storage.noteCount", { count: status.unsaved }) : t("storage.unknown")}</dd></div>
+    </dl>
+    <p className="settings-help">{status.localReady ? t("storage.pendingCounts", { objects, attachments, history }) : t("storage.pendingUnknown")}</p>
+  </SettingsSection>;
+}
+
+export function LocalStorageSettings({ status }: { status: StorageStatus }) {
+  const { t } = useI18n();
+  const siteUsage = status.estimate?.usage;
+  const siteQuota = status.estimate?.quota;
+  return <SettingsSection title={t("storage.local")} className="storage-local-settings">
+    <SettingsItem title={t("storage.localEstimate")} description={t("storage.cacheHelp")}>
+      <span>{status.localReady ? formatHistoryBytes(status.local.bytes) : t("storage.unknown")}</span>
+    </SettingsItem>
+    <SettingsItem title={t("storage.siteEstimateLabel")} description={t("storage.estimateHelp")}>
+      <span>{siteUsage !== undefined ? formatHistoryBytes(siteUsage) + " / " + (siteQuota === undefined ? t("storage.unknown") : formatHistoryBytes(siteQuota)) : t("storage.unknown")}</span>
+    </SettingsItem>
+    <SettingsItem title={t("storage.persistenceLabel")} description={<span title={t("storage.persistenceHelp")}>{t(`storage.persistence.${status.persistence}`)}</span>}>
+      <SettingsButton icon={ShieldCheck} disabled={status.persistence === "unsupported" || status.persistence === "granted"} onClick={() => void status.requestPersistence()}>{t("storage.requestPersistence")}</SettingsButton>
+    </SettingsItem>
+  </SettingsSection>;
+}
+
 export function StorageUsage({ status }: { status: StorageStatus }) {
   const { formatDateTime, t } = useI18n();
   const usage = status.usage;
@@ -41,26 +68,18 @@ export function StorageUsage({ status }: { status: StorageStatus }) {
     ...(usage.profileBytes > 0 ? [{ key: "storage.avatar", tone: "avatar", bytes: usage.profileBytes }] as const : []),
     { key: "settings.trash", tone: "trash", bytes: usage.trashBytes },
   ] as const : [];
-  const refreshButton = <SettingsButton icon={RefreshCw} iconOnly aria-label={t("storage.refresh")} title={t("storage.refresh")} disabled={status.refreshing} onClick={() => void status.refresh()} />;
-  return <SettingsSection title={t("storage.logical")} className="storage-usage">
-    <div className="storage-overview"><div className="storage-server">
-    {usage ? <><div className="storage-heading"><span className="storage-section-label"><AppIcon icon={HardDrive} size={17} />{t("storage.serverUsage")}</span>{refreshButton}</div>
+  return <SettingsSection title={t("storage.serverUsage")} className="storage-usage"
+    actions={<SettingsButton icon={RefreshCw} disabled={status.refreshing} onClick={() => void status.refresh()}>{t("storage.refresh")}</SettingsButton>}>
+    <div className="storage-server">
+    {usage ? <>
       <div className="storage-total"><strong>{formatHistoryBytes(usage.totalBytes)}</strong><span>{t("storage.quotaLabel", { size: limit(usage.quotaBytes) })}</span></div>
-      {usage.quotaBytes !== null && <Progress className={`storage-quota-progress ${level}`} aria-label={t("storage.total")} max={Math.max(1, usage.quotaBytes)} value={Math.min(usage.totalBytes, Math.max(1, usage.quotaBytes))} />}
       {level !== "normal" && level !== "unlimited" && <p className={`storage-capacity ${level}`}>{t(`storage.level.${level}`)}</p>}
-      <StorageBreakdown label={t("storage.breakdown")} totalBytes={usage.totalBytes} categories={categories.map(({ key, ...category }) => ({ ...category, label: t(key) }))} />
+      <StorageBreakdown label={t("storage.breakdown")} totalBytes={usage.totalBytes}
+        quota={usage.quotaBytes === null ? undefined : { bytes: usage.quotaBytes, label: t("storage.total") }} categories={categories.map(({ key, ...category }) => ({ ...category, label: t(key) }))} />
       <div className="storage-server-footer">
         <p className="settings-help storage-summary">{t(status.stale ? "storage.cachedAt" : "storage.updatedAt", { date: formatDateTime(usage.checkedAt) })}</p>
       </div>
-    </> : <div className="settings-card-intro"><p className="settings-help settings-card-description">{t(status.failed ? "storage.unavailable" : "storage.noServerUsage")}</p>{refreshButton}</div>}
-    </div><div className="storage-local"><h4 className="storage-local-title storage-section-label"><AppIcon icon={Laptop} size={17} />{t("storage.local")}</h4>
-    <dl className="storage-metrics"><div><dt title={t("storage.cacheHelp")}>{t("storage.localEstimate")}</dt><dd>{status.localReady ? formatHistoryBytes(status.local.bytes) : t("storage.unknown")}</dd></div>
-      <div><dt>{t("storage.lastCompleteSync")}</dt><dd>{status.lastSync ? formatDateTime(status.lastSync) : t("storage.neverSynced")}</dd></div>
-    </dl><PendingStorage status={status} />
-    <Collapsible className="storage-details"><CollapsibleTrigger>{t("storage.browserStorage")}</CollapsibleTrigger><CollapsibleContent>
-    <dl className="storage-metrics"><div><dt title={t("storage.estimateHelp")}>{t("storage.siteEstimateLabel")}</dt><dd>{status.estimate?.usage !== undefined ? `${formatHistoryBytes(status.estimate.usage)} / ${status.estimate.quota === undefined ? t("storage.unknown") : formatHistoryBytes(status.estimate.quota)}` : t("storage.unknown")}</dd></div></dl>
-    <SettingsItem title={t("storage.persistenceLabel")} className="storage-persistence" description={<span title={t("storage.persistenceHelp")}>{t(`storage.persistence.${status.persistence}`)}</span>}>
-      <SettingsButton icon={ShieldCheck} disabled={status.persistence === "unsupported" || status.persistence === "granted"} onClick={() => void status.requestPersistence()}>{t("storage.requestPersistence")}</SettingsButton></SettingsItem></CollapsibleContent></Collapsible>
-    </div></div>
+    </> : <p className="settings-help">{t(status.failed ? "storage.unavailable" : "storage.noServerUsage")}</p>}
+    </div>
   </SettingsSection>;
 }

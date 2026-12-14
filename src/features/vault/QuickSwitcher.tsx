@@ -6,7 +6,6 @@ import { AppDialog } from "../../components/AppDialog";
 import { AppIcon } from "../../components/AppIcon";
 import { useI18n } from "../../i18n";
 import type { OpenDocument } from "../../types";
-import { WorkspaceShortcutList } from "../WorkspaceShortcutList";
 import { matchesSearchTokens, searchTokens } from "./useVaultDerivedView";
 
 function buildPath(entry: OpenDocument, byId: Map<string, OpenDocument>): string {
@@ -128,15 +127,6 @@ export function QuickSwitcher({
         })}
       </div>
       {!results.length && <Empty role="status"><EmptyDescription>{t("app.noMatches")}</EmptyDescription></Empty>}
-    </AppDialog>
-  );
-}
-
-export function ShortcutsHelpDialog({ onClose }: { onClose: () => void }) {
-  const { t } = useI18n();
-  return (
-    <AppDialog className="workspace-shortcut-dialog shortcuts-dialog" title={t("app.shortcutsTitle")} onClose={onClose} dismissOnOutsidePress>
-      <WorkspaceShortcutList />
     </AppDialog>
   );
 }

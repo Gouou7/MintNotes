@@ -56,8 +56,9 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
     try { await navigator.clipboard.writeText(value); onNotify(t("applications.copied"), "info"); }
     catch { onNotify(t("applications.copyFailed"), "warning"); }
   };
-  return <SettingsSection title={t("applications.title")} className="application-connections">
-    <SettingsItem title={t("applications.authorization")} description={t("applications.help")}><SettingsButton icon={Plug} variant="default" disabled={disabled || Boolean(editing) || Boolean(controller.applicationKey)} onClick={() => startEdit("new")}>{t("applications.add")}</SettingsButton></SettingsItem>
+  return <>
+  <SettingsSection title={t("applications.authorization")} className="application-connections">
+    <SettingsItem title={t("applications.createConnection")} description={t("applications.help")}><SettingsButton icon={Plug} variant="default" disabled={disabled || Boolean(editing) || Boolean(controller.applicationKey)} onClick={() => startEdit("new")}>{t("applications.add")}</SettingsButton></SettingsItem>
     {!online && <p className="session-gate">{t("notice.onlineSessionRequired")}</p>}
     {controller.error && !(confirming && online) && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
     {editing && online && <form className="compact-form application-form" onSubmit={(event) => void submit(event)}>
@@ -113,6 +114,9 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
       onCancel={() => setConfirming(null)} onConfirm={() => void controller.revoke(confirming).then((ok) => { if (ok) setConfirming(null); })}>
       {controller.error && <Alert className="error" variant="destructive">{t("applications.failed")}</Alert>}
     </ConfirmationDialog>}
+    <small className="application-protocol-meta">{t("applications.protocolVersion", { version: controller.applicationVersion })}</small>
+  </SettingsSection>
+  <SettingsSection title={t("applications.connectedApps")} className="application-connections">
     {online && controller.connections.length === 0 && !controller.busy && <p className="settings-help">{t("applications.empty")}</p>}
     <div className="session-list settings-list">{controller.connections.map((row) => <Item className="session-row settings-list-row" key={row.connectionId} render={<article />}>
       <ItemMedia className="settings-list-icon"><AppIcon icon={Plug} size={20} /></ItemMedia>
@@ -129,6 +133,6 @@ export function ApplicationConnectionsSection({ userId, online, onNotify }: {
           : <SettingsButton icon={Trash2} variant="destructive" disabled={disabled || Boolean(controller.applicationKey)} onClick={() => setConfirming(row.connectionId)}>{t("applications.revoke")}</SettingsButton>}
       </div>
     </Item>)}</div>
-    <small className="application-protocol-meta">{t("applications.protocolVersion", { version: controller.applicationVersion })}</small>
-  </SettingsSection>;
+  </SettingsSection>
+  </>;
 }
