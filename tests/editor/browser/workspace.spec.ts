@@ -45,6 +45,69 @@ test("keeps the workspace footer at the viewport bottom when narrowing a loaded 
   }
 });
 
+test("aligns sidebar insets and resize targets without blocking scrollbars", async ({ page }) => {
+  await page.setViewportSize({ width: 1445, height: 600 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/workspace.html?history");
+  await page.addStyleTag({ content: `
+    .tree-scroll-content { min-height: 800px; }
+    .editor-scroll-content { min-width: 1400px !important; min-height: 800px; }
+  ` });
+  const editor = page.locator(".editor-area");
+  const leftSidebar = page.locator(".tree-pane"), rightSidebar = page.locator(".outline-pane");
+  for (const [sidebar, contents] of [[leftSidebar, ".search-box, .pinned-section"], [rightSidebar, ".history-panel-actions > button, .history-day"]] as const) {
+    const pane = (await sidebar.boundingBox())!;
+    for (const content of await sidebar.locator(contents).all()) {
+      const box = (await content.boundingBox())!;
+      expect(box.x - pane.x).toBeCloseTo(14);
+      expect(pane.x + pane.width - box.x - box.width).toBeCloseTo(14);
+    }
+  }
+  for (const selector of [".tree-pane .side-header", ".side-footer", ".right-panel-header"]) {
+    const chrome = page.locator(selector);
+    await expect(chrome).toHaveCSS("padding-left", "14px");
+    await expect(chrome).toHaveCSS("padding-right", "14px");
+  }
+
+  const left = page.getByRole("separator", { name: "Resize left panel" });
+  const right = page.getByRole("separator", { name: "Resize right panel" });
+  for (const [side, sidebar, grip, delta] of [["left", leftSidebar, left, 24], ["right", rightSidebar, right, -24]] as const) {
+    const viewport = (await editor.boundingBox())!, pane = (await sidebar.boundingBox())!, target = (await grip.boundingBox())!;
+    const edge = side === "left" ? viewport.x : viewport.x + viewport.width;
+    expect(side === "left" ? pane.x + pane.width : pane.x).toBeCloseTo(edge);
+    expect(target.x).toBeCloseTo(edge);
+    expect(target.width).toBe(12);
+    const lineOffset = await grip.evaluate(element => {
+      const line = getComputedStyle(element, "::after");
+      return parseFloat(line.left) + new DOMMatrixReadOnly(line.transform).m41 + parseFloat(line.width) / 2;
+    });
+    expect(target.x + lineOffset).toBeCloseTo(edge);
+
+    const x = target.x + target.width / 2, y = target.y + target.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + delta, y);
+    await page.mouse.up();
+    await expect(sidebar).toHaveCSS("width", "321px");
+  }
+
+  for (const [pane, viewport, direction] of [[".tree-scroll", ".tree-scroll-viewport", "vertical"], [".note-pane", ".editor-area", "vertical"], [".note-pane", ".editor-area", "horizontal"]] as const) {
+    await page.locator(viewport).hover();
+    const scrollbar = page.locator(`${pane} > [data-slot="scroll-area-scrollbar"][data-orientation="${direction}"]`);
+    await expect(scrollbar).toHaveCSS("pointer-events", "auto");
+    expect(await scrollbar.evaluate(element => {
+      const { left, top, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(left + 5, top + height / 2));
+    })).toBe(true);
+  }
+
+  await page.setViewportSize({ width: 834, height: 600 });
+  await expect(left).toBeVisible();
+  await expect(right).toBeHidden();
+  await page.setViewportSize({ width: 600, height: 600 });
+  await expect(left).toBeHidden();
+});
+
 for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 1112], ["mobile", 320, 844]] as const) {
   test(`${name} workspace matches theme tokens and keeps pane and mode controls usable`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
@@ -62,7 +125,6 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
       if (name === "mobile") await page.getByRole("button", { name: "Close directory" }).click();
       await expect(page.locator(".note-toolbar")).toHaveCSS("border-bottom-width", hairline);
       await expect(page.locator(".status-bar")).toHaveCSS("border-top-width", hairline);
-      for (const divider of await page.locator(".pane-resizer:visible").all()) expect((await divider.boundingBox())!.width).toBe(0.5);
       const codeOutline = await page.locator(".ProseMirror pre").evaluate(element => getComputedStyle(element, "::after").backgroundColor);
       expect(codeOutline).toBe(theme === "dark" ? "rgb(51, 51, 51)" : "rgb(226, 226, 226)");
       await source.click();
@@ -307,16 +369,17 @@ test("tree insertion feedback stays centered and accepts a drop between nested s
       expect(await dragAt("dragover", y)).toBe(false);
       const target = tree.locator("[data-drop-position]");
       await expect(target).toHaveCount(1);
-      const center = await target.evaluate(element => {
+      const marker = await target.evaluate(element => {
         const row = element.getBoundingClientRect();
         const line = getComputedStyle(element, "::before");
-        const thickness = parseFloat(line.borderTopWidth);
+        const height = parseFloat(line.height);
         const top = element.getAttribute("data-drop-position") === "before"
           ? row.top + parseFloat(line.top)
-          : row.bottom - parseFloat(line.bottom) - thickness;
-        return top + new DOMMatrixReadOnly(line.transform).m42 + thickness / 2;
+          : row.bottom - parseFloat(line.bottom) - height;
+        return { center: top + new DOMMatrixReadOnly(line.transform).m42 + height / 2, background: line.backgroundImage };
       });
-      expect(center).toBeCloseTo(gap, 1);
+      expect(marker.center).toBeCloseTo(gap, 1);
+      expect(marker.background).toContain("radial-gradient");
     }
     await dragAt("drop", gap);
     await expect.poll(() => page.evaluate(() => window.mintWorkspaceFixture.lastMove())).toEqual({

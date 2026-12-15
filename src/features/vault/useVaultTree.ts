@@ -104,23 +104,24 @@ export function useVaultTree(options: Options) {
   const selectPinnedEntry = (entry: OpenDocument, event: ReactMouseEvent<HTMLButtonElement>) => {
     if (entry.kind !== "folder") {
       selectTreeEntry(entry, event);
+      return;
+    }
+
+    const additive = event.ctrlKey || event.metaKey;
+    if (event.shiftKey) {
+      const range = treeSelectionRange(visibleTree, selectionAnchor.current, entry.objectId);
+      setSelectedIds((current) => additive ? new Set([...current, ...range]) : new Set(range));
+      if (!selectionAnchor.current) selectionAnchor.current = entry.objectId;
+    } else if (additive) {
+      setSelectedIds((current) => {
+        const next = new Set(current);
+        if (next.has(entry.objectId)) next.delete(entry.objectId); else next.add(entry.objectId);
+        return next;
+      });
+      selectionAnchor.current = entry.objectId;
     } else {
-      const additive = event.ctrlKey || event.metaKey;
-      if (event.shiftKey) {
-        const range = treeSelectionRange(visibleTree, selectionAnchor.current, entry.objectId);
-        setSelectedIds((current) => additive ? new Set([...current, ...range]) : new Set(range));
-        if (!selectionAnchor.current) selectionAnchor.current = entry.objectId;
-      } else if (additive) {
-        setSelectedIds((current) => {
-          const next = new Set(current);
-          if (next.has(entry.objectId)) next.delete(entry.objectId); else next.add(entry.objectId);
-          return next;
-        });
-        selectionAnchor.current = entry.objectId;
-      } else {
-        setSelectedIds(new Set([entry.objectId]));
-        selectionAnchor.current = entry.objectId;
-      }
+      setSelectedIds(new Set([entry.objectId]));
+      selectionAnchor.current = entry.objectId;
     }
     setSearch("");
     setExpanded((current) => new Set([

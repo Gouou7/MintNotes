@@ -49,11 +49,9 @@ describe("installed PWA shell", () => {
     expect(styles).toMatch(/\.auth-shell, \.loading-shell\s*\{[^}]*height: 100%;[^}]*overflow: auto/s);
   });
 
-  it("renders each desktop pane boundary as a lineless gutter with a wider resize target", () => {
-    expect(styles).toContain("--pane-divider-width: 10px;");
-    expect(styles).toMatch(/\.app-shell\s*\{[^}]*--tree-resizer-track: var\(--pane-divider-width\);[^}]*--outline-resizer-track: var\(--pane-divider-width\);/s);
-    expect(styles).toMatch(/\.pane-resizer\s*\{[^}]*background: transparent;/s);
-    expect(styles).toMatch(/\.pane-resizer::before\s*\{[^}]*width: 12px;/s);
+  it("keeps resize targets transparent and shows the accent on hover or keyboard focus", () => {
+    expect(styles).toMatch(/\.pane-resizer\s*\{[^}]*width: 12px;[^}]*background: transparent;/s);
+    expect(styles).toMatch(/\.pane-resizer:hover::after, \.pane-resizer:focus-visible::after\s*\{\s*background: var\(--accent\);/);
   });
 
   it("keeps responsive sidebar controls available at their intended breakpoints", () => {

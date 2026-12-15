@@ -54,11 +54,17 @@ function TrashBranch({ item, childrenByParent, descendantCounts, expandedIds, au
   </div>;
 }
 
-export function TrashManagerDialog({ trashItems, purging, onRestoreTrash, onPurgeTrash, onClearTrash, onNotify, onClose, style, confirmationDialog }: {
+interface TrashManagerProps {
   trashItems: OpenDocument[]; purging: boolean; onRestoreTrash: (id: string) => Promise<void>;
   onPurgeTrash: (id: string) => void; onClearTrash: () => void; onNotify: (text: string, tone: ToastTone) => void;
-  onClose: () => void; style?: CSSProperties; confirmationDialog?: ReactNode;
-}) {
+  confirmationDialog?: ReactNode;
+}
+
+export function TrashManagerDialog({ onClose, style, ...props }: TrashManagerProps & { onClose: () => void; style?: CSSProperties }) {
+  return <SettingsDialog className="trash-manager-modal" onClose={onClose} style={style}><TrashManagerContent {...props} /></SettingsDialog>;
+}
+
+export function TrashManagerContent({ trashItems, purging, onRestoreTrash, onPurgeTrash, onClearTrash, onNotify, confirmationDialog }: TrashManagerProps) {
   const { t } = useI18n();
   const [restoringTrashId, setRestoringTrashId] = useState("");
   const [trashQuery, setTrashQuery] = useState("");
@@ -93,7 +99,7 @@ export function TrashManagerDialog({ trashItems, purging, onRestoreTrash, onPurg
     else next.add(objectId);
     return next;
   });
-  return <SettingsDialog className="trash-manager-modal" onClose={onClose} style={style}>
+  return <>
     <ScrollArea className="settings-main"
       header={<header className="settings-header">
         <div className="settings-page-heading">
@@ -129,5 +135,5 @@ export function TrashManagerDialog({ trashItems, purging, onRestoreTrash, onPurg
       </SettingsSection>
     </ScrollArea>
     {confirmationDialog}
-  </SettingsDialog>;
+  </>;
 }

@@ -272,6 +272,26 @@ describe("vault feature composition", () => {
     expect(mocks.api).not.toHaveBeenCalled();
   });
 
+  it("opens a pinned note without scrolling to its tree row until explicitly located", async () => {
+    await seed({ ...note(secondId, "Second"), favorite: true });
+    await mount();
+    const pinned = host.querySelector<HTMLButtonElement>(".pinned-section .tree-main")!;
+    const treeRow = host.querySelector<HTMLElement>(`.document-tree [data-object-id="${secondId}"]`)!;
+    const scrollIntoView = vi.spyOn(treeRow, "scrollIntoView");
+
+    await act(async () => {
+      pinned.click();
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await settle(() => host.querySelector<HTMLTextAreaElement>('[aria-label="test-editor"]')?.value === "Second body");
+    expect(treeRow.classList.contains("active")).toBe(true);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Locate current note"]')!.click());
+    await settle(() => scrollIntoView.mock.calls.length > 0);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
   it("creates and selects a note through the extracted document and tree controllers", async () => {
     await mount();
     const create = host.querySelector<HTMLButtonElement>('button[aria-label="New note"]')!;

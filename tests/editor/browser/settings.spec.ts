@@ -1,4 +1,13 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+const settingsChunk = /\/assets\/SettingsPanel-[^/]+\.js$/;
+
+async function holdSettingsChunk(page: Page) {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route(settingsChunk, async route => { await ready; await route.continue(); });
+  return release;
+}
 
 const tabs = ["General", "Account & security", "Application connections", "Sync & storage", "History & trash", "Import & export", "Administrator settings", "About"];
 const database = { databaseBytes: 83886080, walBytes: 4194304, shmBytes: 32768, backupsBytes: 167772160,
@@ -482,40 +491,95 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
 
   test(`${name} loading keeps the window stable and can be dismissed`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.goto("/settings.html?loading&offline&theme=light");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const release = await holdSettingsChunk(page);
+    await page.goto("/settings.html?offline&theme=light", { waitUntil: "domcontentloaded" });
     const modal = page.locator(".settings-modal");
     await expect(page.locator(".settings-loading-content")).toHaveAttribute("aria-busy", "true");
-    await expect(modal).toHaveCSS("scale", "none");
+    await expect(modal.locator('[data-slot="spinner"]')).toHaveCount(0);
+    const popup = await modal.elementHandle();
+    const backdrop = await page.locator(".settings-backdrop").elementHandle();
     const bounds = await modal.boundingBox();
-    await page.evaluate(() => window.mintSettingsFixture.finishLoading());
+    release();
     await expect(page.getByRole("combobox", { name: "Theme", exact: true })).toBeVisible();
-    await expect(modal).toHaveCSS("scale", "none");
     expect(await modal.boundingBox()).toEqual(bounds);
+    expect(await popup!.evaluate(element => element === document.querySelector(".settings-modal"))).toBe(true);
+    expect(await backdrop!.evaluate(element => element === document.querySelector(".settings-backdrop"))).toBe(true);
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await expect(modal).toHaveCount(0);
-    await page.goto("/settings.html?loading&offline");
+
+    await page.unroute(settingsChunk);
+    const releaseAfterClose = await holdSettingsChunk(page);
+    await page.goto("/settings.html?offline", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".settings-loading-content")).toHaveAttribute("aria-busy", "true");
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
-    await page.evaluate(() => window.mintSettingsFixture.finishLoading());
+    const loaded = page.waitForResponse(settingsChunk);
+    releaseAfterClose();
+    await loaded;
     await expect(modal).toHaveCount(0);
   });
 }
 
-test("loading spinners keep their rotation across mounts", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/settings.html?loading&offline");
-  const spinner = page.locator('[data-slot="spinner"]');
-  const startTime = () => spinner.evaluate(icon => icon.getAnimations()[0]?.startTime);
-  const firstStart = await startTime();
-  expect(typeof firstStart).toBe("number");
+test("settings preload in idle time and open directly with the loaded panel", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", request => { if (settingsChunk.test(request.url())) requests.push(request.url()); });
+  await page.addInitScript(() => {
+    window.requestIdleCallback = callback => {
+      window.addEventListener("settings-test-idle", () => callback({ didTimeout: false, timeRemaining: () => 50 }), { once: true });
+      document.documentElement.dataset.settingsIdleScheduled = "true";
+      return 1;
+    };
+    window.cancelIdleCallback = () => {};
+  });
+  await page.goto("/settings.html?closed&offline");
+  await expect(page.locator(".note-toolbar")).toHaveText("Note title");
+  await expect(page.locator("html")).toHaveAttribute("data-settings-idle-scheduled", "true");
+  expect(requests).toHaveLength(0);
 
-  await page.getByRole("button", { name: "Close settings", exact: true }).click();
-  await expect(spinner).toHaveCount(0);
+  const loaded = page.waitForResponse(settingsChunk);
+  await page.evaluate(() => window.dispatchEvent(new Event("settings-test-idle")));
+  const response = await loaded;
+  expect(response.ok()).toBe(true);
+  await page.evaluate(async url => { await import(url); }, response.url());
+  await expect(page.locator(".settings-modal")).toHaveCount(0);
+  await page.evaluate(() => {
+    new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes].some(node => node instanceof Element &&
+        (node.matches(".settings-loading-content") || node.querySelector(".settings-loading-content"))))) {
+        document.documentElement.dataset.settingsLoadingShown = "true";
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await page.getByRole("button", { name: "Open settings", exact: true }).click();
-  expect(await startTime()).toBe(firstStart);
+  await expect(page.getByRole("combobox", { name: "Theme", exact: true })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveAttribute("data-settings-loading-shown", "true");
+  expect(requests).toHaveLength(1);
+});
 
+test("cold trash uses the same dialog after the settings code loads", async ({ page }) => {
+  const release = await holdSettingsChunk(page);
+  await page.goto("/settings.html?trash&offline", { waitUntil: "domcontentloaded" });
+  const trash = page.getByRole("dialog", { name: "Trash", exact: true });
+  await expect(trash.locator(".settings-loading-content")).toBeVisible();
+  const popup = await trash.elementHandle();
+  release();
+  await expect(trash.getByRole("searchbox", { name: /^search trash$/i })).toBeVisible();
+  expect(await popup!.evaluate(element => element === document.querySelector(".trash-manager-modal"))).toBe(true);
+});
+
+test("settings profile avatar stays circular on wide and narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(spinner).toBeVisible();
-  await expect(spinner).toHaveCSS("animation-name", "none");
+  await page.goto("/settings.html?avatar");
+  await page.getByRole("tab", { name: "Account & security", exact: true }).click();
+  const avatar = page.locator(".profile-summary .profile-avatar");
+  await expect(avatar.getByRole("img", { name: "Current avatar", exact: true })).toBeVisible();
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(avatar).toHaveCSS("width", "40px");
+    await expect(avatar).toHaveCSS("height", "40px");
+    await expect(avatar).toHaveCSS("border-radius", "50%");
+  }
 });
 
 test("settings rows keep available space and move complete action groups when narrowed", async ({ page }, info) => {

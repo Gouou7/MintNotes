@@ -3,7 +3,7 @@ import { DialogPresence } from "@/components/ui/dialog-presence";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
 import { Calendar, CheckCircle2, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "../../components/AppIcon";
 import { DialogContainer } from "../../components/AppDialog";
 import { Confirmation } from "../../components/Confirmation";
@@ -18,7 +18,7 @@ import { DEFAULT_FONT_SIZE } from "../appearance";
 import { canDeleteHistory } from "../history";
 import { ImportResultPanel } from "../ImportResultPanel";
 import { formatNoteTime } from "../noteTime";
-import { SettingsPanelLoading } from "../SettingsPanelLoading";
+import { SettingsPanelDialog, useSettingsPanelPreload } from "../SettingsPanelDialog";
 import { useMediaQuery } from "../useMediaQuery";
 import { focusEditorFromTitle } from "./editorFocus";
 import { NotePaneLayout } from "./NotePaneLayout";
@@ -33,8 +33,6 @@ import { WorkspacePanelHeader, WorkspaceSidebar } from "./WorkspaceChrome";
 import { WorkspaceControllersProvider } from "./WorkspaceControllersContext";
 import { WorkspaceDrawer } from "./WorkspaceDrawer";
 import { WorkspaceOutline } from "./WorkspaceOutline";
-
-const SettingsPanel = lazy(() => import("../SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
 
 const TREE_WIDTH_MIN = 220;
 const TREE_WIDTH_MAX = 420;
@@ -120,6 +118,9 @@ export function VaultWorkspace(props: VaultAppProps) {
     jumpToHeading
   } = controllers;
 
+  const waitingForNote = Boolean(selectedNote?.bodyPending && bodies.online && !bodies.activeFailed);
+  useSettingsPanelPreload(visible && !closingWorkspace && !loading && !loadFailure && !waitingForNote);
+
   useWorkspaceShortcuts({
     enabled: visible && !closingWorkspace && !settingsOpen && !confirmation.current,
     onQuickSwitch: () => setShortcutDialog((current) => current === "switcher" ? null : "switcher"),
@@ -167,10 +168,7 @@ export function VaultWorkspace(props: VaultAppProps) {
   const confirmDialog = visible && <Confirmation current={confirmation.current} />;
   const settingsEntry = settingsOpen ? settingsInitialTab ?? "general" : null;
   const settingsDialog = visible && !closingWorkspace && (
-    <Suspense fallback={
-      <DialogPresence value={settingsEntry}>{() => <SettingsPanelLoading onClose={closeSettings} />}</DialogPresence>
-    }>
-      <DialogPresence value={settingsEntry}>{(initialTab) => <SettingsPanel
+      <DialogPresence value={settingsEntry}>{(initialTab) => <SettingsPanelDialog
         initialTab={initialTab}
         confirmationDialog={settingsOpen ? confirmDialog : null}
         storageStatus={storageStatus}
@@ -205,7 +203,6 @@ export function VaultWorkspace(props: VaultAppProps) {
         onClearHistory={historyActions.clearAllHistory}
         onNotify={showMessage}
       />}</DialogPresence>
-    </Suspense>
   );
 
   const activeHistoryPreview = history.historyPreview;

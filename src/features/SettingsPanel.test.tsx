@@ -9,7 +9,7 @@ import { getDeviceUnlock, removeDevicePin, setAutoLockMinutes, setDevicePin } fr
 import { I18nProvider } from "../i18n";
 import type { HistorySettings, OpenDocument, UiPreferences, User } from "../types";
 import { APP_VERSION } from "../version";
-import { SettingsPanel } from "./SettingsPanel";
+import { loadSettingsPanel, SettingsPanelDialog as SettingsPanel } from "./SettingsPanelDialog";
 
 
 const cryptoClient = testCryptoClient();
@@ -92,6 +92,7 @@ async function renderSettings(user: User = admin, onNotify = vi.fn(), onPreferen
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container); roots.push(root);
+  await loadSettingsPanel();
   await act(async () => root.render(<I18nProvider><DialogContainer.Provider value={{ current: container }}><SettingsPanel storageStatus={storageStatus} user={user} endpoint={{ id: "endpoint", remembered: false }} credential={credential} serverSessionVerified onCredentialChange={vi.fn()} preferences={preferences} onPreferences={onPreferences} onClose={onClose} onLogout={onLogout} onImport={vi.fn()} onExport={vi.fn()} onDisplayName={onDisplayName} onUsername={onUsername} avatarUrl={avatarUrl} onAvatarChange={vi.fn()} trashItems={trashItems} purging={false} onRestoreTrash={vi.fn()} onPurgeTrash={vi.fn()} onClearTrash={vi.fn()} historySettings={historySettings} onHistorySettings={vi.fn()} onRefreshHistorySettings={vi.fn().mockResolvedValue(historySettings)} onClearHistory={vi.fn()} onNotify={onNotify} /></DialogContainer.Provider></I18nProvider>));
   await act(async () => { await Promise.resolve(); });
   return container;

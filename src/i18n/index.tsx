@@ -346,6 +346,8 @@ const messages = {
   "lock.invalidPassword": { en: "Incorrect master password", "zh-CN": "主密码不正确", "zh-TW": "主密碼不正確" },
 
   "settings.title": { en: "Settings", "zh-CN": "设置", "zh-TW": "設定" },
+  "settings.loadingPanel": { en: "Loading settings…", "zh-CN": "正在加载设置…", "zh-TW": "正在載入設定…" },
+  "settings.loadPanelFailed": { en: "Unable to load settings. Close this window and try again.", "zh-CN": "无法加载设置，请关闭窗口后重试。", "zh-TW": "無法載入設定，請關閉視窗後重試。" },
   "settings.localOnly": {
     en: "Some settings are unavailable until your sign-in is verified.",
     "zh-CN": "部分设置需验证登录状态后才能更改。",

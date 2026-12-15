@@ -38,7 +38,7 @@ import {
   UserRoundCog,
   X
 } from "lucide-react";
-import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppDialog } from "../components/AppDialog";
 import { DialogPresence } from "../components/ui/dialog-presence";
 import { AppIcon } from "../components/AppIcon";
@@ -61,12 +61,11 @@ import { submitFormOnEnter } from "./formKeyboard";
 import { normalizeNoteDownloadMode } from "./noteSyncPreferences";
 import { downloadRecoveryKey } from "./recoveryKey";
 import { useWorkspaceServices } from "./session/workspaceServices";
-import { SettingsDialog } from "./SettingsDialog";
 import { ShortcutsHelpDialog } from "./WorkspaceShortcutList";
 import { HistoryStorageSection } from "./storage/HistoryStorageSection";
 import { MigrationStorageSection } from "./storage/MigrationStorageSection";
 import { RecoveryStorageSection } from "./storage/RecoveryStorageSection";
-import { TrashManagerDialog } from "./storage/TrashStorageSection";
+import { TrashManagerContent, TrashManagerDialog } from "./storage/TrashStorageSection";
 import type { StorageStatus } from "./storage/useStorageStatus";
 import { LocalStorageSettings, PendingStorage, StorageUsage, SyncStatusSection } from "./storageUsage";
 import { type PendingUsernameRecoveryReset, useAccountCredentials } from "./useAccountCredentials";
@@ -107,7 +106,7 @@ function restoreSettingsActionFocus(action: HTMLButtonElement | null) {
   }));
 }
 
-interface Props {
+export interface SettingsPanelProps {
   initialTab?: SettingsEntry;
   confirmationDialog?: ReactNode;
   storageStatus: StorageStatus;
@@ -119,7 +118,6 @@ interface Props {
   onCredentialChange: (credential: DeviceUnlockCredential | null) => void;
   preferences: UiPreferences;
   onPreferences: (preferences: UiPreferences) => void;
-  onClose: () => void;
   onLogout: () => Promise<void>;
   onImport: (files: File[]) => Promise<void>;
   onExport: () => Promise<void>;
@@ -151,7 +149,7 @@ export function SettingsPanel({
   onCredentialChange,
   preferences,
   onPreferences,
-  onClose,
+  onDismissibleChange,
   onLogout,
   onImport,
   onExport,
@@ -169,7 +167,7 @@ export function SettingsPanel({
   onHistorySettings,
   onRefreshHistorySettings,
   onNotify
-}: Props) {
+}: SettingsPanelProps & { onDismissibleChange: (dismissible: boolean) => void }) {
   const { transport: { api } } = useWorkspaceServices();
   const { formatDateTime, setLanguagePreference, t } = useI18n();
   const confirmation = useConfirmation();
@@ -202,6 +200,9 @@ export function SettingsPanel({
   const [autoLock, setAutoLock] = useState(credential?.autoLockMinutes ?? 0);
   const [recoveryPassword, setRecoveryPassword] = useState("");
   const [newRecoveryKey, setNewRecoveryKey] = useState("");
+  useLayoutEffect(() => {
+    onDismissibleChange(initialTab === "trash" || !newRecoveryKey);
+  }, [initialTab, newRecoveryKey, onDismissibleChange]);
   const [newRecoveryConfirmed, setNewRecoveryConfirmed] = useState(false);
   const [accountCredentialDialogMode, setAccountCredentialDialogMode] = useState<AccountCredentialDialogMode | null>(null);
   const [logoutConfirming, setLogoutConfirming] = useState(false);
@@ -460,17 +461,13 @@ export function SettingsPanel({
   const activeTab = settingsTabs.find((entry) => entry.id === tab) ?? settingsTabs[0];
   const currentFontSize = normalizeFontSize(preferences.fontSize);
   const settingsStyle = { "--settings-font-size": currentFontSize + "px" } as CSSProperties;
-  const trashManager = (close: () => void, confirmation: ReactNode) => <TrashManagerDialog
-    style={settingsStyle} onClose={close} trashItems={trashItems} purging={purging}
-    onRestoreTrash={onRestoreTrash} onPurgeTrash={onPurgeTrash} onClearTrash={onClearTrash}
-    onNotify={onNotify} confirmationDialog={confirmation} />;
-  if (initialTab === "trash") return trashManager(onClose, confirmationDialog);
+  const trashProps = { trashItems, purging, onRestoreTrash, onPurgeTrash, onClearTrash, onNotify };
+  if (initialTab === "trash") return <TrashManagerContent {...trashProps} confirmationDialog={confirmationDialog} />;
 
   const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
   const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
 
-  return <SettingsDialog onClose={onClose} dismissible={!newRecoveryKey}
-    style={settingsStyle}>
+  return <>
     <Tabs value={tab} onValueChange={(value) => changeTab(value as SettingsTab)} orientation={compactTabs ? "horizontal" : "vertical"} className="settings-layout">
       <Sidebar className="settings-sidebar h-auto w-full">
         <SidebarHeader className="p-0">
@@ -842,9 +839,9 @@ export function SettingsPanel({
       <ShortcutsHelpDialog onClose={() => setShortcutsOpen(false)} />
     }</DialogPresence>
     <DialogPresence value={trashOpen} onExitComplete={() => restoreSettingsActionFocus(trashTrigger.current)}>{() =>
-      trashManager(() => setTrashOpen(false), trashOpen ? confirmationDialog : null)
+      <TrashManagerDialog {...trashProps} style={settingsStyle} onClose={() => setTrashOpen(false)} confirmationDialog={trashOpen ? confirmationDialog : null} />
     }</DialogPresence>
     <Confirmation current={confirmation.current} />
     {!logoutConfirming && !trashOpen && confirmationDialog}
-  </SettingsDialog>;
+  </>;
 }
