@@ -1,5 +1,5 @@
 import { Spinner } from "@/components/ui/spinner";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "./features/AuthScreen";
 import { LockScreen } from "./features/LockScreen";
 import { AccountChooser } from "./features/session/AccountChooser";
@@ -16,32 +16,44 @@ export default function App() {
   const { t } = useI18n();
   const databaseBlocked = useDatabaseUpgrade();
   const session = useSessionController();
-  const { workspace, locked } = session;
+  const { workspace, locked, restoring, chooser, login } = session;
+  const workspaceId = workspace?.id;
+  const workspaceVisible = !chooser && !login;
+  const [readyWorkspaceId, setReadyWorkspaceId] = useState<string>();
+  const onWorkspaceLoadingChange = useCallback((loading: boolean) => {
+    setReadyWorkspaceId(loading ? undefined : workspaceId);
+  }, [workspaceId]);
+  const loadingWorkspace = workspaceVisible && workspaceId !== undefined && readyWorkspaceId !== workspaceId;
+  const loadingMessage = restoring ? t("lock.restoring") : loadingWorkspace ? t("app.loadingNotes") : null;
   const { showMessage, clearMessages } = useToastNotifications();
-  const transitionError = !databaseBlocked && !session.restoring && !session.chooser ? session.error : null;
+  const transitionError = !databaseBlocked && !restoring && !chooser ? session.error : null;
   useEffect(() => {
     if (!transitionError) return;
     showMessage(t(transitionError === "reauth" ? "account.reauth" : "account.switchFailed"), "critical");
     return clearMessages;
   }, [transitionError, t, showMessage, clearMessages]);
   if (databaseBlocked) return <main className="loading-shell"><p role="status">{t("storage.upgradeBlocked")}</p></main>;
-  if (session.restoring) return <main className="loading-shell"><Spinner className="spinner" aria-hidden="true" /><p>{t("lock.restoring")}</p></main>;
 
-  const selection = session.chooser && <AccountChooser
+  const selection = !restoring && chooser && <AccountChooser
     accounts={session.accounts} currentId={session.selectedId} busy={session.busy} error={session.error}
     onChoose={session.choose} onLogin={session.beginLogin} onBack={workspace || locked ? session.cancelChooser : undefined}
   />;
 
   return <>
-    {workspace && <div className="h-full" hidden={session.chooser || session.login}>
+    {loadingMessage && <main className="loading-shell fixed inset-0">
+      <Spinner className="spinner" aria-hidden="true" />
+      <p role="status">{loadingMessage}</p>
+    </main>}
+    {!restoring && workspace && <div className="h-full" hidden={!workspaceVisible}>
       <WorkspaceServicesContext.Provider value={workspace}>
-        <Suspense fallback={<main className="loading-shell"><Spinner className="spinner" aria-hidden="true" /><p>{t("app.loadingNotes")}</p></main>}>
-          <VaultApp key={workspace.id} {...workspace.account} serverSessionVerified={session.online} visible={!session.chooser && !session.login}
+        <Suspense fallback={null}>
+          <VaultApp key={workspace.id} {...workspace.account} serverSessionVerified={session.online} visible={workspaceVisible}
+            onLoadingChange={onWorkspaceLoadingChange}
             onCredentialChange={(credential) => session.updateAccount(credential, true)}
             onDisplayNameChange={(displayName) => session.updateAccount({ displayName })}
             onUsernameChange={(username) => session.updateAccount({ username })}
             onLock={() => void session.close("lock")} onLogout={() => session.close("logout")}
-            renderAccountSwitcher={session.canSwitch && !session.chooser && !session.login ? (avatarUrl) => <SidebarAccountSwitcher
+            renderAccountSwitcher={session.canSwitch && workspaceVisible ? (avatarUrl) => <SidebarAccountSwitcher
               accounts={session.accounts} current={workspace.account} currentAvatarUrl={avatarUrl} busy={session.busy}
               onOpen={session.refreshAccounts} onChoose={session.choose} onLogin={session.beginLogin}
             /> : undefined}
@@ -51,7 +63,7 @@ export default function App() {
       </WorkspaceServicesContext.Provider>
     </div>}
     {selection}
-    {(!workspace || session.login) && !session.chooser && (locked?.credential && !session.login
+    {!restoring && (!workspace || login) && !chooser && (locked?.credential && !login
       ? <LockScreen key={locked.user.id} user={locked.user}
           browserOnline={session.browserOnline} onPin={session.unlock} onPasswordLogin={session.beginLogin}
           onSwitch={session.canSwitch ? session.showChooser : undefined}

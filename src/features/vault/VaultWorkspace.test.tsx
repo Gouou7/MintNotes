@@ -3,6 +3,7 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api";
+import App from "../../App";
 import { I18nProvider } from "../../i18n";
 import { chooseSelect } from "../../components/select.testSupport";
 import { ToastStack } from "../../components/Toast";
@@ -12,9 +13,15 @@ import { DEFAULT_PREFERENCES } from "./useVaultPreferences";
 import { VaultWorkspace } from "./VaultWorkspace";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn(),
-  encryptHistory: vi.fn(), decryptHistory: vi.fn(), encryptMetadata: vi.fn(), decryptMetadata: vi.fn()
+  encryptHistory: vi.fn(), decryptHistory: vi.fn(), encryptMetadata: vi.fn(), decryptMetadata: vi.fn(),
+  session: vi.fn(), workspaceModule: Promise.withResolvers<void>()
 }));
 vi.mock("../../api", async (original) => ({ ...await original<typeof import("../../api")>(), api: mocks.api }));
+vi.mock("../session/useSessionController", () => ({ useSessionController: mocks.session }));
+vi.mock("./VaultApp", async (original) => {
+  await mocks.workspaceModule.promise;
+  return original();
+});
 vi.mock("../../crypto/client", () => ({ cryptoClient: {
   encryptObject: mocks.encrypt, decryptObject: mocks.decrypt,
   encryptHistory: mocks.encryptHistory, decryptHistory: mocks.decryptHistory,
@@ -56,6 +63,7 @@ async function mount(serverSessionVerified = false) {
   await act(async () => root.render(<StrictMode><I18nProvider><ToastStack /><VaultWorkspace
     user={{ id: userId, username: "reader", displayName: "Reader", role: "user" }}
     endpoint={{ id: "endpoint", remembered: true }} credential={null} serverSessionVerified={serverSessionVerified}
+    onLoadingChange={vi.fn()}
     onCredentialChange={vi.fn()} onDisplayNameChange={vi.fn()} onUsernameChange={vi.fn()} onLock={vi.fn()} onLogout={vi.fn()} registerClose={vi.fn()}
   /></I18nProvider></StrictMode>));
   await settle(() => host.querySelector<HTMLTextAreaElement>('[aria-label="test-editor"]')?.value === "First body");
@@ -112,6 +120,44 @@ afterEach(async () => {
 });
 
 describe("vault feature composition", () => {
+  it("keeps the same loading page and spinner through account restoration and local note loading", async () => {
+    const noteDecryption = Promise.withResolvers<void>();
+    mocks.decrypt.mockImplementation(async (_user, _id, _kind, _revision, ciphertext) => {
+      await noteDecryption.promise;
+      return JSON.parse(ciphertext);
+    });
+    mocks.session.mockReturnValue({ restoring: true, workspace: null });
+    const renderApp = () => root.render(<StrictMode><I18nProvider><App /></I18nProvider></StrictMode>);
+
+    await act(async () => renderApp());
+    const page = host.querySelector(".loading-shell");
+    const spinner = page?.querySelector(".spinner");
+    const message = page?.querySelector("p");
+    expect(spinner).toBeInstanceOf(SVGElement);
+    expect(message?.textContent).toBe("Checking sign-in status…");
+
+    mocks.session.mockReturnValue({ restoring: false, online: false, registerClose: vi.fn(), workspace: {
+      id: "startup-workspace", account: {
+        user: { id: userId, username: "reader", displayName: "Reader", role: "user" },
+        endpoint: { id: "endpoint", remembered: true }, credential: null
+      }
+    } });
+    await act(async () => renderApp());
+    expect(host.querySelector(".loading-shell")).toBe(page);
+    expect(page?.querySelector(".spinner")).toBe(spinner);
+    expect(message?.textContent).toBe("Loading local notes…");
+    expect(mocks.decrypt).not.toHaveBeenCalled();
+
+    await act(async () => mocks.workspaceModule.resolve());
+    await settle(() => mocks.decrypt.mock.calls.length > 0);
+    expect(host.querySelector(".loading-shell")).toBe(page);
+    expect(page?.querySelector(".spinner")).toBe(spinner);
+
+    await act(async () => noteDecryption.resolve());
+    await settle(() => host.querySelector<HTMLTextAreaElement>('[aria-label="test-editor"]')?.value === "First body");
+    expect(host.querySelector(".loading-shell")).toBeNull();
+  });
+
   it.each([
     { key: "?", ctrlKey: false, title: "Keyboard shortcuts" },
     { key: "k", ctrlKey: true, title: "Quick switch" }
@@ -338,10 +384,10 @@ describe("vault feature composition", () => {
   });
 });
 
-vi.mock("../session/workspaceServices", async () => {
+vi.mock("../session/workspaceServices", async (original) => {
   const { testWorkspaceServices } = await import("../session/workspaceServices.testSupport");
   const services = testWorkspaceServices();
   services.transport.setSyncLease = vi.fn();
   services.transport.stream = vi.fn(async () => new Response());
-  return { useWorkspaceServices: () => services };
+  return { ...await original<typeof import("../session/workspaceServices")>(), useWorkspaceServices: () => services };
 });

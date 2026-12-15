@@ -3,13 +3,12 @@ import { DialogPresence } from "@/components/ui/dialog-presence";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
 import { Calendar, CheckCircle2, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "../../components/AppIcon";
 import { DialogContainer } from "../../components/AppDialog";
 import { Confirmation } from "../../components/Confirmation";
 import { HistoryPanel } from "../../components/HistoryPanel";
 import { PaneResizer } from "../../components/PaneResizer";
-import { Spinner } from "../../components/ui/spinner";
 import { hasDevicePin } from "../../crypto/deviceUnlock";
 import { MarkdownEditor } from "../../editor/product/MarkdownEditor";
 import { ReadingEditor } from "../../editor/product/ReadingEditor";
@@ -45,6 +44,7 @@ export function VaultWorkspace(props: VaultAppProps) {
     endpoint,
     credential,
     serverSessionVerified,
+    onLoadingChange,
     onCredentialChange,
     onDisplayNameChange,
     onUsernameChange,
@@ -135,9 +135,10 @@ export function VaultWorkspace(props: VaultAppProps) {
     onShowShortcuts: () => setShortcutDialog((current) => current === "help" ? null : "help")
   });
 
-  if (loading && !documents.length) {
-    return <main className="loading-shell"><Spinner className="spinner" aria-hidden="true" /><p>{t("app.loadingNotes")}</p></main>;
-  }
+  const showLoading = loading && !documents.length;
+  useLayoutEffect(() => onLoadingChange(showLoading), [onLoadingChange, showLoading]);
+
+  if (showLoading) return null;
   if (loadFailure) {
     return <main className="loading-shell" role="alert"><p>{loadFailure}</p></main>;
   }

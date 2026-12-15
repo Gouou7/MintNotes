@@ -10,6 +10,7 @@ export interface VaultAppProps {
   credential: DeviceUnlockCredential | null;
   serverSessionVerified: boolean;
   visible?: boolean;
+  onLoadingChange: (loading: boolean) => void;
   onCredentialChange: (credential: DeviceUnlockCredential | null) => void;
   onDisplayNameChange: (displayName: string) => void;
   onUsernameChange: (username: string) => void;
