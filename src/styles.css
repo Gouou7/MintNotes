@@ -993,21 +993,48 @@ body {
 }
 
 /* Shared floating material contract: docs/system-design.md#统一材质与可访问性 */
-.context-menu, .toast-notice[data-sonner-toast][data-styled="true"] {
+.pwa-update-notice {
+  --notice-left: max(16px, var(--safe-area-left));
+  --notice-right: max(16px, var(--safe-area-right));
+  --notice-viewport-gap: max(0px, 100% - var(--workspace-viewport-top, 0px) - var(--workspace-viewport-height, 100%));
+  --glass-opacity: 96%;
+  position: fixed;
+  left: var(--notice-left);
+  bottom: calc(12px + var(--notice-footer-gap, 0px) + var(--workspace-safe-area-bottom, var(--safe-area-bottom)) + var(--notice-viewport-gap));
+  z-index: 30;
+  width: max-content;
+  max-width: calc(100% - var(--notice-left) - var(--notice-right));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--dialog-radius);
+  box-shadow: var(--floating-shadow);
+  color: var(--text-strong);
+  font-size: 14px;
+}
+body:has(.app-shell) .pwa-update-notice { --notice-footer-gap: var(--workspace-header-height); }
+@media (max-width: 720px) {
+  body:has(.app-shell) .pwa-update-notice { --notice-footer-gap: var(--note-status-size); }
+}
+body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .pwa-update-notice { display: none; }
+.context-menu, .toast-notice[data-sonner-toast][data-styled="true"], .pwa-update-notice {
   --glass-surface: var(--surface-raised);
   --muted: var(--glass-muted);
   background: var(--glass-surface);
 }
 .toast-notice[data-sonner-toast][data-styled="true"] { --glass-surface: var(--toast-surface, var(--toast-info-bg)); }
+.pwa-update-notice { --glass-surface: var(--toast-info-bg); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .context-menu, .toast-notice[data-sonner-toast][data-styled="true"] {
+  .context-menu, .toast-notice[data-sonner-toast][data-styled="true"], .pwa-update-notice {
     background: color-mix(in srgb, var(--glass-surface) var(--glass-opacity), transparent);
     -webkit-backdrop-filter: blur(var(--glass-blur));
     backdrop-filter: blur(var(--glass-blur));
   }
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  .context-menu, .toast-notice[data-sonner-toast][data-styled="true"] {
+  .context-menu, .toast-notice[data-sonner-toast][data-styled="true"], .pwa-update-notice {
     background: var(--glass-surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

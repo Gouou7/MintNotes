@@ -226,8 +226,9 @@ const messages = {
     "zh-CN": "更新前，请确认笔记已保存到本地。",
     "zh-TW": "更新前，請確認筆記已儲存至本機。"
   },
-  "pwa.update.title": { en: "Update available", "zh-CN": "有可用更新", "zh-TW": "有可用更新" },
-  "pwa.update.action": { en: "Update now", "zh-CN": "立即更新", "zh-TW": "立即更新" },
+  "pwa.update.title": { en: "New version available", "zh-CN": "发现新版本", "zh-TW": "發現新版本" },
+  "pwa.update.action": { en: "Refresh to update", "zh-CN": "刷新更新", "zh-TW": "重新整理更新" },
+  "pwa.update.failed": { en: "Could not start the update", "zh-CN": "无法开始更新", "zh-TW": "無法開始更新" },
 
   "auth.recovery.title": { en: "Save your recovery key", "zh-CN": "保存恢复密钥", "zh-TW": "儲存復原金鑰" },
   "auth.recovery.description": {
@@ -1108,10 +1109,6 @@ export function translateMessage(locale: SupportedLocale, key: MessageKey, value
   let text: string = messages[key][locale];
   for (const [name, value] of Object.entries(values)) text = text.replaceAll(`{${name}}`, String(value));
   return text;
-}
-
-export function translateCurrent(key: MessageKey, values?: TranslationValues): string {
-  return translateMessage(resolveLocale(getLanguagePreference()), key, values);
 }
 
 const errorMessages: Record<string, MessageKey> = {

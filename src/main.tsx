@@ -1,12 +1,12 @@
-import { StrictMode, useEffect } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
-import { Confirmation, useConfirmation } from "./components/Confirmation";
 import { ToastStack } from "./components/Toast";
 import { createPwaUpdatePrompt, waitForPwaUpdateSurface } from "./features/pwaUpdate";
+import { PwaUpdateNotice } from "./features/PwaUpdateNotice";
 import { applyDocumentTheme } from "./features/theme";
-import { I18nProvider, translateCurrent } from "./i18n";
+import { I18nProvider } from "./i18n";
 import "./styles.css";
 
 const initialTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -37,19 +37,13 @@ const updateServiceWorker = registerSW({
   }
 });
 
-function PwaUpdateConfirmation() {
-  const { request, current } = useConfirmation();
+function PwaUpdatePrompt() {
+  const [available, setAvailable] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const prompt = createPwaUpdatePrompt({
-      message: () => translateCurrent("pwa.update.confirm"),
-      applyUpdate: () => updateServiceWorker(true),
       waitForSurface: () => waitForPwaUpdateSurface(controller.signal),
-      confirmUpdate: (message) => request({
-        title: translateCurrent("pwa.update.title"),
-        action: translateCurrent("pwa.update.action"),
-        message
-      }, controller.signal)
+      showUpdate: () => setAvailable(true)
     });
     const check = () => {
       if (controller.signal.aborted || !updatePending) return;
@@ -62,8 +56,8 @@ function PwaUpdateConfirmation() {
       controller.abort();
       promptForUpdate = undefined;
     };
-  }, [request]);
-  return <Confirmation current={current} />;
+  }, []);
+  return <PwaUpdateNotice available={available} onUpdate={() => updateServiceWorker(true)} />;
 }
 
 createRoot(document.getElementById("root")!).render(
@@ -71,7 +65,7 @@ createRoot(document.getElementById("root")!).render(
     <I18nProvider>
       <ToastStack />
       <App />
-      <PwaUpdateConfirmation />
+      <PwaUpdatePrompt />
     </I18nProvider>
   </StrictMode>
 );

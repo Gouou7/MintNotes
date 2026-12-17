@@ -7,9 +7,7 @@ interface UpdatePromptRecord {
 }
 
 interface UpdatePromptOptions {
-  message: string | (() => string);
-  applyUpdate: () => Promise<void>;
-  confirmUpdate: (message: string) => boolean | Promise<boolean>;
+  showUpdate: () => void;
   waitForSurface?: () => Promise<boolean>;
   fingerprint?: () => Promise<string | null>;
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
@@ -91,34 +89,29 @@ export function waitForPwaUpdateSurface(signal: AbortSignal): Promise<boolean> {
 }
 
 export function createPwaUpdatePrompt({
-  message,
-  applyUpdate,
-  confirmUpdate,
+  showUpdate,
   waitForSurface,
   fingerprint = deployedServiceWorkerFingerprint,
   storage = browserStorage(),
   now = Date.now
 }: UpdatePromptOptions): () => Promise<void> {
   let handling = false;
-  let promptedWithoutRecord = false;
+  let shown = false;
 
   return async () => {
-    if (handling) return;
+    if (handling || shown) return;
     handling = true;
     try {
       const currentFingerprint = await fingerprint();
       const prior = currentFingerprint && storage ? readPromptRecord(storage) : null;
       if (prior && prior.fingerprint === currentFingerprint && now() - prior.promptedAt < UPDATE_PROMPT_COOLDOWN_MS) return;
-      if ((!currentFingerprint || !storage) && promptedWithoutRecord) return;
       if (waitForSurface && !await waitForSurface()) return;
 
       if (currentFingerprint && storage) {
         writePromptRecord(storage, { fingerprint: currentFingerprint, promptedAt: now() });
-      } else {
-        promptedWithoutRecord = true;
       }
-
-      if (await confirmUpdate(typeof message === "function" ? message() : message)) await applyUpdate();
+      shown = true;
+      showUpdate();
     } finally {
       handling = false;
     }
