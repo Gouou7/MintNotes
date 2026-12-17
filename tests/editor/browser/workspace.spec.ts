@@ -391,6 +391,44 @@ test("tree insertion feedback stays centered and accepts a drop between nested s
   }
 });
 
+test("touch scrolling uses the native thumb and keeps the editor mounted", async ({ browser, browserName }) => {
+  test.skip(browserName === "firefox", "Firefox does not support mobile touch emulation");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+  try {
+    const page = await context.newPage();
+    await page.goto("/workspace.html");
+    await page.addStyleTag({ content: ".editor-scroll-content { min-height: 1600px; }" });
+    const viewport = page.locator(".editor-area");
+    const scrollbar = page.locator('.note-pane > [data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
+    await expect(scrollbar).toHaveCSS("display", "none");
+    await expect(viewport).toHaveCSS("scrollbar-width", "auto");
+    await expect(page.locator(".pane-toggle")).toHaveCSS("min-width", "36px");
+
+    const content = await viewport.locator(".live-editor-document").elementHandle();
+    const overflowTop = "--scroll-area-overflow-y-start";
+    const initialOverflow = await viewport.evaluate((element, name) => element.style.getPropertyValue(name), overflowTop);
+    await viewport.evaluate(element => { element.scrollTop = 300; });
+    await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBe(300);
+    await page.locator(".pane-toggle").tap();
+    await expect(page.locator(".tree-main").first()).toHaveCSS("height", "40px");
+    const brand = page.locator(".brand-small");
+    await expect(brand).toHaveAttribute("draggable", "false");
+    await expect.poll(() => brand.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+    await page.locator(".mobile-tree-close").tap();
+    await expect(page.getByRole("dialog", { name: "Directory", exact: true })).toHaveCount(0);
+    expect(await content?.evaluate(element => element.isConnected)).toBe(true);
+    expect(await viewport.evaluate((element, name) => element.style.getPropertyValue(name), overflowTop)).toBe(initialOverflow);
+    await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBe(300);
+
+    await page.setViewportSize({ width: 834, height: 1112 });
+    await expect(page.locator(".tree-pane")).toBeVisible();
+    await expect(viewport).toHaveCSS("scrollbar-width", "auto");
+    expect(await content?.evaluate(element => element.isConnected)).toBe(true);
+  } finally {
+    await context.close();
+  }
+});
+
 test("mobile edge gestures open either sheet and Escape restores keyboard focus", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/workspace.html");

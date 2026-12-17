@@ -126,6 +126,51 @@ describe("VaultTree drag feedback", () => {
 });
 
 describe("VaultTree context menu", () => {
+  it("opens a stationary long press and rejects presses interrupted by movement or scrolling", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onOpen = vi.fn();
+    vi.useFakeTimers();
+
+    try {
+      await act(async () => root.render(<I18nProvider><TreeRowMenu
+        document={note}
+        row={(more) => <div className="tree-row">{more}</div>}
+        onOpen={onOpen}
+        actions={treeMenuActions()}
+      /></I18nProvider>));
+      const row = container.querySelector(".tree-row")!;
+      const touch = (type: string, clientY = 40) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: 20, clientY }] });
+        row.dispatchEvent(event);
+      };
+      await act(async () => {
+        touch("touchstart");
+        touch("touchmove", 49);
+        await vi.advanceTimersByTimeAsync(550);
+        touch("touchend");
+        touch("touchstart");
+        container.dispatchEvent(new Event("scroll"));
+        await vi.advanceTimersByTimeAsync(550);
+        touch("touchend");
+      });
+      expect(onOpen).not.toHaveBeenCalled();
+
+      await act(async () => {
+        touch("touchstart");
+        await vi.advanceTimersByTimeAsync(550);
+        touch("touchend");
+      });
+      expect(onOpen).toHaveBeenCalledOnce();
+      expect(document.querySelector('[data-slot="context-menu-content"]')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
   it("hands focus to the rename input after choosing Rename from the context menu", async () => {
     const container = document.createElement("div");
     const previousFocus = document.createElement("button");

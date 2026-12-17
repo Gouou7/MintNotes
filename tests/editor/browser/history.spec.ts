@@ -95,9 +95,9 @@ test("touch snapshot actions stay visible and usable in a narrow drawer", async 
     await expect(row.locator(".history-protection > svg")).toHaveCSS("opacity", "0");
     await row.locator(".history-actions").tap();
     await expect(page.locator(".history-context-menu")).toBeVisible();
-    await page.locator(".history-context-menu").getByRole("menuitem", { name: "取消保护", exact: true }).tap();
+    await page.locator(".history-context-menu").getByRole("menuitem", { name: "取消保留", exact: true }).tap();
     await expect(row.locator(".history-protection")).toHaveCount(0);
-    await page.getByRole("button", { name: "创建快照", exact: true }).tap();
+    await page.getByRole("button", { name: "保存历史版本", exact: true }).tap();
     await expect(page.locator(".history-row")).toHaveCount(4);
   } finally {
     await context.close();

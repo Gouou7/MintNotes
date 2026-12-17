@@ -12,6 +12,22 @@ import "./styles.css";
 const initialTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 applyDocumentTheme(initialTheme);
 
+function preventDropNavigation(event: DragEvent) {
+  const transfer = event.dataTransfer;
+  if (event.defaultPrevented || !transfer) return;
+  if (!transfer.types.includes("Files")) {
+    if (!transfer.types.includes("text/uri-list")) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || target.matches("input:read-write, textarea:read-write"))) return;
+  }
+  event.preventDefault();
+  if (event.type === "dragover") transfer.dropEffect = "none";
+}
+
+// Bubble after the editor and workspace have had a chance to accept the drop.
+window.addEventListener("dragover", preventDropNavigation);
+window.addEventListener("drop", preventDropNavigation);
+
 let updatePending = false;
 let promptForUpdate: (() => void) | undefined;
 const updateServiceWorker = registerSW({

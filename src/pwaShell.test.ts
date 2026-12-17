@@ -51,7 +51,8 @@ describe("installed PWA shell", () => {
 
   it("keeps resize targets transparent and shows the accent on hover or keyboard focus", () => {
     expect(styles).toMatch(/\.pane-resizer\s*\{[^}]*width: 12px;[^}]*background: transparent;/s);
-    expect(styles).toMatch(/\.pane-resizer:hover::after, \.pane-resizer:focus-visible::after\s*\{\s*background: var\(--accent\);/);
+    expect(styles).toMatch(/\.pane-resizer:focus-visible::after\s*\{\s*background: var\(--accent\);/);
+    expect(styles).toMatch(/@media \(hover: hover\)\s*\{\s*\.pane-resizer:hover::after\s*\{\s*background: var\(--accent\);/);
   });
 
   it("keeps responsive sidebar controls available at their intended breakpoints", () => {

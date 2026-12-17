@@ -1,5 +1,7 @@
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import { useMemo, type ComponentPropsWithRef, type ReactNode } from "react";
+
+const nativeScrollQuery = "(hover: none) and (pointer: coarse)";
 
 type ScrollAreaProps = ComponentPropsWithRef<typeof ScrollAreaPrimitive.Root> & {
   header: ReactNode;
@@ -9,10 +11,15 @@ type ScrollAreaProps = ComponentPropsWithRef<typeof ScrollAreaPrimitive.Root> & 
 };
 
 export function ScrollArea({ header, footer, viewport, contentClassName, children, ...props }: ScrollAreaProps) {
+  const nativeScroll = useMemo(() => window.matchMedia(nativeScrollQuery), []);
   return (
     <ScrollAreaPrimitive.Root data-slot="scroll-area" {...props}>
       {header}
-      <ScrollAreaPrimitive.Viewport data-slot="scroll-area-viewport" {...viewport}>
+      <ScrollAreaPrimitive.Viewport data-slot="scroll-area-viewport" {...viewport} onScroll={(event) => {
+        // The native thumb needs no per-frame layout reads or overflow CSS variable writes.
+        if (nativeScroll.matches) event.preventBaseUIHandler();
+        viewport.onScroll?.(event);
+      }}>
         <ScrollAreaPrimitive.Content className={contentClassName} style={{ minWidth: 0 }}>
           {children}
         </ScrollAreaPrimitive.Content>

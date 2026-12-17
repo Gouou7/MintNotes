@@ -59,7 +59,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
 
   return <Sidebar className="tree-pane">
     <SidebarHeader className="side-header flex-row">
-      <img className="brand-small" src="/icon.svg" alt="" aria-hidden="true" />
+      <img className="brand-small" src="/icon-ui.svg" alt="" aria-hidden="true" draggable={false} />
       <strong>Mint Notes</strong>
       <Button variant="ghost" size="icon" className="tree-pane-collapse" onClick={props.onCollapse} title={t("app.collapseDirectory")} aria-label={t("app.collapseDirectory")}><AppIcon icon={PanelLeftClose} /></Button>
       <Button variant="ghost" size="icon" className="mobile-tree-close" onClick={props.onClose} title={t("app.closeDirectory")} aria-label={t("app.closeDirectory")}><AppIcon icon={PanelLeftClose} /></Button>
@@ -93,7 +93,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     <SidebarFooter className="side-footer flex-row">
       <div className="sidebar-user" title={props.displayName}>
         <Avatar className="sidebar-avatar" aria-hidden="true">
-          {props.avatarUrl && <AvatarImage src={props.avatarUrl} alt="" />}
+          {props.avatarUrl && <AvatarImage src={props.avatarUrl} alt="" draggable={false} />}
           <AvatarFallback>{props.displayName.trim().charAt(0).toLocaleUpperCase() || props.username.charAt(0).toLocaleUpperCase()}</AvatarFallback>
         </Avatar>
         <strong className="sidebar-user-name">{props.displayName}</strong>
