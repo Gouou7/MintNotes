@@ -602,6 +602,30 @@ describe("SettingsPanel", () => {
     expect(container.querySelector("a[href='https://lucide.dev']")).toBeTruthy();
   });
 
+  it("places narrow-screen logout after the About tab and opens confirmation", async () => {
+    const matchMedia = window.matchMedia.bind(window);
+    const viewport = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+      const result = matchMedia(query);
+      if (query === "(max-width: 720px)") Object.defineProperty(result, "matches", { value: true });
+      return result;
+    });
+    try {
+      const onLogout = vi.fn();
+      const container = await renderSettings(admin, vi.fn(), vi.fn(), onLogout);
+      const list = container.querySelector(".settings-navigation [role=tablist]");
+      const logout = button(container, "退出登录");
+      const tabs = Array.from(list?.querySelectorAll("[role=tab]") ?? []);
+      expect(tabs.at(-1)?.textContent).toBe("关于");
+      expect(list?.nextElementSibling).toBe(logout);
+      expect(container.querySelector(".settings-logout-section")).toBeNull();
+      await act(async () => logout.click());
+      expect(onLogout).not.toHaveBeenCalled();
+      expect(container.querySelector(".logout-confirm")).toBeTruthy();
+    } finally {
+      viewport.mockRestore();
+    }
+  });
+
   it("keeps logout in the settings footer across tabs and requires confirmation", async () => {
     const onLogout = vi.fn();
     const container = await renderSettings(admin, vi.fn(), vi.fn(), onLogout);

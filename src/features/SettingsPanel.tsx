@@ -469,6 +469,8 @@ export function SettingsPanel({
 
   const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
   const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
+  const logoutButton = <SettingsButton icon={LogOut} variant="ghost" className="settings-sign-out"
+    onClick={() => setLogoutConfirming(true)}>{t("app.logout")}</SettingsButton>;
 
   return <>
     <Tabs value={tab} onValueChange={(value) => changeTab(value as SettingsTab)} orientation={compactTabs ? "horizontal" : "vertical"} className="settings-layout">
@@ -476,7 +478,7 @@ export function SettingsPanel({
         <SidebarHeader className="p-0">
           <SettingsHeading className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</SettingsHeading>
         </SidebarHeader>
-        <SidebarContent>
+        <SidebarContent className="settings-navigation">
           <TabsList className="settings-tabs" variant="line" aria-label={t("settings.title")}>
             {settingsGroups.map((group) => <div className="settings-tab-group" key={group.label}>
               <span className="settings-tab-group-label" aria-hidden="true">{t(group.label)}</span>
@@ -485,6 +487,7 @@ export function SettingsPanel({
               </TabsTrigger>)}
             </div>)}
           </TabsList>
+          {compactTabs && logoutButton}
         </SidebarContent>
       </Sidebar>
       <ScrollArea className="settings-main"
@@ -698,9 +701,7 @@ export function SettingsPanel({
 
         {adminVisible && <TabsContent value="users" className="admin-settings"><AdminPanel currentUser={user} onNotify={onNotify} /></TabsContent>}
       </ScrollArea>
-      <SidebarFooter className="settings-logout-section flex-row">
-        <SettingsButton icon={LogOut} variant="ghost" className="settings-sign-out" onClick={() => setLogoutConfirming(true)}>{t("app.logout")}</SettingsButton>
-      </SidebarFooter>
+      {!compactTabs && <SidebarFooter className="settings-logout-section flex-row">{logoutButton}</SidebarFooter>}
     </Tabs>
 
     <DialogPresence value={profileDialogOpen}>{() => <AppDialog className="danger-confirm profile-edit-dialog settings-section" title={t("settings.editProfile")} onClose={closeProfileDialog} dismissible={!busy}>

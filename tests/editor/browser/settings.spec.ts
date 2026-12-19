@@ -292,13 +292,16 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
         }))).toBe(true);
         expect(await content.locator("button").evaluateAll(buttons => buttons.every(button => button.closest(".settings-card")))).toBe(true);
         expect(await content.locator(".settings-card h3").evaluateAll(headings => headings.every(heading => heading.closest(".about-overview")))).toBe(true);
-        const logoutButton = page.locator(".settings-logout-section button");
+        const logoutButton = page.locator(".settings-sign-out");
         await expect(logoutButton).toBeVisible();
         const logoutBounds = (await logoutButton.boundingBox())!;
         const modalBounds = (await page.locator(".settings-modal").boundingBox())!;
         const contentBounds = (await content.boundingBox())!;
         if (name === "mobile") {
-          expect(logoutBounds.y).toBeGreaterThanOrEqual(contentBounds.y + contentBounds.height);
+          const about = page.getByRole("tab", { name: "About", exact: true });
+          const aboutBounds = (await about.boundingBox())!;
+          expect(logoutBounds.x).toBeGreaterThanOrEqual(aboutBounds.x + aboutBounds.width);
+          expect(logoutBounds.y).toBeLessThan(contentBounds.y);
         } else {
           expect(logoutBounds.x + logoutBounds.width).toBeLessThanOrEqual(contentBounds.x);
         }
@@ -306,7 +309,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
 
         await expect(nav).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
         if (name === "mobile") {
-          const padding = await page.locator(".settings-tabs").evaluate(element => { const style = getComputedStyle(element); return [style.paddingTop, style.paddingBottom]; });
+          const padding = await page.locator(".settings-navigation").evaluate(element => { const style = getComputedStyle(element); return [style.paddingTop, style.paddingBottom]; });
           expect(padding[0]).toBe(padding[1]);
           expect(parseFloat(padding[0])).toBeGreaterThan(0);
           await expect(page.locator(".settings-sidebar")).toHaveCSS("backdrop-filter", "none");
@@ -411,7 +414,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
             [databaseSection, "top"],
             [databaseSection.locator(".database-supplement > div + div"), "top"],
             [databaseSection.locator(".storage-details"), "top"],
-            [page.locator(name === "mobile" ? ".settings-tabs" : ".settings-sidebar"), name === "mobile" ? "bottom" : "right"],
+            [page.locator(name === "mobile" ? ".settings-navigation" : ".settings-sidebar"), name === "mobile" ? "bottom" : "right"],
           ] as const;
           for (const [element, edge] of dividers) {
             await expect(element).toHaveCSS(`border-${edge}-width`, "1px");
@@ -439,11 +442,11 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
           await content.evaluate(element => { element.scrollTop = 0; });
         }
         await page.screenshot({ path: info.outputPath(`${name}-${theme}-${title.replaceAll(" ", "-")}.png`) });
-        const footerBefore = await page.locator(".settings-logout-section").boundingBox();
+        const logoutBefore = await logoutButton.boundingBox();
         const chrome = await header.boundingBox(), titleBefore = (await header.locator(".settings-page-title").boundingBox())!;
         await content.evaluate(element => { element.scrollTop = element.scrollHeight; });
         expect(await header.boundingBox()).toEqual(chrome);
-        expect(await page.locator(".settings-logout-section").boundingBox()).toEqual(footerBefore);
+        expect(await logoutButton.boundingBox()).toEqual(logoutBefore);
         const scrolled = await content.evaluate(element => element.scrollTop);
         expect((await header.locator(".settings-page-title").boundingBox())!.y).toBeCloseTo(titleBefore.y - scrolled, 0);
         const last = content.locator("button:not(:disabled)").last();
@@ -462,7 +465,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
       if (title === "Administrator settings") await expect(page.locator(".database-storage")).toContainText("Database available");
       expect(await content.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       expect(await content.locator(".settings-card").evaluateAll(cards => cards.every(card => card.scrollWidth <= card.clientWidth + 1))).toBe(true);
-      await expect(page.locator(".settings-logout-section button")).toHaveCSS("font-size", "17px");
+      await expect(page.locator(".settings-sign-out")).toHaveCSS("font-size", "17px");
       await expect.poll(() => content.locator(".settings-action-button").evaluateAll(buttons => buttons.flatMap(button => {
         const { fontSize, fontWeight } = getComputedStyle(button);
         return fontSize === "17px" && fontWeight === "500" ? [] : [button.textContent];

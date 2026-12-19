@@ -1232,17 +1232,54 @@ body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .
   .settings-sidebar { flex: 0 0 auto; min-width: 0; padding: 0; border: 0; position: static; background: transparent; }
   .settings-title { height: var(--settings-header-height); flex-basis: var(--settings-header-height); padding: var(--safe-area-top) 64px 0 max(18px, var(--safe-area-left)); }
   .settings-tabs { flex-direction: row; gap: 6px; height: var(--settings-tabs-height); padding: 6px max(12px, var(--safe-area-right)) 8px max(12px, var(--safe-area-left)); border-bottom: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .settings-tabs::-webkit-scrollbar { display: none; }
+  .settings-navigation {
+    flex: 0 0 var(--settings-tabs-height);
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 7px max(12px, var(--safe-area-right)) 7px max(12px, var(--safe-area-left));
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .settings-navigation > .settings-tabs {
+    flex: 0 0 auto;
+    width: max-content;
+    height: auto;
+    padding: 0;
+    overflow: visible;
+  }
+  .settings-modal .settings-navigation > .settings-sign-out {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+  :is(.settings-tabs, .settings-navigation)::-webkit-scrollbar { display: none; }
   .settings-tab-group { display: contents; }
   .settings-modal .settings-tab-group-label { display: none; }
   .settings-tabs button { min-height: 36px; min-width: max-content; gap: 7px; padding: 6px 12px; white-space: nowrap; }
   .settings-main { --scrollbar-inset-top: 68px; --scrollbar-inset-bottom: 10px; --settings-content-spacing: 16px; flex: 1; min-height: 0; padding-inline: var(--safe-area-left) var(--safe-area-right); }
   .trash-manager-modal > .settings-main { padding-top: var(--safe-area-top); }
-  .settings-layout > .settings-logout-section { flex: 0 0 auto; padding: 8px max(12px, var(--safe-area-right)) calc(10px + var(--safe-area-bottom)) max(12px, var(--safe-area-left)); border: 0; }
   .settings-header { height: auto; flex: 0 0 auto; padding: 10px var(--settings-content-spacing) 6px; }
   .settings-page-title { font-size: 20px; }
   .trash-manager-modal .settings-header { padding-right: max(56px, var(--safe-area-right)); }
   .settings-header > button { position: fixed; z-index: 6; top: calc(10px + var(--safe-area-top)); right: max(14px, var(--safe-area-right)); }
+  .settings-modal.mobile-page {
+    --settings-back-inset: max(12px, var(--safe-area-left));
+    --settings-heading-inset: calc(var(--settings-back-inset) + var(--workspace-button-size) + 10px);
+  }
+  .settings-modal.mobile-page .settings-header > button {
+    left: var(--settings-back-inset);
+    right: auto;
+    margin-left: 0;
+  }
+  .settings-modal.mobile-page .settings-title > svg { display: none; }
+  .settings-modal.mobile-page .settings-title,
+  .trash-manager-modal.mobile-page .settings-header {
+    padding-left: var(--settings-heading-inset);
+    padding-right: max(16px, var(--safe-area-right));
+  }
   .settings-scroll-content { padding: var(--settings-content-spacing); padding-bottom: calc(var(--settings-content-spacing) + var(--safe-area-bottom)); }
   .settings-page { gap: 14px; }
   .settings-card { padding: 16px; border-radius: 12px; }
