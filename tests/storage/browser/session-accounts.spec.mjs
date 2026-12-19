@@ -20,9 +20,9 @@ async function sidebarAction(page, name) {
   const action = page.locator(".side-footer").getByRole("button", { name, exact: true });
   const shell = page.locator(".app-shell");
   await expect(shell).toBeVisible();
-  if (page.viewportSize().width < 700 && !await shell.evaluate((element) => element.classList.contains("tree-open"))) {
-    await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
-    await expect(shell).toHaveClass(/tree-open/);
+  if (page.viewportSize().width <= 720 && await shell.getAttribute("data-mobile-route") === "note") {
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(shell).toHaveAttribute("data-mobile-route", "home");
   }
   await action.click();
 }
@@ -64,7 +64,7 @@ async function setAvatar(page) {
   });
   await expect(profile.getByRole("img", { name: "Current avatar" })).toBeVisible();
   await profile.locator("header").getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await page.getByRole("button", { name: page.viewportSize().width <= 720 ? "Back" : "Close settings", exact: true }).click();
 }
 
 async function setPin(page, pin) {
@@ -76,7 +76,7 @@ async function setPin(page, pin) {
   await pinDialog.locator("input[minlength='4']").fill(pin);
   await pinDialog.getByRole("button", { name: "Set PIN", exact: true }).click();
   await expect(pinDialog).toBeHidden();
-  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await page.getByRole("button", { name: page.viewportSize().width <= 720 ? "Back" : "Close settings", exact: true }).click();
 }
 
 test("switches remembered accounts across windows and requires the target PIN offline", async ({ page, browser, context }, info) => {
@@ -186,7 +186,7 @@ test("switches remembered accounts across windows and requires the target PIN of
   await page.bringToFront();
   await context.setOffline(true);
   if (!await page.getByRole("button", { name: "New note", exact: true }).isVisible()) {
-    await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
   }
   await page.getByRole("button", { name: "New note", exact: true }).click();
   const title = "Offline switch draft";
@@ -213,10 +213,10 @@ test("switches remembered accounts across windows and requires the target PIN of
   await expect(page.locator(".sidebar-user-name")).toHaveText("Beta");
   await context.setOffline(false);
   await page.bringToFront();
-  await expect(page.locator(".status-synced")).toBeVisible();
+  await expect(page.locator(".status-synced")).toHaveCount(1);
   await page.reload();
   await expect(page.locator(".sidebar-user-name")).toHaveText("Beta");
-  await expect(page.locator(".status-synced")).toBeVisible();
+  await expect(page.locator(".status-synced")).toHaveCount(1);
   const cold = await context.newPage();
   await cold.goto("/");
   await expect(cold.locator(".lock-card h1")).toHaveText("Beta");
@@ -228,16 +228,15 @@ test("switches remembered accounts across windows and requires the target PIN of
   await page.getByRole("button", { name: /Alpha/ }).click();
   await expect(page.locator(".sidebar-user-name")).toHaveText("Alpha");
   const note = page.getByRole("button", { name: title, exact: true });
-  if (page.viewportSize().width < 700
-    && !await page.locator(".app-shell").evaluate((element) => element.classList.contains("tree-open"))) {
-    await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+  if (page.viewportSize().width <= 720 && await page.locator(".app-shell").getAttribute("data-mobile-route") === "note") {
+    await page.getByRole("button", { name: "Back", exact: true }).click();
   }
   await note.click();
   if (!await page.locator(".editor-area textarea").isVisible()) {
     await page.getByRole("button", { name: "Source", exact: true }).click();
   }
   await expect(page.locator(".editor-area textarea")).toHaveValue("Alpha pending offline edit");
-  await expect(page.locator(".status-synced")).toBeVisible();
+  await expect(page.locator(".status-synced")).toHaveCount(1);
   const alphaPin = "457803";
   await setPin(page, alphaPin);
   await sidebarAction(page, "Lock");

@@ -36,7 +36,7 @@ interface WorkspaceSidebarProps {
   onLocate: () => void;
   onCollapseAll: () => void;
   onCollapse: () => void;
-  onClose: () => void;
+  mobilePosition?: "front" | "previous";
   pinned: ReactNode;
   children: ReactNode;
   displayName: string;
@@ -57,12 +57,13 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     { value: "manual", label: t("app.sortManual") }
   ] as const;
 
-  return <Sidebar className="tree-pane">
+  return <Sidebar className={props.mobilePosition ? "tree-pane mobile-page" : "tree-pane"}
+    data-mobile-page={props.mobilePosition ? "home" : undefined} data-position={props.mobilePosition}
+    inert={props.mobilePosition === "previous"} aria-hidden={props.mobilePosition === "previous" || undefined}>
     <SidebarHeader className="side-header flex-row">
       <img className="brand-small" src="/icon-ui.svg" alt="" aria-hidden="true" draggable={false} />
       <strong>Mint Notes</strong>
       <Button variant="ghost" size="icon" className="tree-pane-collapse" onClick={props.onCollapse} title={t("app.collapseDirectory")} aria-label={t("app.collapseDirectory")}><AppIcon icon={PanelLeftClose} /></Button>
-      <Button variant="ghost" size="icon" className="mobile-tree-close" onClick={props.onClose} title={t("app.closeDirectory")} aria-label={t("app.closeDirectory")}><AppIcon icon={PanelLeftClose} /></Button>
     </SidebarHeader>
     <InputGroup className="search-box">
       <InputGroupAddon><AppIcon icon={Search} /></InputGroupAddon>

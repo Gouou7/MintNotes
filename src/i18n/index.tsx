@@ -748,6 +748,7 @@ const messages = {
   "app.noteLockedBadge": { en: "Protected note", "zh-CN": "已保护笔记", "zh-TW": "已保護筆記" },
   "app.logout": { en: "Sign out", "zh-CN": "退出登录", "zh-TW": "登出" },
   "app.resizeLeft": { en: "Resize left sidebar", "zh-CN": "调整左侧栏宽度", "zh-TW": "調整左側欄寬度" },
+  "app.back": { en: "Back", "zh-CN": "返回", "zh-TW": "返回" },
   "app.openLeft": { en: "Open left sidebar", "zh-CN": "打开左侧栏", "zh-TW": "開啟左側欄" },
   "app.noteTitle": { en: "Note title", "zh-CN": "笔记标题", "zh-TW": "筆記標題" },
   "app.selectNote": { en: "Select a note", "zh-CN": "选择一篇笔记", "zh-TW": "選擇一篇筆記" },

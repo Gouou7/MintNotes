@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ChangeEvent, FocusEvent, KeyboardEvent, RefObject } from "react";
 import {
+  ArrowLeft,
   CodeXml,
   FileText,
   ImagePlus,
@@ -29,6 +30,7 @@ interface NoteToolbarProps {
   sourceMode: boolean;
   readOnly: boolean;
   onOpenLeft: () => void;
+  mobileBack?: boolean;
   onTitleChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onTitleBlur: (event: FocusEvent<HTMLInputElement>) => void;
   onTitleKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -49,6 +51,7 @@ export function NoteToolbar({
   sourceMode,
   readOnly,
   onOpenLeft,
+  mobileBack,
   onTitleChange,
   onTitleBlur,
   onTitleKeyDown,
@@ -62,8 +65,9 @@ export function NoteToolbar({
   const modeDisabled = !active || historyPreview;
   const noteActionDisabled = !active || historyPreview;
 
+  const leftLabel = t(mobileBack ? "app.back" : "app.openLeft");
   return <header className="note-toolbar">
-    <Button variant="ghost" size="icon" className="pane-toggle" onClick={onOpenLeft} title={t("app.openLeft")} aria-label={t("app.openLeft")}><AppIcon icon={PanelLeftOpen} /></Button>
+    <Button variant="ghost" size="icon" className="pane-toggle" onClick={onOpenLeft} title={leftLabel} aria-label={leftLabel}><AppIcon icon={mobileBack ? ArrowLeft : PanelLeftOpen} /></Button>
     {active
       ? <Input
           ref={titleInput}

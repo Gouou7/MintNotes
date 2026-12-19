@@ -20,6 +20,8 @@ import { formatNoteTime } from "../noteTime";
 import { SettingsPanelDialog, useSettingsPanelPreload } from "../SettingsPanelDialog";
 import { useMediaQuery } from "../useMediaQuery";
 import { focusEditorFromTitle } from "./editorFocus";
+import { MobileNotePreview } from "./MobileNotePreview";
+import { useMobilePagePresence, useMobileWorkspace, type MobileWorkspaceEvents } from "./useMobileWorkspace";
 import { NotePaneLayout } from "./NotePaneLayout";
 import { EmptyEditor, NoteToolbar } from "./NoteToolbar";
 import { ShortcutsHelpDialog } from "../WorkspaceShortcutList";
@@ -60,7 +62,12 @@ export function VaultWorkspace(props: VaultAppProps) {
   const { t } = useI18n();
   const [shortcutDialog, setShortcutDialog] = useState<"switcher" | "help" | null>(null);
 
-  const controllers = useWorkspaceControllers(props);
+  const mobileEvents = useRef<MobileWorkspaceEvents>(null);
+  const controllers = useWorkspaceControllers(props, {
+    onNoteOpened: (id, linked) => mobileEvents.current?.onNoteOpened(id, linked),
+    beforeWikiLink: () => mobileEvents.current?.beforeWikiLink(),
+    onCloseOutline: () => mobileEvents.current?.onCloseOutline()
+  });
   const {
     confirmation,
     displayName,
@@ -73,10 +80,9 @@ export function VaultWorkspace(props: VaultAppProps) {
     search,
     setSearch,
     setExpanded,
-    treeOpen,
-    setTreeOpen,
-    outlineOpen,
+    outlineOpen: desktopOutlineOpen,
     setOutlineOpen,
+    closeOutline,
     settingsOpen,
     settingsInitialTab,
     openSettings,
@@ -121,12 +127,40 @@ export function VaultWorkspace(props: VaultAppProps) {
   const waitingForNote = Boolean(selectedNote?.bodyPending && bodies.online && !bodies.activeFailed);
   useSettingsPanelPreload(visible && !closingWorkspace && !loading && !loadFailure && !waitingForNote);
 
+  const showLoading = loading && !documents.length;
+  const mobile = useMobileWorkspace(shell, compactTree && visible && !closingWorkspace && !showLoading && !loadFailure, controllers, mobileEvents);
+  const mobilePage = mobile.page.kind;
+  const outlineOpen = compactTree ? mobilePage === "outline" : desktopOutlineOpen;
+  const mobileSettings = compactTree && mobile.hasSettings;
+  const mobileTrash = compactTree && mobilePage === "trash";
+  const keepMobileSettings = useMobilePagePresence(mobileSettings);
+  const keepMobileTrash = useMobilePagePresence(mobileTrash);
+  const focusHomeSearch = useRef(false);
+  useLayoutEffect(() => {
+    if (!compactTree || mobilePage !== "home" || !focusHomeSearch.current) return;
+    focusHomeSearch.current = false;
+    searchInput.current?.focus();
+  }, [compactTree, mobilePage, searchInput]);
+  const openWorkspaceSettings = (tab: "general" | "trash") => {
+    if (!compactTree) openSettings(tab);
+    else if (tab === "trash") mobile.open({ kind: "trash" });
+    else mobile.open({ kind: "settings" });
+  };
+  const openOutline = () => {
+    if (compactTree) mobile.open({ kind: "outline" });
+    else if (compactRight) setOutlineOpen(true);
+    else setPreferences({ ...preferences, outlineCollapsed: false });
+  };
+
   useWorkspaceShortcuts({
-    enabled: visible && !closingWorkspace && !settingsOpen && !confirmation.current,
+    enabled: visible && !closingWorkspace && !settingsOpen && !mobileSettings && !mobileTrash && !confirmation.current,
     onQuickSwitch: () => setShortcutDialog((current) => current === "switcher" ? null : "switcher"),
     onFocusSearch: () => {
-      if (compactTree) setTreeOpen(true);
-      else if (preferences.treeCollapsed) setPreferences({ ...preferences, treeCollapsed: false });
+      if (compactTree && mobilePage !== "home") {
+        focusHomeSearch.current = mobile.goHome();
+        return;
+      }
+      if (!compactTree && preferences.treeCollapsed) setPreferences({ ...preferences, treeCollapsed: false });
       window.requestAnimationFrame(() => searchInput.current?.focus());
     },
     onCreateNote: () => { void documentsController.createNewDocument("note", null); },
@@ -135,7 +169,6 @@ export function VaultWorkspace(props: VaultAppProps) {
     onShowShortcuts: () => setShortcutDialog((current) => current === "help" ? null : "help")
   });
 
-  const showLoading = loading && !documents.length;
   useLayoutEffect(() => onLoadingChange(showLoading), [onLoadingChange, showLoading]);
 
   if (showLoading) return null;
@@ -163,14 +196,18 @@ export function VaultWorkspace(props: VaultAppProps) {
     "--font-adjust": `${preferences.fontSize - DEFAULT_FONT_SIZE}px`
   } as CSSProperties;
 
-  const inTreeDrawer = compactTree && treeOpen;
   const inRightDrawer = compactRight && outlineOpen;
   const confirmDialog = visible && <Confirmation current={confirmation.current} />;
   const settingsEntry = settingsOpen ? settingsInitialTab ?? "general" : null;
-  const settingsDialog = visible && !closingWorkspace && (
-      <DialogPresence value={settingsEntry}>{(initialTab) => <SettingsPanelDialog
+  const renderSettings = (
+    initialTab: NonNullable<typeof settingsEntry>,
+    pagePosition?: "front" | "previous" | "offscreen"
+  ) => <SettingsPanelDialog
         initialTab={initialTab}
-        confirmationDialog={settingsOpen ? confirmDialog : null}
+        confirmationDialog={(pagePosition ? pagePosition === "front" : settingsOpen) ? confirmDialog : null}
+        pagePosition={pagePosition}
+        onPageDismissibleChange={pagePosition && initialTab !== "trash" ? mobile.setSettingsDismissible : undefined}
+        onOpenTrashPage={pagePosition ? () => mobile.open({ kind: "trash" }) : undefined}
         storageStatus={storageStatus}
         user={{ ...user, displayName }}
         noteBodies={{
@@ -184,7 +221,7 @@ export function VaultWorkspace(props: VaultAppProps) {
         onCredentialChange={onCredentialChange}
         preferences={preferences}
         onPreferences={setPreferences}
-        onClose={closeSettings}
+        onClose={pagePosition ? mobile.back : closeSettings}
         onLogout={onLogout}
         onImport={importExport.handleImport}
         onExport={() => importExport.exportRoot(null)}
@@ -202,8 +239,7 @@ export function VaultWorkspace(props: VaultAppProps) {
         onRefreshHistorySettings={history.refreshHistorySettings}
         onClearHistory={historyActions.clearAllHistory}
         onNotify={showMessage}
-      />}</DialogPresence>
-  );
+      />;
 
   const activeHistoryPreview = history.historyPreview;
   const pendingSyncTotal = storageStatus.local.objects + storageStatus.local.attachments + storageStatus.local.history;
@@ -213,7 +249,8 @@ export function VaultWorkspace(props: VaultAppProps) {
       <div
         ref={shell}
         inert={closingWorkspace}
-        className={`app-shell ${treeOpen ? "tree-open" : ""} ${outlineOpen ? "outline-open" : ""} ${settingsOpen ? "settings-open" : ""} ${preferences.treeCollapsed ? "tree-collapsed" : ""} ${preferences.outlineCollapsed ? "outline-collapsed" : ""}`}
+        data-mobile-route={compactTree ? mobilePage : undefined}
+        className={`app-shell ${outlineOpen ? "outline-open" : ""} ${settingsOpen ? "settings-open" : ""} ${preferences.treeCollapsed ? "tree-collapsed" : ""} ${preferences.outlineCollapsed ? "outline-collapsed" : ""}`}
         style={layoutStyle}
       >
         <input
@@ -229,99 +266,99 @@ export function VaultWorkspace(props: VaultAppProps) {
           }}
         />
 
-        <WorkspaceDrawer compact={compactTree} open={visible && !closingWorkspace && treeOpen} side="left" title={t("app.openLeft")} container={shell} onClose={() => setTreeOpen(false)}>
-          <WorkspaceSidebar
-            searchInput={searchInput}
-            search={search}
-            searchMatchCount={search.trim() ? derived.searchMatchCount : undefined}
-            onSearchChange={setSearch}
-            onCreate={(kind) => { void documentsController.createNewDocument(kind, null); }}
-            sortMode={preferences.sortMode}
-            onSortChange={(sortMode) => setPreferences({ ...preferences, sortMode })}
-            canLocate={Boolean(activeDocument)}
-            onLocate={tree.revealActiveDocument}
-            onCollapseAll={() => setExpanded(new Set())}
-            onCollapse={() => setPreferences({ ...preferences, treeCollapsed: true })}
-            onClose={() => setTreeOpen(false)}
-            displayName={displayName}
-            username={user.username}
-            avatarUrl={avatarUrl}
-            onLock={hasDevicePin(credential) ? onLock : undefined}
-            accountSwitcher={hasDevicePin(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
-            onSettings={() => openSettings("general")}
-            onOpenTrash={() => openSettings("trash")}
-            pinned={derived.pinned.length > 0 && <div className="pinned-section" role="tree" aria-label={t("app.pinned")}>
-              <div className="tree-section-label"><AppIcon icon={Pin} size={8} />{t("app.pinned")}</div>
-              {derived.pinned.map((entry) => <TreeRowMenu key={`pinned-${entry.objectId}`} document={entry} actions={menuActions} onOpen={() => tree.openTreeContext(entry)} row={<div className={`tree-row pinned-row ${entry.objectId === activeId ? "active" : ""} ${selectedIds.has(entry.objectId) ? "selected" : ""}`} role="treeitem" aria-selected={selectedIds.has(entry.objectId)}>
-                <Button variant="ghost" className="tree-main" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onClick={(event) => tree.selectPinnedEntry(entry, event)} title={entry.kind === "folder" ? t("app.folderToggleHint") : undefined}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{syncStatus.failedLocalObjectIds.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>
-              </div>} />)}
-            </div>}
+        <WorkspaceSidebar
+          mobilePosition={compactTree ? mobilePage === "home" ? "front" : "previous" : undefined}
+          searchInput={searchInput}
+          search={search}
+          searchMatchCount={search.trim() ? derived.searchMatchCount : undefined}
+          onSearchChange={setSearch}
+          onCreate={(kind) => { void documentsController.createNewDocument(kind, null); }}
+          sortMode={preferences.sortMode}
+          onSortChange={(sortMode) => setPreferences({ ...preferences, sortMode })}
+          canLocate={Boolean(activeDocument)}
+          onLocate={tree.revealActiveDocument}
+          onCollapseAll={() => setExpanded(new Set())}
+          onCollapse={() => setPreferences({ ...preferences, treeCollapsed: true })}
+          displayName={displayName}
+          username={user.username}
+          avatarUrl={avatarUrl}
+          onLock={hasDevicePin(credential) ? onLock : undefined}
+          accountSwitcher={hasDevicePin(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
+          onSettings={() => openWorkspaceSettings("general")}
+          onOpenTrash={() => openWorkspaceSettings("trash")}
+          pinned={derived.pinned.length > 0 && <div className="pinned-section" role="tree" aria-label={t("app.pinned")}>
+            <div className="tree-section-label"><AppIcon icon={Pin} size={8} />{t("app.pinned")}</div>
+            {derived.pinned.map((entry) => <TreeRowMenu key={`pinned-${entry.objectId}`} document={entry} actions={menuActions} onOpen={() => tree.openTreeContext(entry)} row={<div className={`tree-row pinned-row ${entry.objectId === activeId ? "active" : ""} ${selectedIds.has(entry.objectId) ? "selected" : ""}`} role="treeitem" aria-selected={selectedIds.has(entry.objectId)}>
+              <Button variant="ghost" className="tree-main" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onClick={(event) => tree.selectPinnedEntry(entry, event)} title={entry.kind === "folder" ? t("app.folderToggleHint") : undefined}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{syncStatus.failedLocalObjectIds.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>
+            </div>} />)}
+          </div>}
+        >
+          <SidebarContent
+            ref={tree.documentTree}
+            className="document-tree block"
+            role="tree"
+            aria-multiselectable="true"
+            {...tree.treeDropHandlers}
+            onKeyDown={(event) => handleTreeKeyDown(event, {
+              visibleTree: derived.visibleTree,
+              selectedIds,
+              expanded: derived.effectiveExpanded,
+              renamingDocumentId: tree.renamingDocumentId,
+              treeContainer: tree.documentTree.current,
+              onSelectSingle: (entry) => {
+                setSelectedIds(new Set([entry.objectId]));
+                selectionAnchor.current = entry.objectId;
+              },
+              onOpenNote: (id) => { void tree.selectDocument(id); },
+              onSetExpanded: (folderId, open) => {
+                setExpanded((current) => {
+                  const next = new Set(current);
+                  if (open) next.add(folderId); else next.delete(folderId);
+                  return next;
+                });
+              },
+              onRename: documentsController.renameDocument,
+              onDelete: (ids) => { void trash.setDeletedMany(ids, true); }
+            })}
+            onClick={(event) => { if (event.target === event.currentTarget) { setSelectedIds(new Set()); selectionAnchor.current = null; } }}
           >
-            <SidebarContent
-              ref={tree.documentTree}
-              className="document-tree block"
-              role="tree"
-              aria-multiselectable="true"
-              {...tree.treeDropHandlers}
-              onKeyDown={(event) => handleTreeKeyDown(event, {
-                visibleTree: derived.visibleTree,
-                selectedIds,
-                expanded: derived.effectiveExpanded,
-                renamingDocumentId: tree.renamingDocumentId,
-                treeContainer: tree.documentTree.current,
-                onSelectSingle: (entry) => {
-                  setSelectedIds(new Set([entry.objectId]));
-                  selectionAnchor.current = entry.objectId;
-                },
-                onOpenNote: (id) => { void tree.selectDocument(id); },
-                onSetExpanded: (folderId, open) => {
-                  setExpanded((current) => {
-                    const next = new Set(current);
-                    if (open) next.add(folderId); else next.delete(folderId);
-                    return next;
-                  });
-                },
-                onRename: documentsController.renameDocument,
-                onDelete: (ids) => { void trash.setDeletedMany(ids, true); }
-              })}
-              onClick={(event) => { if (event.target === event.currentTarget) { setSelectedIds(new Set()); selectionAnchor.current = null; } }}
-            >
-              <TreeLevel
-                menuActions={menuActions}
-                childrenByParent={derived.treeChildren}
-                parentId={null}
-                activeId={activeId}
-                selectedIds={selectedIds}
-                expanded={derived.effectiveExpanded}
-                failedLocalObjectIds={syncStatus.failedLocalObjectIds}
-                draggingIds={tree.treeDraggingIds}
-                dropTarget={tree.treeDropTarget}
-                renamingDocumentId={tree.renamingDocumentId}
-                onDropTarget={tree.updateTreeDropTarget}
-                onSelect={tree.selectTreeEntry}
-                onContext={tree.openTreeContext}
-                onDragSelection={tree.beginTreeDrag}
-                onDragFinish={tree.finishTreeDrag}
-                onMove={documentsController.moveDocuments}
-                onRenameCommit={documentsController.commitTreeRename}
-                onRenameCancel={() => tree.setRenamingDocumentId(null)}
-              />
-              {!derived.searched.length && <p className="empty-tree">{t("app.noMatches")}</p>}
-            </SidebarContent>
-            {search.trim() && (bodies.searching || documents.some((entry) => !entry.deleted && entry.bodyPending)) && <div className="px-2 pb-2 text-sm text-muted-foreground">
-              <p>{t("storage.searchCoverage")}</p>
-              <Button variant="ghost" size="sm" disabled={!bodies.online && !bodies.searching}
-                onClick={() => void bodies.searchAll().catch(() => showMessage(t("storage.searchBodiesFailed"), "warning"))}>
-                {t(bodies.searching ? "storage.cancelBodySearch" : "storage.searchAllBodies")}
-              </Button>
-            </div>}
-          </WorkspaceSidebar>
-          {inTreeDrawer && (settingsDialog || confirmDialog)}
-        </WorkspaceDrawer>
+            <TreeLevel
+              menuActions={menuActions}
+              childrenByParent={derived.treeChildren}
+              parentId={null}
+              activeId={activeId}
+              selectedIds={selectedIds}
+              expanded={derived.effectiveExpanded}
+              failedLocalObjectIds={syncStatus.failedLocalObjectIds}
+              draggingIds={tree.treeDraggingIds}
+              dropTarget={tree.treeDropTarget}
+              renamingDocumentId={tree.renamingDocumentId}
+              onDropTarget={tree.updateTreeDropTarget}
+              onSelect={tree.selectTreeEntry}
+              onContext={tree.openTreeContext}
+              onDragSelection={tree.beginTreeDrag}
+              onDragFinish={tree.finishTreeDrag}
+              onMove={documentsController.moveDocuments}
+              onRenameCommit={documentsController.commitTreeRename}
+              onRenameCancel={() => tree.setRenamingDocumentId(null)}
+            />
+            {!derived.searched.length && <p className="empty-tree">{t("app.noMatches")}</p>}
+          </SidebarContent>
+          {search.trim() && (bodies.searching || documents.some((entry) => !entry.deleted && entry.bodyPending)) && <div className="px-2 pb-2 text-sm text-muted-foreground">
+            <p>{t("storage.searchCoverage")}</p>
+            <Button variant="ghost" size="sm" disabled={!bodies.online && !bodies.searching}
+              onClick={() => void bodies.searchAll().catch(() => showMessage(t("storage.searchBodiesFailed"), "warning"))}>
+              {t(bodies.searching ? "storage.cancelBodySearch" : "storage.searchAllBodies")}
+            </Button>
+          </div>}
+        </WorkspaceSidebar>
 
         <PaneResizer label={t("app.resizeLeft")} side="left" value={preferences.treeWidth} min={TREE_WIDTH_MIN} max={TREE_WIDTH_MAX} onResize={(treeWidth) => setPreferences((current) => ({ ...current, treeWidth }))} />
 
+        {compactTree && mobile.previousNote && !mobile.previousNote.deleted && <MobileNotePreview
+          note={mobile.previousNote} position={mobile.previousPosition} wrapCodeBlocks={preferences.wrapCodeBlocks} />}
         <NotePaneLayout
+          mobilePosition={compactTree ? mobilePage === "note" || mobilePage === "outline" ? "front" : "offscreen" : undefined}
           editorArea={documentNavigation.editorArea}
           toolbar={<>
             <NoteToolbar
@@ -333,7 +370,8 @@ export function VaultWorkspace(props: VaultAppProps) {
               historyPreview={Boolean(history.historyPreview)}
               sourceMode={editorMode.sourceMode}
               readOnly={Boolean(selectedNote?.bodyPending) || editorMode.readOnly}
-              onOpenLeft={() => compactTree ? setTreeOpen(true) : setPreferences({ ...preferences, treeCollapsed: false })}
+              mobileBack={compactTree}
+              onOpenLeft={() => compactTree ? mobile.back() : setPreferences({ ...preferences, treeCollapsed: false })}
               onTitleChange={(event) => setTitleDraft(event.target.value)}
               onTitleBlur={(event) => {
                 if (history.historyPreview || editorMode.readOnly) return;
@@ -348,7 +386,7 @@ export function VaultWorkspace(props: VaultAppProps) {
               onToggleReadOnly={editorMode.toggleReadOnly}
               onToggleLock={() => void documentsController.toggleActiveNoteLock()}
               onAddImage={() => attachmentInput.current?.click()}
-              onOpenRight={() => compactRight ? setOutlineOpen(true) : setPreferences({ ...preferences, outlineCollapsed: false })}
+              onOpenRight={openOutline}
             />
             <input ref={attachmentInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" hidden onChange={(event) => {
               const file = event.target.files?.[0];
@@ -425,13 +463,13 @@ export function VaultWorkspace(props: VaultAppProps) {
 
         <PaneResizer label={t("app.resizeRight")} side="right" value={preferences.outlineWidth} min={OUTLINE_WIDTH_MIN} max={OUTLINE_WIDTH_MAX} onResize={(outlineWidth) => setPreferences((current) => ({ ...current, outlineWidth }))} />
 
-        <WorkspaceDrawer compact={compactRight} open={visible && !closingWorkspace && outlineOpen} side="right" title={t("app.rightPanel")} container={shell} onClose={() => setOutlineOpen(false)}>
+        <WorkspaceDrawer compact={compactRight} open={visible && !closingWorkspace && outlineOpen} side="right" title={t("app.rightPanel")} container={shell} onClose={closeOutline}>
           <Sidebar className="outline-pane" aria-label={t("app.rightPanel")}>
             <WorkspacePanelHeader
               tab={preferences.rightPanelTab}
               onTabChange={(rightPanelTab) => setPreferences({ ...preferences, rightPanelTab })}
               onCollapse={() => setPreferences({ ...preferences, outlineCollapsed: true })}
-              onClose={() => setOutlineOpen(false)}
+              onClose={closeOutline}
             >
               {preferences.rightPanelTab === "outline"
                 ? <WorkspaceOutline key={history.historyPreview?.item.historyId ?? activeDocument?.objectId ?? ""} items={derived.outline} editorArea={documentNavigation.editorArea}
@@ -470,8 +508,11 @@ export function VaultWorkspace(props: VaultAppProps) {
             <ImportResultPanel result={result} onClose={importExport.dismiss} />
           }</DialogPresence>
         </>}
-        {!inTreeDrawer && settingsDialog}
-        {!inTreeDrawer && !inRightDrawer && !settingsOpen && confirmDialog}
+        {visible && !closingWorkspace && (compactTree ? <>
+          {keepMobileSettings && renderSettings("general", mobileSettings ? mobileTrash ? "previous" : "front" : "offscreen")}
+          {keepMobileTrash && renderSettings("trash", mobileTrash ? "front" : "offscreen")}
+        </> : <DialogPresence value={settingsEntry}>{(initialTab) => renderSettings(initialTab)}</DialogPresence>)}
+        {!inRightDrawer && !settingsOpen && !mobileSettings && !mobileTrash && confirmDialog}
       </div>
     </WorkspaceControllersProvider>
   );

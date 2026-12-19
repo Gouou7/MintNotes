@@ -43,7 +43,7 @@ interface Options {
   applyDeferredActiveRemote: (objectId: string) => void;
   pendingTitleFocus: RefObject<string | null>;
   setEditorSessionId: Dispatch<SetStateAction<number>>;
-  setTreeOpen: Dispatch<SetStateAction<boolean>>;
+  onNoteOpened?: (id: string) => void;
   requestPush: (kind?: "editor" | "structural") => void;
   nameReservations: RefObject<NameReservations>;
   userId: string;
@@ -76,7 +76,7 @@ export function useVaultDocuments(options: Options) {
     applyDeferredActiveRemote,
     pendingTitleFocus,
     setEditorSessionId,
-    setTreeOpen,
+    onNoteOpened,
     requestPush,
     nameReservations,
     userId,
@@ -140,7 +140,7 @@ export function useVaultDocuments(options: Options) {
       if (options.focusName) pendingTitleFocus.current = document.objectId;
       activateDocument(document.objectId);
       setEditorSessionId((current) => current + 1);
-      if (options.focusName) setTreeOpen(false);
+      onNoteOpened?.(document.objectId);
     }
     requestPush("structural");
     return document.objectId;
@@ -285,6 +285,7 @@ export function useVaultDocuments(options: Options) {
     const previousActiveId = activeIdRef.current;
     if (previousActiveId && previousActiveId !== persisted.objectId) applyDeferredActiveRemote(previousActiveId);
     activateDocument(persisted.objectId);
+    onNoteOpened?.(persisted.objectId);
     setEditorSessionId((current) => current + 1);
     requestPush("structural");
     return persisted.objectId;

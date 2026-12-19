@@ -40,7 +40,7 @@ interface Options {
   t: Translate;
   requestPush: (kind?: "editor" | "structural") => void;
   showMessage: ReturnType<typeof useToastNotifications>["showMessage"];
-  setOutlineOpen: Dispatch<SetStateAction<boolean>>;
+  closeOutline: () => void;
   flushDocument: (objectId: string) => Promise<void>;
   activeDocument: OpenDocument | null;
   preferences: UiPreferences;
@@ -59,7 +59,7 @@ export function useVaultHistory(options: Options) {
     t,
     requestPush,
     showMessage,
-    setOutlineOpen,
+    closeOutline,
     flushDocument,
     activeDocument,
     preferences
@@ -331,7 +331,7 @@ export function useVaultHistory(options: Options) {
       );
       if (payload.schemaVersion !== 1) throw new UserFacingError("history.unsupported");
       setHistoryPreview({ item, payload });
-      setOutlineOpen(false);
+      closeOutline();
     } catch (error) {
       showMessage(translateError(error, t, "notice.historyDecryptFailed"), "critical");
     }

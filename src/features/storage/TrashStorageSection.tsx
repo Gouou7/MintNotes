@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import { SettingsSection } from "../../components/SettingsSection";
-import { DialogCloseButton, DialogTitle } from "@/components/ui/dialog";
+import { SettingsBackButton, SettingsHeading } from "../SettingsPage";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SettingsDialog } from "../SettingsDialog";
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -103,10 +103,10 @@ export function TrashManagerContent({ trashItems, purging, onRestoreTrash, onPur
     <ScrollArea className="settings-main"
       header={<header className="settings-header">
         <div className="settings-page-heading">
-          <DialogTitle render={<h2 />} className="settings-page-title">{t("settings.trash")}</DialogTitle>
+          <SettingsHeading render={<h2 />} className="settings-page-title">{t("settings.trash")}</SettingsHeading>
           <p className="settings-page-description">{t("settings.trashManagerDescription")}</p>
         </div>
-        <DialogCloseButton label={t("common.close")} />
+        <SettingsBackButton label={t("common.close")} />
       </header>}
       viewport={{ className: "settings-content" }} contentClassName="settings-scroll-content">
       <SettingsSection title={t("settings.deletedItems")} className="trash-settings"

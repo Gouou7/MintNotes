@@ -4,12 +4,12 @@ async function source(page, title) {
   await page.bringToFront();
   const item = page.getByRole("button", { name: title, exact: true });
   if (!await page.locator(".title-input").isVisible() || await page.locator(".title-input").inputValue() !== title) {
-    const narrow = page.viewportSize().width < 700;
+    const narrow = page.viewportSize().width <= 720;
     const shell = page.locator(".app-shell");
-    if (await shell.evaluate((element, narrow) => narrow ? !element.classList.contains("tree-open") : element.classList.contains("tree-collapsed"), narrow))
-      await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+    if (await shell.evaluate((element, narrow) => narrow ? element.getAttribute("data-mobile-route") !== "home" : element.classList.contains("tree-collapsed"), narrow))
+      await page.getByRole("button", { name: narrow ? "Back" : "Open left sidebar", exact: true }).click();
     await item.first().click();
-    if (narrow) await expect(shell).not.toHaveClass(/tree-open/);
+    if (narrow) await expect(shell).toHaveAttribute("data-mobile-route", "note");
   }
   await expect(page.locator(".title-input")).toHaveValue(title);
   await expect(page.locator(".title-input")).toBeEditable();
@@ -51,7 +51,7 @@ test("upgrades legacy cache and preserves long-note branches through weak networ
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Recovery key saved", exact: true }).click();
   await expect(page.locator(".app-shell")).toBeVisible();
-  if (!await page.getByRole("button", { name: "New note", exact: true }).isVisible()) await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+  if (!await page.getByRole("button", { name: "New note", exact: true }).isVisible()) await page.getByRole("button", { name: narrow ? "Back" : "Open left sidebar", exact: true }).click();
   await page.getByRole("button", { name: "New note", exact: true }).click();
   if (await page.locator(".tree-rename-input").isVisible()) await page.locator(".tree-rename-input").press("Escape");
   const title = "Incremental sample";
@@ -113,7 +113,7 @@ test("upgrades legacy cache and preserves long-note branches through weak networ
     await expect(await source(other, title)).toHaveValue("# Legacy note\n\nKeep the original text.\n");
 
     // The legacy device can read its cache. Its first online recovery enrollment requires a password.
-    if (info.project.name === "narrow") await other.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+    if (info.project.name === "narrow") await other.getByRole("button", { name: narrow ? "Back" : "Open left sidebar", exact: true }).click();
     await other.getByRole("button", { name: "Switch account", exact: true }).click();
     await other.getByRole("button", { name: "Sign in to another account", exact: true }).press("Enter");
     await other.getByLabel("Username", { exact: true }).fill(username);
@@ -194,7 +194,7 @@ test("upgrades legacy cache and preserves long-note branches through weak networ
     }))).toBeGreaterThan(0);
     await page.bringToFront();
     if (!await page.getByRole("button", { name: "New note", exact: true }).isVisible())
-      await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+      await page.getByRole("button", { name: narrow ? "Back" : "Open left sidebar", exact: true }).click();
     await page.locator(".tree-main").filter({ hasText: title }).first().hover();
     await page.getByRole("button", { name: title, exact: true }).click({ button: "right" });
     const deletionAccepted = page.waitForResponse((response) => response.url().endsWith("/api/objects/batch")

@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { Sheet, SheetContent, SheetTitle } from "../../components/ui/sheet";
 
 export function WorkspaceDrawer({ compact, open, side, title, container, onClose, children }: {
@@ -10,9 +10,15 @@ export function WorkspaceDrawer({ compact, open, side, title, container, onClose
   onClose: () => void;
   children: ReactNode;
 }) {
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // Keep the closed sheet inside the workspace so it can appear during a swipe.
+    setPortalContainer(container.current);
+  }, [compact, container]);
   if (!compact) return children;
   return <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-    <SheetContent side={side} portalContainer={container} keepMounted showCloseButton={false} className="workspace-drawer">
+    <SheetContent side={side} portalContainer={portalContainer} keepMounted showCloseButton={false} className="workspace-drawer"
+      render={(props, state) => <div {...props} inert={!state.open} />}>
       <SheetTitle className="sr-only">{title}</SheetTitle>
       {children}
     </SheetContent>

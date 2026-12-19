@@ -24,7 +24,8 @@ interface Options {
   applyDeferredActiveRemote: (objectId: string) => void;
   setEditorSessionId: Dispatch<SetStateAction<number>>;
   setHistoryPreview: Dispatch<SetStateAction<{ item: HistoryListItem; payload: NoteHistoryPayload; } | null>>;
-  setTreeOpen: Dispatch<SetStateAction<boolean>>;
+  onNoteOpened?: (id: string, linked?: boolean) => void;
+  beforeWikiLink?: () => void;
   visibleTree: OpenDocument[];
   activeDocument: OpenDocument | null;
   documentNavigation: ReturnType<typeof useDocumentNavigation>;
@@ -45,7 +46,8 @@ export function useVaultTree(options: Options) {
     applyDeferredActiveRemote,
     setEditorSessionId,
     setHistoryPreview,
-    setTreeOpen,
+    onNoteOpened,
+    beforeWikiLink,
     visibleTree,
     activeDocument,
     documentNavigation,
@@ -88,17 +90,30 @@ export function useVaultTree(options: Options) {
     }));
   };
 
-  const selectDocument = async (objectId: string) => {
+  const selectDocument = async (
+    objectId: string,
+    origin: "tree" | "link" | "return" = "tree",
+    isCurrent = () => true
+  ) => {
     const currentActiveId = activeIdRef.current;
-    if (currentActiveId && currentActiveId !== objectId) {
-      await finishHistorySession(true);
-      await flushDocument(currentActiveId);
-      applyDeferredActiveRemote(currentActiveId);
-      setEditorSessionId((current) => current + 1);
+    try {
+      if (currentActiveId && currentActiveId !== objectId) {
+        await finishHistorySession(true);
+        await flushDocument(currentActiveId);
+        if (!isCurrent() || activeIdRef.current !== currentActiveId) return false;
+        applyDeferredActiveRemote(currentActiveId);
+        setEditorSessionId((current) => current + 1);
+      }
+    } catch {
+      showMessage(t("app.save.localFailure"), "warning");
+      return false;
     }
+    const target = documentIndexRef.current.get(objectId);
+    if (!isCurrent() || !target || target.deleted || target.kind !== "note") return false;
     setHistoryPreview(null);
     activateDocument(objectId);
-    setTreeOpen(false);
+    if (origin !== "return") onNoteOpened?.(objectId, origin === "link");
+    return true;
   };
 
   const selectPinnedEntry = (entry: OpenDocument, event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -145,8 +160,13 @@ export function useVaultTree(options: Options) {
     const headingItem = heading
       ? findOutlineHeading(buildOutline(destination.markdown), heading)
       : null;
-    void selectDocument(destination.objectId).then(() => {
-      if (!headingItem) return;
+    if (destination.objectId === activeIdRef.current) {
+      if (headingItem) documentNavigation.jumpToHeading(headingItem);
+      return;
+    }
+    beforeWikiLink?.();
+    void selectDocument(destination.objectId, "link").then((opened) => {
+      if (!opened || !headingItem) return;
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
         documentNavigation.jumpToHeading(headingItem);
       }));

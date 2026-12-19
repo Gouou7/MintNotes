@@ -13,8 +13,13 @@ test("protected history follows a note through trash, restore and permanent clea
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Recovery key saved", exact: true }).click();
   await expect(page.locator(".app-shell")).toBeVisible();
+  const narrow = info.project.name === "narrow";
+  const trashPage = page.getByRole(narrow ? "region" : "dialog", { name: "Trash", exact: true });
   const sidebar = async () => {
-    if (!await page.getByRole("button", { name: "New note", exact: true }).isVisible()) await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+    if (narrow && await page.locator(".app-shell").getAttribute("data-mobile-route") === "note") {
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+    }
+    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
   };
   await sidebar();
   await page.getByRole("button", { name: "New note", exact: true }).click();
@@ -35,9 +40,9 @@ test("protected history follows a note through trash, restore and permanent clea
   await expect(page.locator(".history-row .history-protection")).not.toHaveCount(0);
   const historyRename = page.locator(".history-rename-input");
   if (await historyRename.isVisible()) await historyRename.press("Enter");
-  if (info.project.name === "narrow") await page.getByRole("button", { name: "Close right sidebar", exact: true }).click();
+  if (narrow) await page.getByRole("button", { name: "Close right sidebar", exact: true }).click();
   // Wait for the real durable queues to drain by observing the accepted request.
-  await expect(page.locator(".status-synced")).toBeVisible();
+  await expect(page.locator(".status-synced")).toHaveCount(1);
   const trashNote = async () => {
     await sidebar();
     await page.locator(".tree-main").filter({ hasText: "Lifecycle sample" }).hover();
@@ -47,12 +52,12 @@ test("protected history follows a note through trash, restore and permanent clea
     await page.getByRole("menuitem", { name: "Move to Trash", exact: true }).click();
     const result = await (await deletionAccepted).json();
     expect(result.results.every(object => ["accepted", "idempotent"].includes(object.status))).toBe(true);
-    await expect(page.locator(".status-synced")).toBeVisible();
+    await expect(page.locator(".status-synced")).toHaveCount(1);
   };
   const openTrash = async () => {
     await sidebar();
     await page.getByRole("button", { name: "Open Trash", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Trash", exact: true })).toBeVisible();
+    await expect(trashPage).toBeVisible();
   };
   await trashNote(); await sidebar();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -86,21 +91,21 @@ test("protected history follows a note through trash, restore and permanent clea
   await page.getByRole("button", { name: "Open Trash", exact: true }).click();
   await page.getByRole("button", { name: "Restore Lifecycle sample", exact: true }).click();
   await expect(page.locator(".trash-row").filter({ hasText: "Lifecycle sample" })).toHaveCount(0);
-  await page.getByRole("dialog", { name: "Trash", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Close settings", exact: true }).click();
-  await expect(page.locator(".status-synced")).toBeVisible();
+  await trashPage.getByRole("button", { name: narrow ? "Back" : "Close", exact: true }).click();
+  await page.getByRole("button", { name: narrow ? "Back" : "Close settings", exact: true }).click();
+  await expect(page.locator(".status-synced")).toHaveCount(1);
   await sidebar();
   await page.locator(".tree-main").filter({ hasText: "Lifecycle sample" }).click();
   await openHistory();
   await expect(page.locator(".history-row .history-protection")).not.toHaveCount(0);
-  if (info.project.name === "narrow") await page.getByRole("button", { name: "Close right sidebar", exact: true }).click();
+  if (narrow) await page.getByRole("button", { name: "Close right sidebar", exact: true }).click();
   await trashNote(); await openTrash();
   await page.getByRole("button", { name: "Clear trash", exact: true }).click();
   const confirmation = page.getByRole("alertdialog", { name: "Clear trash", exact: true });
   await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirmation.getByRole("button", { name: "Clear trash", exact: true }).click();
   await expect(page.locator(".trash-row")).toHaveCount(0);
-  await page.getByRole("dialog", { name: "Trash", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+  await trashPage.getByRole("button", { name: narrow ? "Back" : "Close", exact: true }).click();
   await sidebar();
   await expect(page.locator(".tree-title").filter({ hasText: "Lifecycle sample" })).toHaveCount(0);
 });

@@ -33,7 +33,7 @@ import { useVaultTrash } from "./useVaultTrash";
 import { useVaultTree } from "./useVaultTree";
 import { useWorkspaceClose } from "./useWorkspaceClose";
 import { useWorkspaceEditorMode } from "./useWorkspaceEditorMode";
-import { useMobileDrawerGestures, useWorkspaceAutoLock } from "./useWorkspaceInteractions";
+import { useWorkspaceAutoLock } from "./useWorkspaceInteractions";
 import { collectUnsavedNoteIds, useWorkspaceLifecycle } from "./useWorkspaceLifecycle";
 import { useWorkspaceSelection } from "./useWorkspaceSelection";
 import type { VaultAppProps } from "./VaultApp";
@@ -46,7 +46,11 @@ export function useWorkspaceControllers({
   onLock,
   visible = true,
   registerClose
-}: VaultAppProps) {
+}: VaultAppProps, navigation?: {
+  onNoteOpened: (id: string, linked?: boolean) => void;
+  beforeWikiLink: () => void;
+  onCloseOutline: () => void;
+}) {
   const services = useWorkspaceServices();
   const confirmation = useConfirmation();
   const visibleRef = useRef(visible);
@@ -83,8 +87,11 @@ export function useWorkspaceControllers({
   const [titleDraft, setTitleDraft] = useState("");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [treeOpen, setTreeOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const closeOutline = () => {
+    setOutlineOpen(false);
+    navigation?.onCloseOutline();
+  };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsEntry>();
 
@@ -198,7 +205,7 @@ export function useWorkspaceControllers({
     t,
     requestPush,
     showMessage,
-    setOutlineOpen,
+    closeOutline,
     flushDocument,
     activeDocument,
     preferences
@@ -230,7 +237,7 @@ export function useWorkspaceControllers({
     applyDeferredActiveRemote: (id) => syncBridgeRef.current.applyDeferredActiveRemote(id),
     pendingTitleFocus,
     setEditorSessionId,
-    setTreeOpen,
+    onNoteOpened: navigation?.onNoteOpened,
     requestPush,
     nameReservations,
     userId: user.id,
@@ -446,7 +453,8 @@ export function useWorkspaceControllers({
     applyDeferredActiveRemote: sync.applyDeferredActiveRemote,
     setEditorSessionId,
     setHistoryPreview: history.setHistoryPreview,
-    setTreeOpen,
+    onNoteOpened: navigation?.onNoteOpened,
+    beforeWikiLink: navigation?.beforeWikiLink,
     visibleTree: derived.visibleTree,
     activeDocument,
     documentNavigation,
@@ -482,7 +490,7 @@ export function useWorkspaceControllers({
       upsertDocument(document);
       requestPush("structural");
     },
-    onImported: tree.selectDocument,
+    onImported: async (id) => { await tree.selectDocument(id); },
     onResult: () => setSettingsOpen(false),
     notify: showMessage,
     t
@@ -516,11 +524,9 @@ export function useWorkspaceControllers({
     onLock
   });
 
-  useMobileDrawerGestures({ treeOpen, outlineOpen, settingsOpen, setTreeOpen, setOutlineOpen });
-
   const jumpToHeading = (item: OutlineItem) => {
     documentNavigation.jumpToHeading(item);
-    setOutlineOpen(false);
+    closeOutline();
   };
 
   const openSettings = (tab: SettingsEntry = "general") => {
@@ -550,10 +556,10 @@ export function useWorkspaceControllers({
     setSearch,
     expanded,
     setExpanded,
-    treeOpen,
-    setTreeOpen,
     outlineOpen,
     setOutlineOpen,
+    closeOutline,
+    flushDocument,
     settingsOpen,
     settingsInitialTab,
     openSettings,

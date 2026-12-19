@@ -19,7 +19,7 @@ describe("workspace chrome", () => {
     await act(async () => root.render(<I18nProvider><WorkspaceSidebar
       searchInput={searchInput} search="query" onSearchChange={onSearchChange} onCreate={onCreate}
       sortMode="alphabetical" onSortChange={onSortChange} canLocate onLocate={onLocate}
-      onCollapseAll={onCollapseAll} onCollapse={vi.fn()} onClose={vi.fn()} pinned={null}
+      onCollapseAll={onCollapseAll} onCollapse={vi.fn()} pinned={null}
       displayName="User" username="username" avatarUrl={null} onLock={onLock} onSettings={onSettings}
     ><div className="document-tree" /></WorkspaceSidebar></I18nProvider>));
 

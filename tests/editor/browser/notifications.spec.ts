@@ -40,6 +40,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["mobile", 320, 568
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/workspace.html");
+    if (name === "mobile") await page.getByRole("button", { name: "Note one", exact: true }).click();
     await expect(page.getByRole("button", { name: "Source", exact: true })).toBeVisible();
     await page.evaluate(() => {
       document.documentElement.style.setProperty("--safe-area-bottom", "24px");
@@ -60,7 +61,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["mobile", 320, 568
     for (const [theme, color] of [["light", "rgb(92, 62, 0)"], ["dark", "rgb(249, 235, 184)"]] as const) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await expect(notice).toHaveCSS("color", color);
-      await expect(notice).toHaveCSS("backdrop-filter", "blur(14px)");
+      await expect(notice).toHaveCSS("backdrop-filter", "none");
     }
     await page.emulateMedia({ forcedColors: "active" });
     await expect(notice).toHaveCSS("backdrop-filter", "none");
@@ -90,9 +91,8 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["mobile", 320, 568
 test("notification actions fit narrow screens and remain clickable while settings is open", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/workspace.html");
-  await page.getByRole("button", { name: "Open left sidebar" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await page.evaluate(() => window.mintWorkspaceFixture.notify("An action is available.", "critical", {
     label: "A long action label that wraps inside the notification",
     run: () => { document.body.dataset.actionRun = "true"; }
@@ -110,5 +110,5 @@ test("notification actions fit narrow screens and remain clickable while setting
   await action.click();
   await expect(page.locator("body")).toHaveAttribute("data-action-run", "true");
   await expect(notice).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
 });

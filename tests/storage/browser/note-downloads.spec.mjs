@@ -65,10 +65,10 @@ async function seedLibrary(request, username) {
 async function openSidebar(page) {
   const shell = page.locator(".app-shell");
   await expect(shell).toBeVisible();
-  const narrow = page.viewportSize().width < 700;
-  const closed = await shell.evaluate((element, narrow) => narrow ? !element.classList.contains("tree-open") : element.classList.contains("tree-collapsed"), narrow);
+  const narrow = page.viewportSize().width <= 720;
+  const closed = await shell.evaluate((element, narrow) => narrow ? element.getAttribute("data-mobile-route") !== "home" : element.classList.contains("tree-collapsed"), narrow);
   if (closed) {
-    await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
+    await page.getByRole("button", { name: narrow ? "Back" : "Open left sidebar", exact: true }).click();
   }
   await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
 }
@@ -87,7 +87,7 @@ async function chooseMode(page, label, limit, previousMode) {
     await input.press("Tab");
     await expect(input).toHaveValue(String(limit));
   }
-  await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  await page.getByRole("button", { name: page.viewportSize().width <= 720 ? "Back" : "Close settings", exact: true }).click();
 }
 
 test("lists a mixed-format vault before body downloads and prioritizes the opened note in all modes", async ({ request, page, context }, info) => {
@@ -145,7 +145,7 @@ test("lists a mixed-format vault before body downloads and prioritizes the opene
     await openSidebar(page);
     await page.getByText("Catalog note 0004", { exact: true }).click();
     await expect(page.getByText("The current version has not synced to this device. Open it when online.", { exact: true })).toBeVisible();
-    if (info.project.name === "narrow") await expect(page.locator(".app-shell")).not.toHaveClass(/tree-open/);
+    if (info.project.name === "narrow") await expect(page.locator(".app-shell")).toHaveAttribute("data-mobile-route", "note");
     await openSidebar(page);
     await page.getByText("Catalog note 0001", { exact: true }).click();
     await expect(page.locator(".editor-area textarea")).toHaveValue(largeBody);

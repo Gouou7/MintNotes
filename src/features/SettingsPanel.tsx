@@ -65,6 +65,7 @@ import { ShortcutsHelpDialog } from "./WorkspaceShortcutList";
 import { HistoryStorageSection } from "./storage/HistoryStorageSection";
 import { MigrationStorageSection } from "./storage/MigrationStorageSection";
 import { RecoveryStorageSection } from "./storage/RecoveryStorageSection";
+import { SettingsBackButton, SettingsHeading } from "./SettingsPage";
 import { TrashManagerContent, TrashManagerDialog } from "./storage/TrashStorageSection";
 import type { StorageStatus } from "./storage/useStorageStatus";
 import { LocalStorageSettings, PendingStorage, StorageUsage, SyncStatusSection } from "./storageUsage";
@@ -108,6 +109,7 @@ function restoreSettingsActionFocus(action: HTMLButtonElement | null) {
 
 export interface SettingsPanelProps {
   initialTab?: SettingsEntry;
+  onOpenTrashPage?: () => void;
   confirmationDialog?: ReactNode;
   storageStatus: StorageStatus;
   noteBodies?: { ready: number; total: number; catalogLoading: boolean };
@@ -139,6 +141,7 @@ export interface SettingsPanelProps {
 
 export function SettingsPanel({
   initialTab = "general",
+  onOpenTrashPage,
   confirmationDialog,
   storageStatus,
   noteBodies,
@@ -471,7 +474,7 @@ export function SettingsPanel({
     <Tabs value={tab} onValueChange={(value) => changeTab(value as SettingsTab)} orientation={compactTabs ? "horizontal" : "vertical"} className="settings-layout">
       <Sidebar className="settings-sidebar h-auto w-full">
         <SidebarHeader className="p-0">
-          <DialogTitle className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</DialogTitle>
+          <SettingsHeading className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</SettingsHeading>
         </SidebarHeader>
         <SidebarContent>
           <TabsList className="settings-tabs" variant="line" aria-label={t("settings.title")}>
@@ -487,7 +490,7 @@ export function SettingsPanel({
       <ScrollArea className="settings-main"
         header={<header className="settings-header">
           <h2 className="settings-page-title">{t(activeTab.label)}</h2>
-          <DialogCloseButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} />
+          <SettingsBackButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} />
         </header>}
         viewport={{ className: "settings-content", ref: contentRef }}
         contentClassName="settings-scroll-content"
@@ -657,7 +660,7 @@ export function SettingsPanel({
               ]} onValueChange={(days) => void updateTrashRetention(days === "never" ? null : days)} />}</SettingsItem>
             <SettingsItem title={t("settings.deletedItems")} description={trashItems.length ? t("settings.trashItemCount", { count: trashItems.length }) : t("settings.trashEmpty")}>
               {trashItems.length > 0 && <SettingsButton icon={Trash2} variant="destructive" disabled={purging} onClick={onClearTrash}>{t("settings.clearTrash")}</SettingsButton>}
-              <SettingsButton ref={trashTrigger} icon={ArrowUpRight} onClick={() => setTrashOpen(true)} aria-haspopup="dialog">{t("settings.openTrash")}</SettingsButton>
+              <SettingsButton ref={trashTrigger} icon={ArrowUpRight} onClick={onOpenTrashPage ?? (() => setTrashOpen(true))} aria-haspopup={onOpenTrashPage ? undefined : "dialog"}>{t("settings.openTrash")}</SettingsButton>
             </SettingsItem>
           </SettingsSection>
         </TabsContent>

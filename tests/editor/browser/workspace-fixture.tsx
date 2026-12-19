@@ -1,6 +1,8 @@
 import { WorkspaceDrawer } from "../../../src/features/vault/WorkspaceDrawer";
 import { useMediaQuery } from "../../../src/features/useMediaQuery";
-import { useMobileDrawerGestures } from "../../../src/features/vault/useWorkspaceInteractions";
+import { useMobileNavigation } from "../../../src/features/vault/useMobileNavigation";
+import { useMobileWorkspaceSwipe } from "../../../src/features/vault/useMobileWorkspaceSwipe";
+import { SettingsPage } from "../../../src/features/SettingsPage";
 import { SettingsDialog } from "../../../src/features/SettingsDialog";
 import { Button } from "../../../src/components/ui/button";
 import { DialogTitle } from "../../../src/components/ui/dialog";
@@ -65,8 +67,7 @@ function Workspace() {
   const [markdown, setMarkdown] = useState(outlineFixture ? outlineSample : sample), [title, setTitle] = useState("Note title"), [locked, setLocked] = useState(false);
   loadMarkdown = setMarkdown;
   const outline = useMemo(() => buildOutline(markdown), [markdown]);
-  const [treeOpen, setTreeOpen] = useState(false), [outlineOpen, setOutlineOpen] = useState(false);
-  useMobileDrawerGestures({ treeOpen, outlineOpen, settingsOpen, setTreeOpen, setOutlineOpen });
+  const [desktopOutlineOpen, setOutlineOpen] = useState(false);
   const [treeCollapsed, setTreeCollapsed] = useState(false), [outlineCollapsed, setOutlineCollapsed] = useState(false);
   const [treeWidth, setTreeWidth] = useState(297), [outlineWidth, setOutlineWidth] = useState(297);
   const [sortMode, setSortMode] = useState<UiPreferences["sortMode"]>("alphabetical"), [tab, setTab] = useState<UiPreferences["rightPanelTab"]>(historyFixture ? "history" : "outline");
@@ -80,28 +81,55 @@ function Workspace() {
   const compactTree = useMediaQuery("(max-width: 720px)");
   const compactRight = useMediaQuery("(max-width: 1100px)");
   const area = editorMode.navigation.editorArea;
-  return <div ref={shell} className={`app-shell ${treeOpen ? "tree-open" : ""} ${outlineOpen ? "outline-open" : ""} ${treeCollapsed ? "tree-collapsed" : ""} ${outlineCollapsed ? "outline-collapsed" : ""}`} style={{ "--tree-width": `${treeWidth}px`, "--outline-width": `${outlineWidth}px` } as CSSProperties}>
-    <WorkspaceDrawer compact={compactTree} open={treeOpen} side="left" title="Directory" container={shell} onClose={() => setTreeOpen(false)}>
-    <WorkspaceSidebar searchInput={searchInput} search={search} onSearchChange={setSearch} onCreate={() => {}} sortMode={sortMode} onSortChange={setSortMode}
-      canLocate onLocate={() => {}} onCollapseAll={() => setExpanded(new Set())} onCollapse={() => setTreeCollapsed(true)} onClose={() => setTreeOpen(false)}
-      displayName="User" username="username" avatarUrl={null} onLock={() => {}} onSettings={() => setSettingsOpen(true)}
+  const mobile = useMobileNavigation({
+    enabled: compactTree,
+    canNavigate: () => true,
+    onBlockedBack: () => {},
+    noteExists: () => true,
+    leaveNote: async () => true,
+    showNote: async () => true
+  });
+  const route = mobile.page.kind;
+  const outlineOpen = compactTree ? route === "outline" : desktopOutlineOpen;
+  const closeOutline = () => compactTree ? mobile.back() : setOutlineOpen(false);
+  const settingsActions = <div className="settings-section"><div className="settings-actions">
+    <SettingsButton icon={Check} variant="default">Save</SettingsButton>
+    <SettingsButton icon={X} onClick={() => compactTree ? mobile.back() : setSettingsOpen(false)}>Cancel</SettingsButton>
+    <SettingsButton icon={Trash2} variant="destructive">Delete</SettingsButton>
+  </div></div>;
+  useMobileWorkspaceSwipe(shell, compactTree, mobile.visitKey, {
+    canStart: () => !mobile.isPending(),
+    targets() {
+      const front = shell.current?.querySelector<HTMLElement>('.mobile-page[data-position="front"]');
+      const outline = shell.current?.querySelector<HTMLElement>(".workspace-drawer");
+      if (route === "outline" && outline) return [{ action: "close-outline", element: outline }];
+      return [
+        ...(route !== "home" && front ? [{ action: "back" as const, element: front }] : []),
+        ...(route === "note" && outline ? [{ action: "open-outline" as const, element: outline }] : [])
+      ];
+    },
+    commit: (action) => action === "open-outline" ? mobile.open({ kind: "outline" }) : mobile.back()
+  });
+  return <div ref={shell} data-mobile-route={compactTree ? route : undefined} className={`app-shell ${outlineOpen ? "outline-open" : ""} ${treeCollapsed ? "tree-collapsed" : ""} ${outlineCollapsed ? "outline-collapsed" : ""}`} style={{ "--tree-width": `${treeWidth}px`, "--outline-width": `${outlineWidth}px` } as CSSProperties}>
+    <WorkspaceSidebar mobilePosition={compactTree ? route === "home" ? "front" : "previous" : undefined} searchInput={searchInput} search={search} onSearchChange={setSearch} onCreate={() => {}} sortMode={sortMode} onSortChange={setSortMode}
+      canLocate onLocate={() => {}} onCollapseAll={() => setExpanded(new Set())} onCollapse={() => setTreeCollapsed(true)}
+      displayName="User" username="username" avatarUrl={null} onLock={() => {}} onSettings={() => compactTree ? mobile.open({ kind: "settings" }) : setSettingsOpen(true)}
       pinned={<div className="pinned-section"><div className="tree-section-label"><AppIcon icon={Pin} size={8} />Pinned</div>{[selected, lockedNote].map(entry => <div key={entry.objectId} className={`tree-row ${entry === selected ? "active" : ""}`}><Button variant="ghost" className="tree-main"><span className="tree-spacer" /><span className="tree-title">{entry.title}</span><TreeNoteLock document={entry} /></Button></div>)}</div>}
     >
       <SidebarContent className="document-tree block"><TreeLevel menuActions={{ selection: (entry) => [entry], documents: [...tree.values()].flat(), onRename: () => {}, onToggleLock: async () => {}, onCreate: async () => "", onDuplicate: async () => {}, onExport: async () => {}, onPin: async () => {}, onDelete: async () => {}, onRestore: async () => {}, onPurge: () => {} }} childrenByParent={tree} parentId={null} activeId={selected.objectId} selectedIds={new Set([selected.objectId])} expanded={expanded}
-        draggingIds={new Set()} dropTarget={dropTarget} renamingDocumentId={null} onDropTarget={setDropTarget} onSelect={entry => { if (entry.kind === "folder") setExpanded(current => { const next = new Set(current); if (next.has(entry.objectId)) next.delete(entry.objectId); else next.add(entry.objectId); return next; }); }}
+        draggingIds={new Set()} dropTarget={dropTarget} renamingDocumentId={null} onDropTarget={setDropTarget} onSelect={entry => { if (entry.kind === "folder") setExpanded(current => { const next = new Set(current); if (next.has(entry.objectId)) next.delete(entry.objectId); else next.add(entry.objectId); return next; }); else mobile.openNote(entry.objectId); }}
         onContext={() => {}} onDragSelection={(entry) => [entry.objectId]} onDragFinish={() => setDropTarget(null)} onMove={(ids, parentId, beforeId) => { lastMove = { ids, parentId, beforeId }; }} onRenameCommit={() => {}} onRenameCancel={() => {}} /></SidebarContent>
     </WorkspaceSidebar>
-    </WorkspaceDrawer>
     <PaneResizer label="Resize left panel" side="left" value={treeWidth} min={220} max={420} onResize={setTreeWidth} />
-    <NotePaneLayout editorArea={area} toolbar={<NoteToolbar titleInput={titleInput} active title={title} titleReadOnly={editorMode.readOnly} locked={locked} historyPreview={false}
-      sourceMode={editorMode.sourceMode} readOnly={editorMode.readOnly} onOpenLeft={() => treeCollapsed ? setTreeCollapsed(false) : setTreeOpen(true)} onTitleChange={event => setTitle(event.target.value)}
-      onTitleBlur={() => {}} onTitleKeyDown={() => {}} onToggleSource={editorMode.toggleSource} onToggleReadOnly={editorMode.toggleReadOnly} onToggleLock={() => setLocked(current => !current)} onAddImage={() => {}} onOpenRight={() => outlineCollapsed ? setOutlineCollapsed(false) : setOutlineOpen(true)}
+    <NotePaneLayout mobilePosition={compactTree ? route === "note" || route === "outline" ? "front" : "offscreen" : undefined} editorArea={area} toolbar={<NoteToolbar titleInput={titleInput} active title={title} titleReadOnly={editorMode.readOnly} locked={locked} historyPreview={false}
+      sourceMode={editorMode.sourceMode} readOnly={editorMode.readOnly} mobileBack={compactTree} onOpenLeft={() => compactTree ? mobile.back() : setTreeCollapsed(false)} onTitleChange={event => setTitle(event.target.value)}
+      onTitleBlur={() => {}} onTitleKeyDown={() => {}} onToggleSource={editorMode.toggleSource} onToggleReadOnly={editorMode.toggleReadOnly} onToggleLock={() => setLocked(current => !current)} onAddImage={() => {}} onOpenRight={() => compactTree ? mobile.open({ kind: "outline" }) : outlineCollapsed ? setOutlineCollapsed(false) : setOutlineOpen(true)}
     />} status={<footer className="status-bar"><span>Saved locally</span><span>42 words</span></footer>}>
       <MarkdownEditor documentKey="workspace-note" markdown={markdown} mode={editorMode.effectiveMode} readOnly={editorMode.readOnly} onModeChange={editorMode.onModeChange} onChange={text => { saves++; setMarkdown(text); }} />
     </NotePaneLayout>
     <PaneResizer label="Resize right panel" side="right" value={outlineWidth} min={200} max={420} onResize={setOutlineWidth} />
-    <WorkspaceDrawer compact={compactRight} open={outlineOpen} side="right" title="Right panel" container={shell} onClose={() => setOutlineOpen(false)}>
-    <Sidebar className="outline-pane" aria-label="Right panel"><WorkspacePanelHeader tab={tab} onTabChange={setTab} onCollapse={() => setOutlineCollapsed(true)} onClose={() => setOutlineOpen(false)}>
+    <WorkspaceDrawer compact={compactRight} open={outlineOpen} side="right" title="Right panel" container={shell} onClose={closeOutline}>
+    <Sidebar className="outline-pane" aria-label="Right panel"><WorkspacePanelHeader tab={tab} onTabChange={setTab} onCollapse={() => setOutlineCollapsed(true)} onClose={closeOutline}>
       {tab === "history" && historyFixture ? <HistoryPanel
         items={historyItems} selectedId={selectedHistoryId} loading={false} hasMore={false} disabled={false} renamingId={renamingHistoryId}
         onSelect={item => setSelectedHistoryId(item.historyId)}
@@ -116,13 +144,12 @@ function Workspace() {
         : <nav className="outline-list"><p className="outline-empty">No history</p></nav>}
     </WorkspacePanelHeader></Sidebar>
     </WorkspaceDrawer>
+    {compactTree && route === "settings" && <SettingsPage kind="settings" position="front" onBack={mobile.back} dismissible style={{}}>
+      {settingsActions}
+    </SettingsPage>}
     {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)}>
-      <DialogTitle className="sr-only">Settings</DialogTitle>
-      <div className="settings-section"><div className="settings-actions">
-        <SettingsButton icon={Check} variant="default">Save</SettingsButton>
-        <SettingsButton icon={X} onClick={() => setSettingsOpen(false)}>Cancel</SettingsButton>
-        <SettingsButton icon={Trash2} variant="destructive">Delete</SettingsButton>
-      </div></div>
+      <DialogTitle>Settings</DialogTitle>
+      {settingsActions}
     </SettingsDialog>}
   </div>;
 }

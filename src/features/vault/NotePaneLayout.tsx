@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { ScrollArea } from "../../components/ui/scroll-area";
 
 interface NotePaneLayoutProps {
+  mobilePosition?: "front" | "previous" | "offscreen";
   toolbar: ReactNode;
   historyBanner?: ReactNode;
   status: ReactNode;
@@ -10,7 +11,7 @@ interface NotePaneLayoutProps {
 }
 
 /** Measures chrome only on resize; scrolling never schedules React updates. */
-export function NotePaneLayout({ toolbar, historyBanner, status, children, editorArea }: NotePaneLayoutProps) {
+export function NotePaneLayout({ toolbar, historyBanner, status, children, editorArea, mobilePosition }: NotePaneLayoutProps) {
   const pane = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -37,7 +38,10 @@ export function NotePaneLayout({ toolbar, historyBanner, status, children, edito
     return () => observer.disconnect();
   }, []);
 
-  return <ScrollArea className="note-pane" render={<main ref={pane} />} role="main"
+  return <ScrollArea className={mobilePosition ? "note-pane mobile-page" : "note-pane"}
+    render={<main ref={pane} />} role="main" data-mobile-page={mobilePosition ? "note" : undefined}
+    data-position={mobilePosition} inert={mobilePosition === "offscreen" || mobilePosition === "previous"}
+    aria-hidden={mobilePosition === "offscreen" || mobilePosition === "previous" || undefined}
     header={<div className="note-pane-top" ref={top}>{toolbar}{historyBanner}</div>}
     footer={<div className="note-pane-bottom" ref={bottom}>{status}</div>}
     viewport={{ className: "editor-area", ref: editorArea }}

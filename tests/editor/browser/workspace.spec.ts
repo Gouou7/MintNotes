@@ -113,16 +113,17 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/workspace.html");
+    if (name === "mobile") await page.getByRole("button", { name: "Note one", exact: true }).click();
     const source = page.getByRole("button", { name: "Source", exact: true }), reading = page.getByRole("button", { name: "Read-only", exact: true });
     const hairline = /^(0\.5|1)px$/;
     for (const theme of ["dark", "light"]) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await expect(page.locator(".note-toolbar")).toHaveCSS("height", "44px");
-      if (name === "mobile") await page.getByRole("button", { name: "Open left sidebar" }).click();
+      if (name === "mobile") await page.getByRole("button", { name: "Back", exact: true }).click();
       await expect(page.locator(".tree-pane")).toHaveCSS("background-color", theme === "dark" ? "rgb(30, 30, 30)" : "rgb(232, 233, 233)");
       await expect(page.locator(".side-header").first()).toHaveCSS("border-bottom-color", theme === "dark" ? "rgb(51, 51, 51)" : "rgb(226, 226, 226)");
       await expect(page.locator(".side-header").first()).toHaveCSS("border-bottom-width", hairline);
-      if (name === "mobile") await page.getByRole("button", { name: "Close directory" }).click();
+      if (name === "mobile") await page.getByRole("button", { name: "Note one", exact: true }).click();
       await expect(page.locator(".note-toolbar")).toHaveCSS("border-bottom-width", hairline);
       await expect(page.locator(".status-bar")).toHaveCSS("border-top-width", hairline);
       const codeOutline = await page.locator(".ProseMirror pre").evaluate(element => getComputedStyle(element, "::after").backgroundColor);
@@ -176,11 +177,11 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
         expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
       }
       if (name === "mobile") {
-        await page.getByRole("button", { name: "Open left sidebar" }).click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
         await expect(page.locator(".tree-pane")).toBeVisible();
       }
       await expect(page.locator(".search-box")).toBeVisible();
-      await expect(page.locator(".tree-pane .side-header button:visible")).toHaveCount(1);
+      await expect(page.locator(".tree-pane .side-header button:visible")).toHaveCount(name === "mobile" ? 0 : 1);
       await expect.poll(() => page.locator(".brand-small").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
       const row = page.locator('.tree-row[data-object-id="locked"]');
       const lockIcon = row.locator(".tree-note-lock > svg");
@@ -218,7 +219,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
       await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCSS("background-color", theme === "dark" ? "rgb(97, 210, 153)" : "rgb(97, 210, 160)");
       await page.getByRole("button", { name: "Cancel", exact: true }).click();
       await page.screenshot({ path: testInfo.outputPath(`workspace-${theme}.png`) });
-      if (name === "mobile") await page.getByRole("button", { name: "Close directory" }).click();
+      if (name === "mobile") await page.getByRole("button", { name: "Note one", exact: true }).click();
     }
     if (name === "desktop") {
       await page.getByRole("button", { name: "Collapse directory" }).click();
@@ -270,7 +271,6 @@ for (const width of [1445, 834, 390]) {
   test(`tree sort uses an accessible listbox at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/workspace.html");
-    if (width <= 720) await page.locator(".pane-toggle").click();
     const sort = page.getByRole("combobox", { name: "Sort order" });
     await sort.click();
     const listbox = page.getByRole("listbox");
@@ -338,13 +338,12 @@ test("tree menus support keyboard navigation and preserve the folder drop payloa
   await expect.poll(() => page.evaluate(() => window.mintWorkspaceFixture.lastMove())).toEqual({ ids: ["note"], parentId: "folder-one", beforeId: undefined });
 });
 
-test("tree long press becomes a touch drag inside the mobile drawer", async ({ browser, browserName }) => {
+test("tree long press becomes a touch drag on the mobile home page", async ({ browser, browserName }) => {
   test.skip(browserName !== "chromium", "Uses Chromium native touch input");
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   try {
     const page = await context.newPage();
     await page.goto("/workspace.html");
-    await page.getByRole("button", { name: "Open left sidebar" }).tap();
     const tree = page.locator(".document-tree");
     const source = (await tree.locator('[data-object-id="note"]').boundingBox())!;
     const folder = tree.locator('[data-object-id="folder-one"]');
@@ -418,6 +417,7 @@ test("touch scrolling uses the native thumb and keeps the editor mounted", async
   try {
     const page = await context.newPage();
     await page.goto("/workspace.html");
+    await page.getByRole("button", { name: "Note one", exact: true }).tap();
     await page.addStyleTag({ content: ".editor-scroll-content { min-height: 1600px; }" });
     const viewport = page.locator(".editor-area");
     const scrollbar = page.locator('.note-pane > [data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
@@ -435,8 +435,8 @@ test("touch scrolling uses the native thumb and keeps the editor mounted", async
     const brand = page.locator(".brand-small");
     await expect(brand).toHaveAttribute("draggable", "false");
     await expect.poll(() => brand.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
-    await page.locator(".mobile-tree-close").tap();
-    await expect(page.getByRole("dialog", { name: "Directory", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Note one", exact: true }).tap();
+    await expect(page.locator(".app-shell")).toHaveAttribute("data-mobile-route", "note");
     expect(await content?.evaluate(element => element.isConnected)).toBe(true);
     expect(await viewport.evaluate((element, name) => element.style.getPropertyValue(name), overflowTop)).toBe(initialOverflow);
     await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBe(300);
@@ -450,33 +450,53 @@ test("touch scrolling uses the native thumb and keeps the editor mounted", async
   }
 });
 
-test("mobile edge gestures open either sheet and Escape restores keyboard focus", async ({ page }) => {
+test("mobile swipes follow the finger and return one layer at a time", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/workspace.html");
-  const trigger = page.locator(".pane-toggle");
-  const sheet = page.getByRole("dialog", { name: "Directory", exact: true });
-  await trigger.focus();
-  await trigger.press("Enter");
-  await expect(sheet).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(sheet).toHaveCount(0);
-  await expect(trigger).toBeFocused();
+  const shell = page.locator(".app-shell");
+  await expect(shell).toHaveAttribute("data-mobile-route", "home");
+  await expect(page.locator(".note-pane")).toHaveAttribute("inert", "");
+  await page.getByRole("button", { name: "Note one", exact: true }).click();
 
-  for (const [from, to, name] of [[4, 76, "Directory"], [386, 314, "Right panel"]] as const) {
-    await page.evaluate(({ from, to }) => {
-      for (const [type, touches] of [
-        ["touchstart", [{ identifier: 1, clientX: from, clientY: 200 }]],
-        ["touchmove", [{ identifier: 1, clientX: to, clientY: 200 }]],
-        ["touchend", []]
-      ] as const) {
-        const event = new Event(type, { cancelable: true });
-        Object.defineProperty(event, "touches", { value: touches });
-        window.dispatchEvent(event);
-      }
-    }, { from, to });
-    const drawer = page.getByRole("dialog", { name, exact: true });
-    await expect(drawer).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(drawer).toHaveCount(0);
-  }
+  const touch = (type: string, x: number, target = ".note-pane .editor-area") => page.locator(target).evaluate((element, data) => {
+    const point = { identifier: 1, clientX: data.x, clientY: 200 };
+    const event = new Event(data.type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "touches", { value: data.type === "touchend" || data.type === "touchcancel" ? [] : [point] });
+    Object.defineProperty(event, "changedTouches", { value: [point] });
+    element.dispatchEvent(event);
+  }, { type, x });
+
+  await touch("touchstart", 190);
+  await touch("touchmove", 264);
+  await expect(shell).toHaveAttribute("data-swipe", "back");
+  await expect.poll(() => page.locator(".note-pane").evaluate(element =>
+    new DOMMatrixReadOnly(getComputedStyle(element).transform).m41)).toBeCloseTo(64);
+  await touch("touchcancel", 264);
+  await expect(shell).not.toHaveAttribute("data-swipe", "back");
+  await expect(shell).toHaveAttribute("data-mobile-route", "note");
+
+  await touch("touchstart", 250);
+  await touch("touchmove", 90);
+  await expect(shell).toHaveAttribute("data-swipe", "open-outline");
+  await touch("touchend", 70);
+  const sheet = page.getByRole("dialog", { name: "Right panel", exact: true });
+  await expect(sheet).toBeVisible();
+  await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCSS("backdrop-filter", "none");
+  await page.evaluate(() => history.back());
+  await expect(shell).toHaveAttribute("data-mobile-route", "note");
+  await expect(sheet).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open right sidebar", exact: true }).click();
+  await expect(sheet).toBeVisible();
+  const drawer = '.workspace-drawer[data-side="right"]';
+  await touch("touchstart", 170, drawer);
+  await touch("touchmove", 310, drawer);
+  await touch("touchend", 320, drawer);
+  await expect(shell).toHaveAttribute("data-mobile-route", "note");
+  await expect(sheet).toHaveCount(0);
+
+  await touch("touchstart", 110);
+  await touch("touchmove", 280);
+  await touch("touchend", 300);
+  await expect(shell).toHaveAttribute("data-mobile-route", "home");
 });
