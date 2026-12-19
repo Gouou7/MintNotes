@@ -56,6 +56,12 @@ async function renderHistory(overrides: Partial<Parameters<typeof HistoryPanel>[
   return { container, props, root };
 }
 
+async function openHistoryMenu(container: HTMLElement) {
+  await act(async () => container.querySelector(".history-select")!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true })
+  ));
+}
+
 describe("HistoryPanel", () => {
   it.each([
     ["en", "Save history version", "Clear history"],
@@ -101,16 +107,16 @@ describe("HistoryPanel", () => {
     expect(buttons[1].disabled).toBe(true);
   });
 
-  it("places the protection shield beside the menu and disables deletion in the three-action menu", async () => {
+  it("shows the protection badge and disables deletion in the row menu", async () => {
     const { container, props } = await renderHistory();
     const badge = container.querySelector(".history-protection");
     expect(badge?.getAttribute("title")).toBe("Kept version");
     expect(badge?.querySelector(".lucide-bookmark")?.getAttribute("width")).toBe("16");
     expect(badge?.querySelector(".lucide-lock-keyhole")).toBeNull();
     expect(badge?.parentElement?.classList.contains("history-row")).toBe(true);
-    expect(badge?.nextElementSibling?.classList.contains("history-actions")).toBe(true);
+    expect(badge?.nextElementSibling).toBeNull();
     expect(container.querySelector(".history-select svg")).toBeNull();
-    await act(async () => (container.querySelector("button[aria-label='History actions']") as HTMLButtonElement).click());
+    await openHistoryMenu(container);
     const menuButtons = [...document.querySelectorAll(".history-context-menu [role=menuitem]")] as HTMLButtonElement[];
     expect(menuButtons.map((button) => button.textContent?.trim())).toEqual(["Rename", "Stop keeping", "Delete this version"]);
     expect(menuButtons.every((button) => button.querySelector("svg"))).toBe(true);
@@ -127,7 +133,7 @@ describe("HistoryPanel", () => {
 
     expect(select.querySelector("svg")).toBeNull();
     expect(container.querySelector(".history-protection")).toBeNull();
-    expect(container.querySelector(".history-actions .lucide-ellipsis")).not.toBeNull();
+    expect(container.querySelectorAll(".history-row button")).toHaveLength(1);
     await act(async () => select.click());
     expect(props.onSelect).toHaveBeenCalledExactlyOnceWith(item);
   });
@@ -147,6 +153,34 @@ describe("HistoryPanel", () => {
     expect([...menu.querySelectorAll("[role=menuitem]")].map((button) => button.textContent?.trim())).toEqual(["Rename", "Stop keeping", "Delete this version"]);
   });
 
+  it("keeps the touch menu open on release and lets the next tap use it", async () => {
+    const { container, props } = await renderHistory();
+    const select = container.querySelector(".history-select")!;
+    const touch = { bubbles: true, pointerType: "touch", pointerId: 1, isPrimary: true };
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        select.dispatchEvent(new PointerEvent("pointerdown", touch));
+        await vi.advanceTimersByTimeAsync(450);
+      });
+      await act(async () => {
+        select.dispatchEvent(new PointerEvent("pointerup", touch));
+        select.dispatchEvent(new PointerEvent("click", { ...touch, cancelable: true, detail: 1 }));
+      });
+      expect(props.onSelect).not.toHaveBeenCalled();
+      const keep = document.querySelectorAll<HTMLElement>(".history-context-menu [role=menuitem]")[1];
+      expect(keep).toBeDefined();
+      await act(async () => {
+        keep.dispatchEvent(new PointerEvent("pointerdown", { ...touch, pointerId: 2 }));
+        keep.click();
+      });
+      expect(props.onToggleProtection).toHaveBeenCalledExactlyOnceWith(protectedItem);
+    } finally {
+      window.dispatchEvent(new PointerEvent("pointerdown"));
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     [0, "onBeginRename"],
     [1, "onToggleProtection"],
@@ -154,7 +188,7 @@ describe("HistoryPanel", () => {
   ] as const)("keeps menu action %i clickable outside the sidebar", async (index, callback) => {
     const item = { ...protectedItem, protected: false };
     const { container, props } = await renderHistory({ items: [item] });
-    await act(async () => (container.querySelector(".history-actions") as HTMLButtonElement).click());
+    await openHistoryMenu(container);
     const button = document.querySelectorAll<HTMLElement>(".history-context-menu [role=menuitem]")[index];
 
     await act(async () => button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
@@ -167,7 +201,7 @@ describe("HistoryPanel", () => {
 
   it.each(["pointerdown", "Escape"])("dismisses the menu on %s", async (event) => {
     const { container } = await renderHistory();
-    await act(async () => (container.querySelector(".history-actions") as HTMLButtonElement).click());
+    await openHistoryMenu(container);
 
     await act(async () => document.body.dispatchEvent(event === "Escape"
       ? new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
@@ -178,7 +212,7 @@ describe("HistoryPanel", () => {
 
   it("removes the menu when its history panel unmounts", async () => {
     const { container } = await renderHistory();
-    await act(async () => (container.querySelector(".history-actions") as HTMLButtonElement).click());
+    await openHistoryMenu(container);
     expect(document.querySelector(".history-context-menu")).not.toBeNull();
 
     await act(async () => roots.pop()!.unmount());
@@ -198,7 +232,8 @@ describe("HistoryPanel", () => {
     expect(input.value).toBe(displayedName);
     expect(container.querySelector(".history-select small")!.textContent).toBe(metadata);
     expect(input.parentElement).toBe(container.querySelector(".history-select small")!.parentElement);
-    expect(container.querySelector(".history-protection + .history-actions")).not.toBeNull();
+    expect(container.querySelector(".history-protection")).not.toBeNull();
+    expect(container.querySelector(".history-row button")).toBeNull();
   });
 
   it("focuses and selects the complete generated name while renaming", async () => {
@@ -206,7 +241,8 @@ describe("HistoryPanel", () => {
     const { container } = await renderHistory({ renamingId: protectedItem.historyId, onRename });
     const input = container.querySelector(".history-rename-input") as HTMLInputElement;
     expect(container.querySelector(".history-select svg")).toBeNull();
-    expect(container.querySelector(".history-protection + .history-actions")).not.toBeNull();
+    expect(container.querySelector(".history-protection")).not.toBeNull();
+    expect(container.querySelector(".history-row button")).toBeNull();
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(0);
     expect(input.selectionEnd).toBe(input.value.length);

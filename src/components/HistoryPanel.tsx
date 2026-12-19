@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Bookmark, BookmarkX, ClockPlus, Ellipsis, Pencil, Trash2 } from "lucide-react";
+import { Bookmark, BookmarkX, ClockPlus, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { RowActionMenu } from "./RowActionMenu";
 import { useI18n } from "../i18n";
@@ -95,22 +95,21 @@ export function HistoryPanel({
             <small>{timeFormatter.format(new Date(item.capturedAt))} · {kindLabel(item.captureKind, t)}{item.pending ? ` · ${t("history.pending")}` : ` · ${t(item.offlineAvailable ? "history.offlineAvailable" : "history.downloadRequired")}`}</small>
           </span>;
           return <RowActionMenu key={item.historyId} contextDisabled={renaming} className="context-menu history-context-menu"
-            trigger={<Button variant="ghost" size="icon" className="history-actions" title={t("history.openMenu")} aria-label={t("history.openMenu")}><AppIcon icon={Ellipsis} /></Button>}
-            items={(Item, Separator) => <>
-              <Item onClick={() => onBeginRename(item)}><AppIcon icon={Pencil} />{t("history.rename")}</Item>
+            label={t("history.openMenu")}
+            items={(Item, Separator, { runAfterContextClose }) => <>
+              <Item onClick={() => runAfterContextClose(() => onBeginRename(item))}><AppIcon icon={Pencil} />{t("history.rename")}</Item>
               <Item onClick={() => onToggleProtection(item)}><AppIcon icon={item.protected ? BookmarkX : Bookmark} />{t(item.protected ? "history.unprotect" : "history.protect")}</Item>
               <Separator />
               <Item variant="destructive" disabled={!canDeleteHistory(item)} title={item.protected ? t("history.protectedDeleteHint") : undefined} onClick={() => onDelete(item)}><AppIcon icon={Trash2} />{t("history.deleteOne")}</Item>
             </>}
-            row={(more) => <div className={`history-row ${selectedId === item.historyId ? "active" : ""}`} data-history-id={item.historyId}>
+            row={<div className={`history-row ${selectedId === item.historyId ? "active" : ""}`} data-history-id={item.historyId}>
               {renaming
                 ? <div className="history-select history-renaming">{details}</div>
-                : <Button variant="ghost" className="history-select" onClick={() => onSelect(item)}>{details}</Button>}
+                : <Button variant="ghost" className="history-select" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onClick={() => onSelect(item)}>{details}</Button>}
               {item.protected && <span className="history-protection" title={t("history.protectedBadge")}>
                 <AppIcon icon={Bookmark} size={16} />
                 <span className="sr-only">{t("history.protectedBadge")}</span>
               </span>}
-              {more}
             </div>} />;
         })}
       </section>)}

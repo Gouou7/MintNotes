@@ -185,23 +185,9 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
       const row = page.locator('.tree-row[data-object-id="locked"]');
       const lockIcon = row.locator(".tree-note-lock > svg");
       await expect(lockIcon).toHaveClass(/lucide-file-lock(?:\s|$)/);
-      const lock = (await lockIcon.boundingBox())!, menu = (await row.locator(".tree-more").boundingBox())!;
-      expect(lock.x + lock.width / 2).toBeCloseTo(menu.x + menu.width / 2, 1);
-      expect(lock.y + lock.height / 2).toBeCloseTo(menu.y + menu.height / 2, 1);
-      if (name === "mobile") await expect(lockIcon).toHaveCSS("opacity", "0");
-      else {
-        await page.mouse.move(width - 10, height - 10);
-        await expect(lockIcon).toHaveCSS("opacity", "1");
-        const titleBounds = await row.locator(".tree-title").boundingBox();
-        await row.hover(); await expect(lockIcon).toHaveCSS("opacity", "0");
-        await expect(row.locator(".tree-more")).toHaveCSS("opacity", "1");
-        expect(await row.locator(".tree-title").boundingBox()).toEqual(titleBounds);
-        await page.mouse.move(width - 10, height - 10); await expect(lockIcon).toHaveCSS("opacity", "1");
-        await row.locator(".tree-main").focus();
-        await page.keyboard.press(testInfo.project.name === "webkit" ? "Alt+Tab" : "Tab");
-        await expect(row.locator(".tree-more")).toBeFocused(); await expect(lockIcon).toHaveCSS("opacity", "0");
-        await row.locator(".tree-more").blur();
-      }
+      await expect(row.locator(".tree-more")).toHaveCount(0);
+      await row.hover();
+      await expect(lockIcon).toHaveCSS("opacity", "1");
       const searchBounds = (await page.locator(".search-box").boundingBox())!, pinnedBounds = (await page.locator(".pinned-section").boundingBox())!;
       expect(searchBounds.y + searchBounds.height).toBeLessThan(pinnedBounds.y);
       const pinnedLabel = (await page.locator(".pinned-section .tree-section-label").boundingBox())!;
@@ -309,20 +295,25 @@ test("tree menus support keyboard navigation and preserve the folder drop payloa
   await expect(menu).toBeVisible();
   const menuShadow = await menu.evaluate(element => getComputedStyle(element).boxShadow);
   expect(menuShadow).not.toBe("none");
+  const trash = menu.getByRole("menuitem", { name: "Move to Trash", exact: true });
+  await expect(trash).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await trash.evaluate(element => {
+    const color = getComputedStyle(element).color;
+    return color === getComputedStyle(element.querySelector("svg")!).color;
+  })).toBe(true);
   await menu.press("Home");
-  await expect(menu.getByRole("menuitem", { name: "Open", exact: true })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Rename", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Protect note", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 
-  const more = page.getByRole("button", { name: "Open menu for Note one" });
-  await more.focus();
-  await page.keyboard.press("Enter");
+  await note.press("Shift+F10");
   await expect(menu).toHaveCSS("box-shadow", menuShadow);
-  await expect(menu.getByRole("menuitem", { name: "Open", exact: true })).toBeFocused();
+  await menu.press("Home");
+  await expect(menu.getByRole("menuitem", { name: "Rename", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(more).toBeFocused();
+  await expect(note).toBeFocused();
   await expect(menu).toBeHidden();
 
   if (browserName === "webkit") {
@@ -345,6 +336,36 @@ test("tree menus support keyboard navigation and preserve the folder drop payloa
     await note.dragTo(page.getByRole("button", { name: "Folder one", exact: true }));
   }
   await expect.poll(() => page.evaluate(() => window.mintWorkspaceFixture.lastMove())).toEqual({ ids: ["note"], parentId: "folder-one", beforeId: undefined });
+});
+
+test("tree long press becomes a touch drag inside the mobile drawer", async ({ browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium native touch input");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+  try {
+    const page = await context.newPage();
+    await page.goto("/workspace.html");
+    await page.getByRole("button", { name: "Open left sidebar" }).tap();
+    const tree = page.locator(".document-tree");
+    const source = (await tree.locator('[data-object-id="note"]').boundingBox())!;
+    const folder = tree.locator('[data-object-id="folder-one"]');
+    const destination = (await folder.boundingBox())!;
+    const x = source.x + 24;
+    const y = source.y + source.height / 2;
+    const endY = destination.y + destination.height / 2;
+    const session = await context.newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await expect(page.getByRole("menu", { name: "Open menu for Note one" })).toBeVisible();
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 18 }] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: endY }] });
+    await expect(folder).toHaveAttribute("data-drop-position", "inside");
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => page.evaluate(() => window.mintWorkspaceFixture.lastMove())).toEqual({
+      ids: ["note"], parentId: "folder-one", beforeId: null
+    });
+    await expect(page.locator(".tree-touch-preview")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
 });
 
 test("tree insertion feedback stays centered and accepts a drop between nested siblings", async ({ page }) => {

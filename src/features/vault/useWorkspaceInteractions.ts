@@ -76,6 +76,10 @@ export function useMobileDrawerGestures(options: {
     };
     const move = (event: TouchEvent) => {
       if (!gesture) return;
+      if (event.defaultPrevented) {
+        reset();
+        return;
+      }
       const touch = [...event.touches].find((candidate) => candidate.identifier === gesture?.touchId);
       if (!touch) {
         reset();

@@ -1,13 +1,11 @@
 import { Button } from "@/components/ui/button";
-import { type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type ReactElement } from "react";
+import { type ComponentProps, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type ReactElement } from "react";
 import {
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
-  Ellipsis,
   FilePlus2,
-  FileText,
   FolderPlus,
   Pencil,
   Pin,
@@ -29,6 +27,8 @@ import {
   type TreeDropPosition
 } from "../tree";
 import { isLockedNote } from "../noteLock";
+import { startTreeTouchDrag } from "./treeTouchDrag";
+import type { RowTouchDrag } from "../../components/rowTouchHold";
 
 const MULTI_DRAG_TYPE = "application/x-webmd-objects";
 const SINGLE_DRAG_TYPE = "application/x-webmd-object";
@@ -93,6 +93,7 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
   const children = childrenByParent.get(parentId) ?? [];
   return children.map((entry, entryIndex) => {
     const dropPosition = dropTarget?.objectId === entry.objectId ? dropTarget.position : null;
+    const menuButtonProps = menuActions ? { "aria-haspopup": "menu" as const, "aria-keyshortcuts": "Shift+F10" } : {};
     const positionAtPointer = (event: DragEvent<HTMLDivElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
       return treeDropPosition(entry.kind, (event.clientY - rect.top) / rect.height);
@@ -104,9 +105,12 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
         onDropTarget(isDragged ? null : { objectId: entry.objectId, position });
       }
     };
-    const row = (more?: ReactNode) => <div
+    const row = <div
         className={`tree-row ${entry.objectId === activeId ? "active" : ""} ${selectedIds.has(entry.objectId) ? "selected" : ""} ${dropPosition === "inside" ? "drop-target" : ""} ${dropPosition === "before" ? "drop-before" : ""} ${dropPosition === "after" ? "drop-after" : ""}`}
         data-object-id={entry.objectId}
+        data-tree-kind={entry.kind}
+        data-tree-parent={entry.parentId ?? undefined}
+        data-tree-next={children[entryIndex + 1]?.objectId}
         data-drop-position={dropPosition ?? undefined}
         role="treeitem"
         aria-selected={selectedIds.has(entry.objectId)}
@@ -137,13 +141,15 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
         {renamingDocumentId === entry.objectId
           ? <div className="tree-main tree-main-renaming"><span className={entry.kind === "note" ? "tree-spacer" : undefined}>{entry.kind === "folder" && <AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} size={16} />}</span><TreeRenameInput initialValue={entry.title} label={t("app.rename")} onCommit={(value) => onRenameCommit(entry.objectId, value)} onCancel={onRenameCancel} /><TreeNoteLock document={entry} /></div>
           : entry.kind === "folder"
-            ? <Button variant="ghost" className="tree-main" onClick={(event) => onSelect(entry, event)}><span><AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} /></span><span className="tree-title">{entry.title}</span></Button>
-            : <Button variant="ghost" className="tree-main" onClick={(event) => onSelect(entry, event)}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{failedLocalObjectIds?.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>}
-        {more}
+            ? <Button variant="ghost" className="tree-main" {...menuButtonProps} onClick={(event) => onSelect(entry, event)}><span><AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} /></span><span className="tree-title">{entry.title}</span></Button>
+            : <Button variant="ghost" className="tree-main" {...menuButtonProps} onClick={(event) => onSelect(entry, event)}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{failedLocalObjectIds?.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>}
       </div>;
     return <div className="tree-node" key={entry.objectId}>
       {menuActions ? <TreeRowMenu document={entry} actions={menuActions} row={row} onOpen={() => onContext(entry)}
-        contextDisabled={renamingDocumentId === entry.objectId} /> : row()}
+        contextDisabled={renamingDocumentId === entry.objectId}
+        startTouchDrag={entry.deleted ? undefined : (source) => startTreeTouchDrag(
+          source, entry.title || t("app.untitled"), () => onDragSelection(entry), onDropTarget, onDragFinish, onMove
+        )} /> : row}
       {entry.kind === "folder" && expanded.has(entry.objectId) && <div className="tree-children" role="group"><TreeLevel childrenByParent={childrenByParent} parentId={entry.objectId} activeId={activeId} selectedIds={selectedIds} expanded={expanded} failedLocalObjectIds={failedLocalObjectIds} draggingIds={draggingIds} dropTarget={dropTarget} renamingDocumentId={renamingDocumentId} onDropTarget={onDropTarget} onSelect={onSelect} onContext={onContext} menuActions={menuActions} onDragSelection={onDragSelection} onDragFinish={onDragFinish} onMove={onMove} onRenameCommit={onRenameCommit} onRenameCancel={onRenameCancel} /></div>}
     </div>
   }) as ReactNode;
@@ -152,7 +158,6 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
 export interface TreeMenuActions {
   selection: (document: OpenDocument) => OpenDocument[];
   documents: OpenDocument[];
-  onSelect: (id: string) => void;
   onRename: (id: string) => void;
   onToggleLock: (id: string) => Promise<void>;
   onCreate: (kind: "note" | "folder", parentId: string | null) => Promise<string>;
@@ -164,16 +169,17 @@ export interface TreeMenuActions {
   onPurge: (ids: string[]) => void;
 }
 
-export function TreeRowMenu({ document, actions, row, onOpen, contextDisabled }: {
+export function TreeRowMenu({ document, actions, row, onOpen, contextDisabled, startTouchDrag }: {
   document: OpenDocument;
   actions: TreeMenuActions;
-  row: (more: ReactNode) => ReactElement;
+  row: ReactElement<ComponentProps<"div">>;
   onOpen: () => void;
   contextDisabled?: boolean;
+  startTouchDrag?: (row: HTMLElement) => RowTouchDrag | undefined;
 }) {
   const { t } = useI18n();
-  const { selection, documents, onSelect, onRename, onToggleLock, onCreate, onDuplicate, onExport, onPin, onDelete, onRestore, onPurge } = actions;
-  const items: RowMenuItems = (Item, Separator, { kind, runAfterContextClose }) => {
+  const { selection, documents, onRename, onToggleLock, onCreate, onDuplicate, onExport, onPin, onDelete, onRestore, onPurge } = actions;
+  const items: RowMenuItems = (Item, Separator, { runAfterContextClose }) => {
     const selected = selection(document);
     const selectedIds = selected.map((entry) => entry.objectId);
     const roots = selectionRoots(documents, selectedIds);
@@ -183,7 +189,6 @@ export function TreeRowMenu({ document, actions, row, onOpen, contextDisabled }:
     const allPinned = selected.every((entry) => entry.favorite);
     return <>
         {!single && <p className="context-selection-count">{t("app.selectedCount", { count: selected.length })}</p>}
-        {kind === "dropdown" && single && document.kind === "note" && <Item onClick={() => void onSelect(document.objectId)}><AppIcon icon={FileText} size={16} strokeWidth={1.5} />{t("app.open")}</Item>}
         {!deleted && <>
           {single && <Item disabled={isLockedNote(document)} title={isLockedNote(document) ? t("app.unlockToEdit") : undefined} onClick={() => runAfterContextClose(() => onRename(document.objectId))}><AppIcon icon={Pencil} size={16} strokeWidth={1.5} />{t("app.rename")}</Item>}
           {single && document.kind === "note" && <Item onClick={() => void onToggleLock(document.objectId)}><AppIcon icon={ShieldCheck} size={16} strokeWidth={1.5} />{isLockedNote(document) ? t("app.unlockNote") : t("app.lockNote")}</Item>}
@@ -199,9 +204,9 @@ export function TreeRowMenu({ document, actions, row, onOpen, contextDisabled }:
         {deleted ? <>
           <Item onClick={() => void onRestore(selectedIds)}><AppIcon icon={RotateCcw} size={16} strokeWidth={1.5} />{t("app.restore")}</Item>
           <Item variant="destructive" onClick={() => void onPurge(selectedIds)}><AppIcon icon={Trash2} size={16} strokeWidth={1.5} />{t("app.permanentDeleteEllipsis")}</Item>
-        </> : <Item variant="destructive" disabled={Boolean(lockedTrashNote)} title={lockedTrashNote ? t("notice.lockedTrashBlocked", { title: lockedTrashNote.title }) : undefined} onClick={() => void onDelete(selectedIds)}><AppIcon icon={Trash2} size={16} strokeWidth={1.5} />{t("app.moveToTrash")}</Item>}
+        </> : <Item variant="destructive" className="menu-move-to-trash" disabled={Boolean(lockedTrashNote)} title={lockedTrashNote ? t("notice.lockedTrashBlocked", { title: lockedTrashNote.title }) : undefined} onClick={() => void onDelete(selectedIds)}><AppIcon icon={Trash2} size={16} strokeWidth={1.5} />{t("app.moveToTrash")}</Item>}
       </>;
   };
   return <RowActionMenu row={row} items={items} onOpen={onOpen} contextDisabled={contextDisabled}
-    trigger={<Button variant="ghost" size="icon" className="tree-more" aria-label={t("app.openMenu", { title: document.title })}><AppIcon icon={Ellipsis} /></Button>} />;
+    label={t("app.openMenu", { title: document.title || t("app.untitled") })} startTouchDrag={startTouchDrag} />;
 }

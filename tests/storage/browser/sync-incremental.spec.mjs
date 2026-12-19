@@ -196,7 +196,7 @@ test("upgrades legacy cache and preserves long-note branches through weak networ
     if (!await page.getByRole("button", { name: "New note", exact: true }).isVisible())
       await page.getByRole("button", { name: "Open left sidebar", exact: true }).click();
     await page.locator(".tree-main").filter({ hasText: title }).first().hover();
-    await page.getByRole("button", { name: `Open menu for ${title}`, exact: true }).click();
+    await page.getByRole("button", { name: title, exact: true }).click({ button: "right" });
     const deletionAccepted = page.waitForResponse((response) => response.url().endsWith("/api/objects/batch")
       && response.request().method() === "POST" && response.request().postDataJSON()?.objects?.some((object) => object.deleted));
     await page.getByRole("menuitem", { name: "Move to Trash", exact: true }).click();

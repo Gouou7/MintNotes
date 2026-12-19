@@ -1,103 +1,131 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useEffect, useId, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { overlayFont } from "./overlayFont";
-import {
-  ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem,
-  ContextMenuSeparator, ContextMenuTrigger
-} from "./ui/context-menu";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger
-} from "./ui/dropdown-menu";
+import { startRowTouchHold, type RowTouchDrag } from "./rowTouchHold";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 
-type MenuKind = "context" | "dropdown";
-type MenuActions = { kind: MenuKind; runAfterContextClose: (action: () => void) => void };
-const TOUCH_SLOP = 8;
+type RowElement = ReactElement<ComponentProps<"div">>;
+type MenuActions = { runAfterContextClose: (action: () => void) => void };
+export type RowMenuItems = (Item: typeof DropdownMenuItem, Separator: typeof DropdownMenuSeparator, menu: MenuActions) => ReactNode;
 
-export type RowMenuItems = (Item: typeof ContextMenuItem | typeof DropdownMenuItem,
-  Separator: typeof ContextMenuSeparator | typeof DropdownMenuSeparator, menu: MenuActions) => ReactNode;
+const editable = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const isEditing = (target: EventTarget | null) => target instanceof Element && target.closest(editable) !== null;
 
-function Items({ render, menu }: { render: RowMenuItems; menu: MenuActions }) {
-  return menu.kind === "dropdown" ? <DropdownMenuGroup>{render(DropdownMenuItem, DropdownMenuSeparator, menu)}</DropdownMenuGroup>
-    : <ContextMenuGroup>{render(ContextMenuItem, ContextMenuSeparator, menu)}</ContextMenuGroup>;
-}
-
-export function RowActionMenu({ row, trigger, items, onOpen, className = "context-menu", contextDisabled }: {
-  row: (more: ReactNode) => ReactElement;
-  trigger: ReactElement;
+export function RowActionMenu({ row, items, label, onOpen, className = "context-menu", contextDisabled, startTouchDrag }: {
+  row: RowElement;
   items: RowMenuItems;
+  label: string;
   onOpen?: () => void;
   className?: string;
   contextDisabled?: boolean;
+  startTouchDrag?: (row: HTMLElement) => RowTouchDrag | undefined;
 }) {
-  const [menu, setMenu] = useState<MenuKind | null>(null);
-  const [font, setFont] = useState<ReturnType<typeof overlayFont>>();
-  const pendingContextAction = useRef<(() => void) | null>(null);
-  const heldTouch = useRef<{ x: number; y: number } | null>(null);
-  const cancelTouch = useCallback(() => {
-    heldTouch.current = null;
-    window.removeEventListener("scroll", cancelTouch, true);
-  }, []);
-  useEffect(() => cancelTouch, [cancelTouch, contextDisabled]);
-  const change = (kind: MenuKind, open: boolean, target: EventTarget | null) => {
-    if (open) {
-      pendingContextAction.current = null;
-      onOpen?.();
-      setFont(overlayFont(target));
-      setMenu(kind);
-    } else setMenu((current) => current === kind ? null : current);
+  const menuId = useId();
+  const [open, setOpen] = useState(false);
+  // Keep the position and portal container stable until the close animation finishes.
+  const [menu, setMenu] = useState<{
+    anchor: NonNullable<ComponentProps<typeof DropdownMenuContent>["anchor"]>;
+    font: ReturnType<typeof overlayFont>;
+    container: HTMLElement | undefined;
+  } | null>(null);
+  const cancelTouch = useRef<(() => void) | null>(null);
+  const pointerType = useRef("");
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const keyboardOpen = useRef(false);
+  const pendingAction = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelTouch.current?.(), [contextDisabled]);
+  useEffect(() => {
+    if (!open || contextDisabled) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      // A sidebar drawer also listens for Escape. Close its row menu first.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      returnFocus.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [contextDisabled, open]);
+
+  if (contextDisabled) return row;
+
+  const openAt = (rowElement: HTMLElement, target: EventTarget | null, x: number, y: number, keyboard = false) => {
+    pendingAction.current = null;
+    keyboardOpen.current = keyboard;
+    returnFocus.current = target instanceof HTMLElement && target.matches("button, [tabindex]")
+      ? target
+      : rowElement.querySelector("button, [tabindex]");
+    onOpen?.();
+    setMenu({
+      anchor: { contextElement: rowElement, getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
+      font: overlayFont(target),
+      container: rowElement.closest<HTMLElement>('[role="dialog"]') ?? undefined
+    });
+    setOpen(true);
   };
-  const content = row(<DropdownMenu open={menu === "dropdown"} onOpenChange={(open, { event }) => change("dropdown", open, event.target)}>
-    <DropdownMenuTrigger render={trigger} />
-    <DropdownMenuContent className={className} style={font} align="end">
-      <Items render={items} menu={{ kind: "dropdown", runAfterContextClose: (action) => action() }} />
-    </DropdownMenuContent>
-  </DropdownMenu>);
-  if (contextDisabled) return content;
-  return <ContextMenu open={menu === "context"} onOpenChange={(open, details) => {
-    if (open && details.event.type === "touchstart") {
-      if (!heldTouch.current) {
-        details.cancel();
-        return;
+
+  return <DropdownMenu open={open} modal={false} onOpenChange={setOpen} onOpenChangeComplete={(opened) => {
+    if (opened) {
+      if (keyboardOpen.current) {
+        document.getElementById(menuId)?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+          ?.focus({ preventScroll: true });
       }
-      cancelTouch();
+      return;
     }
-    change("context", open, details.event.target);
-  }}
-    onOpenChangeComplete={(open) => {
-      if (open) return;
-      const action = pendingContextAction.current;
-      pendingContextAction.current = null;
-      // Start editing after Base UI commits the menu unmount and queues focus restoration.
-      if (action) queueMicrotask(action);
-    }}>
-    <ContextMenuTrigger render={content}
-      onTouchStart={(event) => {
-        cancelTouch();
-        if (event.touches.length !== 1) return;
-        const touch = event.touches[0];
-        heldTouch.current = { x: touch.clientX, y: touch.clientY };
-        window.addEventListener("scroll", cancelTouch, { capture: true, passive: true });
-      }}
-      onTouchMove={(event) => {
-        const start = heldTouch.current;
-        if (!start) return;
-        const touch = event.touches[0];
-        if (event.touches.length !== 1 || !touch || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TOUCH_SLOP) {
-          cancelTouch();
-        }
-      }}
-      onTouchEnd={cancelTouch}
-      onTouchCancel={cancelTouch}
-      onContextMenu={(event) => {
-        if ("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch") {
-          // The touch timer owns menu activation, including cancellation after a scroll.
+    const action = pendingAction.current;
+    pendingAction.current = null;
+    if (!action) return;
+    const dialog = menu?.container;
+    if (!dialog) {
+      queueMicrotask(action);
+      return;
+    }
+    // The drawer restores its own focus on the next frame when the focused menu item unmounts.
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      if (dialog.isConnected && !dialog.matches("[hidden], [data-closed]")) action();
+    }));
+  }}>
+    {cloneElement(row, {
+      className: `${row.props.className ?? ""} row-context-trigger`,
+      onPointerDown: (event) => {
+        row.props.onPointerDown?.(event);
+        cancelTouch.current?.();
+        pointerType.current = event.pointerType;
+        if (event.defaultPrevented || event.pointerType !== "touch" || !event.isPrimary || isEditing(event.target)) return;
+        const { target, currentTarget, nativeEvent, clientX, clientY } = event;
+        const canDrag = !(target instanceof Element && target.closest("[data-no-drag]")) && startTouchDrag;
+        cancelTouch.current = startRowTouchHold(
+          currentTarget, nativeEvent, () => openAt(currentTarget, target, clientX, clientY),
+          () => setOpen(false), canDrag ? () => canDrag(currentTarget) : undefined
+        );
+      },
+      onContextMenu: (event) => {
+        if (isEditing(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (pointerType.current === "touch" || ("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")) return;
+        const { currentTarget, target, clientX, clientY } = event;
+        openAt(currentTarget, target, clientX, clientY);
+      },
+      onKeyDown: (event) => {
+        if (!isEditing(event.target) && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
           event.preventDefault();
-          event.preventBaseUIHandler();
-        }
-      }}
-    />
-    <ContextMenuContent className={className} style={font}>
-      <Items render={items} menu={{ kind: "context", runAfterContextClose: (action) => { pendingContextAction.current = action; } }} />
-    </ContextMenuContent>
-  </ContextMenu>;
+          event.stopPropagation();
+          const rect = event.currentTarget.getBoundingClientRect();
+          openAt(event.currentTarget, event.target, rect.left + 12, rect.bottom, true);
+        } else row.props.onKeyDown?.(event);
+      },
+      onDragStart: (event) => {
+        if (pointerType.current === "touch") event.preventDefault();
+        else row.props.onDragStart?.(event);
+      }
+    })}
+    <DropdownMenuContent id={menuId} className={`${className} row-context-menu`} style={menu?.font} aria-label={label}
+      anchor={menu?.anchor} portalContainer={menu?.container} positionMethod="fixed" side="right" alignOffset={4} sideOffset={0}
+      finalFocus={false}>
+      <DropdownMenuGroup>{items(DropdownMenuItem, DropdownMenuSeparator, {
+        runAfterContextClose: (action) => { pendingAction.current = action; }
+      })}</DropdownMenuGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }

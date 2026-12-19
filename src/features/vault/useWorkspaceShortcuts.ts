@@ -84,7 +84,7 @@ export function handleTreeKeyDown(
     onDelete: (ids: string[]) => void;
   }
 ) {
-  if (options.renamingDocumentId || isEditableTarget(event.target)) return;
+  if (!event.currentTarget.contains(event.target as Node) || options.renamingDocumentId || isEditableTarget(event.target)) return;
   const { visibleTree, selectedIds, expanded, treeContainer } = options;
   if (!visibleTree.length) return;
 

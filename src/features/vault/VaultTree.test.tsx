@@ -34,7 +34,6 @@ afterEach(() => {
 function treeMenuActions(onRename: TreeMenuActions["onRename"] = vi.fn()): TreeMenuActions {
   return {
     selection: () => [note], documents: [note],
-    onSelect: vi.fn(),
     onRename,
     onToggleLock: vi.fn(async () => undefined),
     onCreate: vi.fn(async () => "new-object"),
@@ -47,15 +46,18 @@ function treeMenuActions(onRename: TreeMenuActions["onRename"] = vi.fn()): TreeM
   };
 }
 
-function TreeFixture({ draggingIds = new Set(["note-b"]), onRenameCommit }: {
+function TreeFixture({ draggingIds = new Set(["note-b"]), onRenameCommit, onMove = vi.fn(), touch = false }: {
   draggingIds?: ReadonlySet<string>;
   onRenameCommit?: (id: string, value: string) => void;
+  onMove?: (ids: string[], parentId: string | null, beforeId?: string | null) => void;
+  touch?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState<TreeDropTarget | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  return <I18nProvider>
+  const folder = { ...note, objectId: "folder", title: "Folder", kind: "folder" } as const;
+  return <I18nProvider><div className="document-tree">
     <TreeLevel
-      childrenByParent={new Map([[null, [note]]])}
+      childrenByParent={new Map([[null, touch ? [note, folder] : [note]]])}
       parentId={null}
       activeId={null}
       selectedIds={new Set()}
@@ -63,20 +65,20 @@ function TreeFixture({ draggingIds = new Set(["note-b"]), onRenameCommit }: {
       draggingIds={draggingIds}
       dropTarget={dropTarget}
       renamingDocumentId={renamingId}
-      menuActions={onRenameCommit && treeMenuActions(setRenamingId)}
+      menuActions={(touch || onRenameCommit) ? treeMenuActions(setRenamingId) : undefined}
       onDropTarget={setDropTarget}
       onSelect={vi.fn()}
       onContext={vi.fn()}
       onDragSelection={() => [note.objectId]}
       onDragFinish={vi.fn()}
-      onMove={vi.fn()}
+      onMove={onMove}
       onRenameCommit={(id, value) => {
         onRenameCommit?.(id, value);
         setRenamingId(null);
       }}
       onRenameCancel={() => setRenamingId(null)}
     />
-  </I18nProvider>;
+  </div></I18nProvider>;
 }
 
 function dragOver(row: HTMLElement, clientY: number, draggedId = "note-b") {
@@ -95,6 +97,41 @@ function dragOver(row: HTMLElement, clientY: number, draggedId = "note-b") {
 }
 
 describe("VaultTree drag feedback", () => {
+  it("switches from the hold menu to a folder drop without releasing the pointer", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onMove = vi.fn();
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(<TreeFixture touch onMove={onMove} />));
+      const source = container.querySelector(".tree-row button")!;
+      const folder = container.querySelector<HTMLElement>('[data-object-id="folder"]')!;
+      vi.spyOn(folder, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 80, 180, 40));
+      vi.spyOn(document, "elementFromPoint").mockReturnValue(folder);
+      const send = (type: string, clientY: number) => source.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerType: "touch", pointerId: 7, isPrimary: true, clientX: 20, clientY
+      }));
+
+      await act(async () => {
+        send("pointerdown", 50);
+        await vi.advanceTimersByTimeAsync(450);
+      });
+      expect(document.querySelector(".context-menu[role=menu]")).not.toBeNull();
+      await act(async () => send("pointermove", 100));
+      expect(document.querySelector(".tree-touch-preview")?.textContent).toBe(note.title);
+      expect(folder.dataset.dropPosition).toBe("inside");
+      await act(async () => send("pointerup", 100));
+      expect(onMove).toHaveBeenCalledExactlyOnceWith([note.objectId], "folder", null);
+      expect(document.querySelector(".tree-touch-preview")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      window.dispatchEvent(new PointerEvent("pointerdown"));
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
   it("marks the before and after insertion edges independently of sorting", async () => {
     const container = document.createElement("div");
     document.body.append(container);
@@ -136,35 +173,36 @@ describe("VaultTree context menu", () => {
     try {
       await act(async () => root.render(<I18nProvider><TreeRowMenu
         document={note}
-        row={(more) => <div className="tree-row">{more}</div>}
+        row={<div className="tree-row" />}
         onOpen={onOpen}
         actions={treeMenuActions()}
       /></I18nProvider>));
       const row = container.querySelector(".tree-row")!;
       const touch = (type: string, clientY = 40) => {
-        const event = new Event(type, { bubbles: true, cancelable: true });
-        Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: 20, clientY }] });
+        const event = new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 20, clientY
+        });
         row.dispatchEvent(event);
       };
       await act(async () => {
-        touch("touchstart");
-        touch("touchmove", 49);
+        touch("pointerdown");
+        touch("pointermove", 51);
         await vi.advanceTimersByTimeAsync(550);
-        touch("touchend");
-        touch("touchstart");
+        touch("pointerup");
+        touch("pointerdown");
         container.dispatchEvent(new Event("scroll"));
         await vi.advanceTimersByTimeAsync(550);
-        touch("touchend");
+        touch("pointerup");
       });
       expect(onOpen).not.toHaveBeenCalled();
 
       await act(async () => {
-        touch("touchstart");
+        touch("pointerdown");
         await vi.advanceTimersByTimeAsync(550);
-        touch("touchend");
+        touch("pointerup");
       });
       expect(onOpen).toHaveBeenCalledOnce();
-      expect(document.querySelector('[data-slot="context-menu-content"]')).not.toBeNull();
+      expect(document.querySelector('.context-menu[role="menu"]')).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
       vi.useRealTimers();
@@ -183,7 +221,7 @@ describe("VaultTree context menu", () => {
       previousFocus.focus();
       const row = container.querySelector<HTMLElement>(".tree-row")!;
       await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })));
-      const items = [...document.querySelectorAll<HTMLElement>('[data-slot="context-menu-item"]')];
+      const items = [...document.querySelectorAll<HTMLElement>(".context-menu [role=menuitem]")];
       expect(items.map((item) => item.textContent)).not.toContain("Open");
       const rename = items.find((item) => item.textContent === "Rename")!;
       await act(async () => {
@@ -214,16 +252,18 @@ describe("VaultTree context menu", () => {
     const root = createRoot(container);
     await act(async () => root.render(<I18nProvider><TreeRowMenu
       document={note}
-      row={(more) => <div>{more}</div>}
+      row={<div className="tree-row" />}
       onOpen={vi.fn()}
       actions={treeMenuActions()}
     /></I18nProvider>));
 
-    await act(async () => (container.querySelector(".tree-more") as HTMLButtonElement).click());
+    await act(async () => container.querySelector(".tree-row")!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+    ));
     const actions = [...document.querySelectorAll<HTMLElement>(".context-menu [role=menuitem]")];
     expect(actions.length).toBeGreaterThan(0);
     expect(actions.every((action) => action.querySelector("svg"))).toBe(true);
-    expect(actions.map((action) => action.textContent)).toContain("Open");
+    expect(actions.map((action) => action.textContent)).toContain("Rename");
     expect(actions.every((action) => action.textContent?.trim() !== "Move to")).toBe(true);
 
     await act(async () => root.unmount());

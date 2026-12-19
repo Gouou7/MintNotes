@@ -146,7 +146,6 @@ export function VaultWorkspace(props: VaultAppProps) {
   const menuActions: TreeMenuActions = {
     selection: (entry) => selectedIds.has(entry.objectId) ? documents.filter((document) => selectedIds.has(document.objectId)) : [entry],
     documents,
-    onSelect: tree.selectDocument,
     onRename: documentsController.renameDocument,
     onToggleLock: documentsController.toggleNoteLock,
     onCreate: documentsController.createNewDocument,
@@ -253,9 +252,8 @@ export function VaultWorkspace(props: VaultAppProps) {
             onOpenTrash={() => openSettings("trash")}
             pinned={derived.pinned.length > 0 && <div className="pinned-section" role="tree" aria-label={t("app.pinned")}>
               <div className="tree-section-label"><AppIcon icon={Pin} size={8} />{t("app.pinned")}</div>
-              {derived.pinned.map((entry) => <TreeRowMenu key={`pinned-${entry.objectId}`} document={entry} actions={menuActions} onOpen={() => tree.openTreeContext(entry)} row={(more) => <div className={`tree-row pinned-row ${entry.objectId === activeId ? "active" : ""} ${selectedIds.has(entry.objectId) ? "selected" : ""}`} role="treeitem" aria-selected={selectedIds.has(entry.objectId)}>
-                <Button variant="ghost" className="tree-main" onClick={(event) => tree.selectPinnedEntry(entry, event)} title={entry.kind === "folder" ? t("app.folderToggleHint") : undefined}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{syncStatus.failedLocalObjectIds.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>
-                {more}
+              {derived.pinned.map((entry) => <TreeRowMenu key={`pinned-${entry.objectId}`} document={entry} actions={menuActions} onOpen={() => tree.openTreeContext(entry)} row={<div className={`tree-row pinned-row ${entry.objectId === activeId ? "active" : ""} ${selectedIds.has(entry.objectId) ? "selected" : ""}`} role="treeitem" aria-selected={selectedIds.has(entry.objectId)}>
+                <Button variant="ghost" className="tree-main" aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onClick={(event) => tree.selectPinnedEntry(entry, event)} title={entry.kind === "folder" ? t("app.folderToggleHint") : undefined}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{syncStatus.failedLocalObjectIds.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>
               </div>} />)}
             </div>}
           >

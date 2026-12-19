@@ -41,7 +41,7 @@ test("protected history follows a note through trash, restore and permanent clea
   const trashNote = async () => {
     await sidebar();
     await page.locator(".tree-main").filter({ hasText: "Lifecycle sample" }).hover();
-    await page.getByRole("button", { name: "Open menu for Lifecycle sample", exact: true }).click();
+    await page.getByRole("button", { name: "Lifecycle sample", exact: true }).click({ button: "right" });
     const deletionAccepted = page.waitForResponse(response => response.url().endsWith("/api/objects/batch")
       && response.request().method() === "POST" && response.request().postDataJSON()?.objects?.some(object => object.deleted));
     await page.getByRole("menuitem", { name: "Move to Trash", exact: true }).click();

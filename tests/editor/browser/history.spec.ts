@@ -14,30 +14,27 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
     for (const theme of ["dark", "light"] as const) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await page.mouse.move(width / 2, height - 50);
-      await expect(panel.getByRole("button", { name: "创建快照", exact: true })).toHaveCSS("height", "32px");
-      await expect(panel.getByRole("button", { name: "清空历史", exact: true })).toHaveCSS("height", "32px");
-      await expect(panel.locator(".history-panel-actions button").first()).toHaveCSS("border-radius", "9px");
+      await expect(panel.getByRole("button", { name: "保存历史版本", exact: true })).toHaveCSS("height", "36px");
+      await expect(panel.getByRole("button", { name: "清空历史", exact: true })).toHaveCSS("height", "36px");
+      await expect(panel.locator(".history-panel-actions button").first()).toHaveCSS("border-radius", "10px");
       await expect(panel.locator(".history-day h3")).toHaveText("2000-01-01");
       await expect(details).toHaveText("00:00 · 自动保存 · 需联网下载");
       await expect(title).toHaveCSS("font-size", "14px");
       await expect(title).toHaveCSS("font-weight", "400");
       await expect(row).toHaveCSS("height", "44px");
       await expect(shield).toHaveCSS("opacity", "1");
-      await expect(actions).toHaveCSS("opacity", "0");
+      await expect(actions).toHaveCount(0);
 
-      await expect.poll(async () => (await title.boundingBox())!.x - (await panel.boundingBox())!.x).toBeCloseTo(31, 0);
       const titleBox = (await title.boundingBox())!, detailsBox = (await details.boundingBox())!;
+      const unprotectedTitle = (await panel.locator(".history-row").nth(1).locator("strong").boundingBox())!;
+      expect(titleBox.x).toBeCloseTo(unprotectedTitle.x, 1);
       expect(detailsBox.y - titleBox.y - titleBox.height).toBeGreaterThanOrEqual(4);
-      const shieldBox = (await shield.boundingBox())!, dotsBox = (await actions.locator("svg").boundingBox())!;
-      expect(shieldBox.x + shieldBox.width / 2).toBeCloseTo(dotsBox.x + dotsBox.width / 2, 1);
-      expect(shieldBox.y + shieldBox.height / 2).toBeCloseTo(dotsBox.y + dotsBox.height / 2, 1);
       await panel.locator(".history-row").nth(1).hover();
       await panel.screenshot({ path: testInfo.outputPath(`snapshot-${theme}.png`) });
 
       await row.hover();
-      await expect(shield).toHaveCSS("opacity", "0");
-      await expect(actions).toHaveCSS("opacity", "1");
-      await actions.click();
+      await expect(shield).toHaveCSS("opacity", "1");
+      await row.click({ button: "right" });
       const menu = page.locator(".history-context-menu");
       await expect(menu).toBeVisible();
       const menuBox = (await menu.boundingBox())!;
@@ -74,26 +71,38 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
       await input.press("Escape");
       await expect(title).toHaveText("笔记历史一标题");
       await page.mouse.move(width / 2, height - 50);
-      await row.locator(".history-select").focus();
-      await page.keyboard.press("Tab");
-      await expect(actions).toBeFocused();
-      await expect(actions).toHaveCSS("opacity", "1");
-      await expect(shield).toHaveCSS("opacity", "0");
-      await actions.blur();
+      const select = row.locator(".history-select");
+      await select.press("Shift+F10");
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("Home");
+      await expect(menu.getByRole("menuitem", { name: "重命名", exact: true })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(select).toBeFocused();
+      await expect(shield).toHaveCSS("opacity", "1");
     }
   });
 }
 
-test("touch snapshot actions stay visible and usable in a narrow drawer", async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 320, height: 844 }, hasTouch: true, isMobile: true });
+test("long press opens snapshot actions in a narrow drawer", async ({ browser, browserName }) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 844 }, hasTouch: true, isMobile: browserName !== "firefox" });
   try {
     const page = await context.newPage();
     await page.goto("/workspace.html?history&language=zh-CN");
     await page.locator(".right-pane-toggle").tap();
     const row = page.locator(".history-row").first();
-    await expect(row.locator(".history-actions")).toHaveCSS("opacity", "1");
-    await expect(row.locator(".history-protection > svg")).toHaveCSS("opacity", "0");
-    await row.locator(".history-actions").tap();
+    await expect(row.locator(".history-actions")).toHaveCount(0);
+    await expect(row.locator(".history-protection > svg")).toHaveCSS("opacity", "1");
+    const bounds = (await row.boundingBox())!;
+    const x = bounds.x + 20, y = bounds.y + 20;
+    const session = browserName === "chromium" ? await context.newCDPSession(page) : null;
+    const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: x, clientY: y };
+    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    else await row.dispatchEvent("pointerdown", touch);
+    await expect(page.locator(".history-context-menu")).toBeVisible();
+    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    else await row.dispatchEvent("pointerup", touch);
+    await expect(row).not.toHaveClass(/\bactive\b/);
     await expect(page.locator(".history-context-menu")).toBeVisible();
     await page.locator(".history-context-menu").getByRole("menuitem", { name: "取消保留", exact: true }).tap();
     await expect(row.locator(".history-protection")).toHaveCount(0);
