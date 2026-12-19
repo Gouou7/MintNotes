@@ -114,8 +114,14 @@ export function useMobileNavigation(options: Options) {
     };
   }, [options.enabled]);
 
+  const isCurrentVisit = (key: number) => {
+    const record = window.history.state?.[historyKey];
+    return latest.current.enabled && !pending.current && current.current.key === key
+      && record?.session === session.current && record.key === key;
+  };
+
   const open = (page: Page, replace = false) => {
-    if (!latest.current.enabled || pending.current) return;
+    if (!isCurrentVisit(current.current.key)) return;
     const from = current.current;
     const parent = (replace ? from.parent : from) ?? home;
     const visit = { page, parent, depth: parent.depth + 1, key: ++serial.current };
@@ -134,7 +140,7 @@ export function useMobileNavigation(options: Options) {
   };
 
   const back = () => {
-    if (pending.current || !current.current.parent || !latest.current.canNavigate()) return;
+    if (!current.current.parent || !isCurrentVisit(current.current.key) || !latest.current.canNavigate()) return;
     pending.current = true;
     window.history.back();
   };
@@ -145,11 +151,11 @@ export function useMobileNavigation(options: Options) {
     direction: display.direction,
     visitKey: display.visit.key,
     hasSettings: display.visit.page.kind === "settings" || display.visit.parent?.page.kind === "settings",
-    isPending: () => pending.current,
+    isCurrentVisit,
     open,
     back,
     goHome() {
-      if (pending.current || !current.current.depth || !latest.current.canNavigate()) return false;
+      if (!current.current.depth || !isCurrentVisit(current.current.key) || !latest.current.canNavigate()) return false;
       pending.current = true;
       window.history.go(-current.current.depth);
       return true;

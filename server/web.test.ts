@@ -26,7 +26,7 @@ describe("PWA manifest", () => {
     const webRoot = mkdtempSync(join(tmpdir(), "mint-notes-manifest-"));
     const app = Fastify();
     const manifest = { name: "Mint Notes", start_url: "/", icons: [{ src: "/icons/v3/icon-512.png" }] };
-    const windowsManifest = { ...manifest, icons: [{ src: "/icons/v3/icon-circle-512.png" }] };
+    const windowsManifest = { ...manifest, theme_color: "#eff1f2", icons: [{ src: "/icons/v3/icon-circle-512.png" }] };
     try {
       writeFileSync(join(webRoot, "manifest.webmanifest"), JSON.stringify(manifest));
       writeFileSync(join(webRoot, "manifest-windows.webmanifest"), JSON.stringify(windowsManifest));
@@ -48,6 +48,7 @@ describe("PWA manifest", () => {
       expect(android.statusCode).toBe(200);
       expect(android.headers.vary).toBe("User-Agent");
       expect(android.json()).toEqual(manifest);
+      expect(android.json()).not.toHaveProperty("theme_color");
     } finally {
       await app.close();
       rmSync(webRoot, { recursive: true, force: true });

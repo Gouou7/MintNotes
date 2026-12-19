@@ -29,7 +29,7 @@ export async function registerWebRoutes(app: FastifyInstance, webRoot = resolve(
   });
   if (hasWindowsManifest) {
     app.get(`/${MANIFEST}`, async (request, reply) => {
-      // Keep the manifest URL stable for installed apps and vary only its icon list.
+      // Keep the manifest URL stable for installed apps while serving the platform variant.
       const isWindows = /\bWindows NT\b/i.test(request.headers["user-agent"] ?? "");
       return reply.header("Vary", "User-Agent").sendFile(isWindows ? WINDOWS_MANIFEST : MANIFEST);
     });

@@ -130,7 +130,7 @@ export function useMobileWorkspace(
   }, [enabled, mobile.visitKey, mobile.direction, page, shell]);
 
   useMobileWorkspaceSwipe(shell, enabled, mobile.visitKey, {
-    canStart: () => !mobile.isPending() && canNavigate() && !tree.treeDraggingIds.size,
+    canStart: (key) => mobile.isCurrentVisit(key) && canNavigate() && !tree.treeDraggingIds.size,
     targets() {
       const host = shell.current;
       if (!host || page === "home") return [];

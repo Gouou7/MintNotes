@@ -98,7 +98,7 @@ function Workspace() {
     <SettingsButton icon={Trash2} variant="destructive">Delete</SettingsButton>
   </div></div>;
   useMobileWorkspaceSwipe(shell, compactTree, mobile.visitKey, {
-    canStart: () => !mobile.isPending(),
+    canStart: mobile.isCurrentVisit,
     targets() {
       const front = shell.current?.querySelector<HTMLElement>('.mobile-page[data-position="front"]');
       const outline = shell.current?.querySelector<HTMLElement>(".workspace-drawer");

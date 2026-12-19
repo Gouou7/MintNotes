@@ -19,7 +19,8 @@ const manifest = {
   name: "Mint Notes",
   short_name: "Mint Notes",
   description: "Local-first encrypted Markdown notes",
-  theme_color: "#eff1f2",
+  // Explicitly suppress the plugin's green default so Android can use its system navigation bar.
+  theme_color: undefined,
   background_color: "#eff1f2",
   display: "standalone",
   start_url: "/",
@@ -54,7 +55,7 @@ export default defineConfig({
         this.emitFile({
           type: "asset",
           fileName: "manifest-windows.webmanifest",
-          source: JSON.stringify({ ...manifest, icons: installIcons("icon-circle", "any") })
+          source: JSON.stringify({ ...manifest, theme_color: "#eff1f2", icons: installIcons("icon-circle", "any") })
         });
       }
     }

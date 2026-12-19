@@ -23,6 +23,8 @@ function ownsTouch(target: HTMLElement, root: HTMLElement) {
   return false;
 }
 
+const IOS_EDGE_GUARD = 24;
+
 const clamp = (value: number, max: number) => Math.max(0, Math.min(value, max));
 
 export function useMobileWorkspaceSwipe(
@@ -31,7 +33,7 @@ export function useMobileWorkspaceSwipe(
   visitKey: number,
   actions: {
     targets: () => SwipeTarget[];
-    canStart: () => boolean;
+    canStart: (visitKey: number) => boolean;
     commit: (action: Action) => void;
   }
 ) {
@@ -91,9 +93,13 @@ export function useMobileWorkspaceSwipe(
         return;
       }
       const touch = event.touches[0];
+      if (ios && (touch.clientX <= IOS_EDGE_GUARD || touch.clientX >= window.innerWidth - IOS_EDGE_GUARD)) {
+        // An edge swipe can begin while the previous app swipe is settling.
+        if (phase !== "idle") reset();
+        return;
+      }
       const target = event.target;
-      if (!(target instanceof HTMLElement) || composing || !latest.current.canStart()
-        || (ios && (touch.clientX <= 24 || touch.clientX >= window.innerWidth - 24))
+      if (!(target instanceof HTMLElement) || composing || !latest.current.canStart(visitKey)
         || ownsTouch(target, host)) return;
       const time = performance.now();
       finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, time, origin: touch.clientX };
@@ -120,7 +126,7 @@ export function useMobileWorkspaceSwipe(
         const dy = touch.clientY - finger.y;
         if (Math.hypot(dx, dy) < 10) return;
         if (Math.abs(dy) >= Math.abs(dx) * 0.85 || performance.now() - finger.time >= 400
-          || event.defaultPrevented || !event.cancelable || !latest.current.canStart()) {
+          || event.defaultPrevented || !event.cancelable || !latest.current.canStart(visitKey)) {
           reset();
           return;
         }
@@ -144,7 +150,11 @@ export function useMobileWorkspaceSwipe(
         phase = "tracking";
       }
       if (phase !== "tracking") return;
-      if (event.cancelable) event.preventDefault();
+      if (event.defaultPrevented || !event.cancelable) {
+        reset();
+        return;
+      }
+      event.preventDefault();
       sample(touch.clientX);
       distance = clamp(sign() * (touch.clientX - finger.origin), width);
       if (!frame) frame = requestAnimationFrame(writeProgress);
@@ -152,8 +162,8 @@ export function useMobileWorkspaceSwipe(
     const finish = (event: TouchEvent) => {
       if (!finger) return;
       const touch = Array.from(event.changedTouches).find((item) => item.identifier === finger?.id);
-      if (!touch) return;
-      if (phase !== "tracking" || !active) {
+      if (!touch && event.type !== "touchcancel") return;
+      if (!touch || phase !== "tracking" || !active) {
         reset();
         return;
       }
@@ -175,7 +185,7 @@ export function useMobileWorkspaceSwipe(
       host.style.setProperty("--swipe-duration", `${duration}ms`);
       host.style.setProperty("--swipe-progress", shouldCommit ? "1" : "0");
       timer = window.setTimeout(() => {
-        if (!active || !shouldCommit || !latest.current.canStart()) {
+        if (!active || !shouldCommit || !latest.current.canStart(visitKey)) {
           reset();
           return;
         }
