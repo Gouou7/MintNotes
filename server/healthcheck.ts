@@ -1,5 +1,10 @@
+import { createLogOutput, parseLogFormat } from "./logOutput.js";
+
 function reportFailure(code: string, status?: number): void {
-  process.stdout.write(`${JSON.stringify({ event: "healthcheck.failed", code, status })}\n`);
+  createLogOutput(parseLogFormat(process.env.LOG_FORMAT) ?? "pretty", process.stdout).write({
+    level: "error", time: new Date().toISOString(), event: "healthcheck.failed",
+    msg: "health probe failed", code, status
+  });
   process.exitCode = 1;
 }
 

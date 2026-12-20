@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowLeftRight,
   ArrowUpRight,
+  ClipboardList,
   Database,
   ExternalLink,
   Check,
@@ -71,6 +72,7 @@ import type { StorageStatus } from "./storage/useStorageStatus";
 import { LocalStorageSettings, PendingStorage, StorageUsage, SyncStatusSection } from "./storageUsage";
 import { type PendingUsernameRecoveryReset, useAccountCredentials } from "./useAccountCredentials";
 import { useMediaQuery } from "./useMediaQuery";
+import { DiagnosticSection } from "./diagnostics/DiagnosticSection";
 
 const settingsGroups = [
   { label: "settings.navPreferences", tabs: [
@@ -85,6 +87,7 @@ const settingsGroups = [
   ] },
   { label: "settings.navSystem", tabs: [
     { id: "users", label: "settings.admin", icon: ShieldCheck },
+    { id: "diagnostics", label: "diagnostics.title", icon: ClipboardList },
     { id: "about", label: "settings.about", icon: Info }
   ] }
 ] as const;
@@ -109,6 +112,7 @@ function restoreSettingsActionFocus(action: HTMLButtonElement | null) {
 
 export interface SettingsPanelProps {
   initialTab?: SettingsEntry;
+  diagnosticFocusId?: string;
   onOpenTrashPage?: () => void;
   confirmationDialog?: ReactNode;
   storageStatus: StorageStatus;
@@ -141,6 +145,7 @@ export interface SettingsPanelProps {
 
 export function SettingsPanel({
   initialTab = "general",
+  diagnosticFocusId,
   onOpenTrashPage,
   confirmationDialog,
   storageStatus,
@@ -171,7 +176,7 @@ export function SettingsPanel({
   onRefreshHistorySettings,
   onNotify
 }: SettingsPanelProps & { onDismissibleChange: (dismissible: boolean) => void }) {
-  const { transport: { api } } = useWorkspaceServices();
+  const { transport: { api }, diagnostics } = useWorkspaceServices();
   const { formatDateTime, setLanguagePreference, t } = useI18n();
   const confirmation = useConfirmation();
   const compactTabs = useMediaQuery("(max-width: 720px)");
@@ -670,6 +675,10 @@ export function SettingsPanel({
 
         <TabsContent value="migration" className="settings-page note-storage-settings">
           <MigrationStorageSection onImport={onImport} onExport={onExport} onNotify={onNotify} />
+        </TabsContent>
+
+        <TabsContent value="diagnostics" className="settings-page">
+          {tab === "diagnostics" && <DiagnosticSection log={diagnostics} focusId={diagnosticFocusId} confirm={confirmation.request} />}
         </TabsContent>
 
         <TabsContent value="about" className="settings-page about-settings">

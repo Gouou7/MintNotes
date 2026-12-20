@@ -49,6 +49,7 @@ export async function createRouteApplication(options: RouteApplicationOptions = 
       disableRequestLogging: true,
       requestIdLogLabel: "requestId"
     }),
+    requestIdHeader: false,
     genReqId: serverRequestId,
     trustProxy: config.trustProxy,
     bodyLimit: 2 * 1024 * 1024

@@ -1,3 +1,5 @@
+import { apiFailureDiagnostic } from "../../api";
+import type { DiagnosticPhase, DiagnosticReason } from "../diagnostics/events";
 import { useWorkspaceServices } from "../session/workspaceServices";
 import { persistWithCacheRecovery } from "../../storage/cache";
 import { persistBodyBlocks } from "../../storage/noteBodies";
@@ -41,7 +43,7 @@ function plainObject(object: PersistableObject): VaultObject {
 }
 
 export function useObjectPersistence(dependencies: ObjectPersistenceDependencies) {
-  const { cryptoClient } = useWorkspaceServices();
+  const { cryptoClient, diagnostics } = useWorkspaceServices();
   const coordinator = useRef(new ObjectWriteCoordinator());
   const writerId = useRef(crypto.randomUUID());
 
@@ -58,6 +60,9 @@ export function useObjectPersistence(dependencies: ObjectPersistenceDependencies
     if (object.kind !== "attachment" && object.bodyPending) throw new Error("The note body has not been verified");
     dependencies.setSaveState("saving");
     const key = localKey(dependencies.userId, object.objectId);
+    const diagnosticScope = `save:${object.objectId}`;
+    let phase: DiagnosticPhase = "save-read";
+    let reason: DiagnosticReason = "LOCAL_STORAGE";
     const coordinated = await coordinator.current.enqueue(key, async () => {
       const pending = await localDb.outbox.get(key);
       if (!dependencies.isActive()) return object;
@@ -66,6 +71,8 @@ export function useObjectPersistence(dependencies: ObjectPersistenceDependencies
       const next = prepareObjectForPersistence(object, baseRevision, {
         preserveUpdatedAt: options.preserveUpdatedAt
       });
+      phase = "save-encrypt";
+      reason = "ENCRYPTION_FAILED";
       const encrypted = await cryptoClient.encryptObject(
         dependencies.userId,
         object.objectId,
@@ -74,6 +81,7 @@ export function useObjectPersistence(dependencies: ObjectPersistenceDependencies
         plainObject(next)
       );
       if (!dependencies.isActive()) return object;
+      diagnostics?.observe(diagnosticScope, { phase, outcome: "ok" });
       const localObject: LocalEncryptedObject = {
         key,
         userId: dependencies.userId,
@@ -99,6 +107,8 @@ export function useObjectPersistence(dependencies: ObjectPersistenceDependencies
         writerId: writerId.current,
         ...(pending?.upload ? { upload: pending.upload } : {})
       };
+      phase = "save-write";
+      reason = "LOCAL_STORAGE";
       await persistWithCacheRecovery(dependencies.userId, () => localDb.transaction("rw", [localDb.objects, localDb.outbox, localDb.bodyBlocks, localDb.recoveries, localDb.attachmentChunks, localDb.historySnapshots], async () => {
         if (!dependencies.isActive()) return;
         const latest = await localDb.outbox.get(key);
@@ -126,11 +136,15 @@ export function useObjectPersistence(dependencies: ObjectPersistenceDependencies
       }));
       return dependencies.isActive() ? next : object;
     }).catch((error: unknown) => {
-      if (dependencies.isActive()) dependencies.onPersistenceError(object.objectId, error);
+      if (dependencies.isActive()) {
+        diagnostics?.fail(diagnosticScope, { phase, localSave: "incomplete", ...apiFailureDiagnostic(error, reason) }, 1, error);
+        dependencies.onPersistenceError(object.objectId, error);
+      }
       throw error;
     });
 
     if (!dependencies.isActive()) return object;
+    diagnostics?.recover(diagnosticScope, { phase: "save-write", localSave: "complete" });
     dependencies.onPersistenceSuccess(object.objectId);
     const commitState = typeof options.commitState === "function"
       ? options.commitState()

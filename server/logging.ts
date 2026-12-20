@@ -1,10 +1,16 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type FastifyBaseLogger,
   type FastifyInstance,
-  type FastifyLoggerOptions,
-  type FastifyRequest
+  type FastifyRequest,
+  type FastifyServerOptions
 } from "fastify";
+import { createLogOutput, parseLogFormat, type LogDestination, type LogFormat } from "./logOutput.js";
+
+export type { LogDestination } from "./logOutput.js";
 
 export const LOG_LEVELS = [
   "trace",
@@ -17,26 +23,11 @@ export const LOG_LEVELS = [
 ] as const;
 
 export type LogLevel = typeof LOG_LEVELS[number];
-export interface ServerLoggerOptions extends FastifyLoggerOptions {
-  base?: { bootId: string } | null;
-  redact?: { paths: string[]; censor: string };
-  transport?: {
-    target: string;
-    options: {
-      colorize: boolean;
-      singleLine: boolean;
-      translateTime: string;
-      ignore: string;
-    };
-  };
-}
-export interface LogDestination {
-  write(message: string): void;
-}
+type ServerLoggerOptions = Exclude<FastifyServerOptions["logger"], boolean | undefined>;
 
 interface LoggerConfig {
-  production: boolean;
   logLevel: LogLevel;
+  logFormat: LogFormat;
   bootId?: string;
 }
 
@@ -86,30 +77,19 @@ const REDACT_PATHS = [
 
 export function createLoggerOptions(
   config: LoggerConfig,
-  destination?: LogDestination
+  destination: LogDestination = process.stdout
 ): ServerLoggerOptions {
-  const common: ServerLoggerOptions = {
+  return {
     level: config.logLevel,
+    timestamp: () => `,"time":"${new Date().toISOString()}"`,
+    formatters: { level: (label: string) => ({ level: label }) },
     base: config.bootId ? { bootId: config.bootId } : null,
+    stream: createLogOutput(config.logFormat, destination).stream,
     redact: { paths: REDACT_PATHS, censor: REDACTED },
     serializers: {
       err(error) {
-        const { errorType, errorCode } = safeError(error);
-        return { type: errorType, message: REDACTED, stack: REDACTED, errorCode };
-      }
-    }
-  };
-  if (destination) return { ...common, stream: destination };
-  if (config.production) return common;
-  return {
-    ...common,
-    transport: {
-      target: "pino-pretty",
-      options: {
-        colorize: true,
-        singleLine: true,
-        translateTime: "HH:MM:ss.l",
-        ignore: "pid,hostname"
+        const { errorType, ...details } = safeError(error);
+        return { type: errorType, message: REDACTED, stack: REDACTED, ...details };
       }
     }
   };
@@ -147,26 +127,59 @@ export class LogReferenceFactory {
 export interface SafeError {
   errorType: "Error" | "UnknownError";
   errorCode?: string;
+  errorFrames?: string[];
 }
 
 const safeErrorCodes = new Set([
-  "INVALID_LOG_LEVEL", "INVALID_HOST", "INVALID_PORT", "INVALID_APP_ORIGIN",
+  "INVALID_LOG_LEVEL", "INVALID_LOG_FORMAT", "INVALID_HOST", "INVALID_PORT", "INVALID_APP_ORIGIN",
   "INVALID_ALLOW_REGISTRATION", "INVALID_MAX_ATTACHMENT_SIZE_MB", "INVALID_USER_STORAGE_QUOTA_MB",
   "INVALID_USER_HISTORY_QUOTA_MB", "INVALID_SESSION_TTL_HOURS", "INVALID_TRUST_PROXY", "INVALID_NOTE_BODY_CHUNKING", "INVALID_NOTE_CATALOG_SYNC",
   "STORAGE_IN_USE_STOP_SERVICE_FIRST", "STORAGE_LOCK_INVALID",
   "SCHEMA_UNSUPPORTED", "BACKUP_INTEGRITY_FAILED",
+  "BACKUP_SOURCE_MISSING", "RESTORE_SOURCE_REQUIRED", "RESTORE_SOURCE_MUST_BE_BACKUP",
+  "RESTORE_SCHEMA_UNSUPPORTED", "COMPACT_INTEGRITY_FAILED", "INVALID_MAINTENANCE_COMMAND",
   "EACCES", "EPERM", "EROFS", "ENOSPC", "ENOENT", "ENOTDIR", "EISDIR",
   "EADDRINUSE", "EADDRNOTAVAIL", "ENOTFOUND", "ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND",
   "SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_CANTOPEN", "SQLITE_PERM", "SQLITE_READONLY",
   "SQLITE_IOERR", "SQLITE_FULL", "SQLITE_CORRUPT", "SQLITE_NOTADB"
 ]);
 
+const codeRoot = dirname(fileURLToPath(import.meta.url));
+const sourceRoots = new Set([codeRoot, resolve(codeRoot, "../server")]);
+
+function safeErrorFrames(error: Error): string[] {
+  const frames: string[] = [];
+  try {
+    const stack = error.stack;
+    if (typeof stack !== "string") return frames;
+    for (const line of stack.split("\n").slice(1)) {
+      const frame = /^\s+at (?:.*? \()?((?:file:\/\/|\/|[A-Za-z]:[\\/]).+):(\d{1,7}):(\d{1,5})\)?$/.exec(line);
+      if (!frame) continue;
+      const file = frame[1].startsWith("file://") ? fileURLToPath(frame[1]) : frame[1];
+      for (const root of sourceRoots) {
+        const path = relative(root, file).replaceAll("\\", "/");
+        if (!path.startsWith("..") && /^[\w./-]+\.(?:js|ts)$/.test(path) && existsSync(file)) {
+          frames.push(`server/${path}:${frame[2]}:${frame[3]}`);
+          break;
+        }
+      }
+      if (frames.length === 8) break;
+    }
+  } catch {
+    // Stack extraction is optional and must never interrupt error reporting.
+  }
+  return frames;
+}
+
 export function safeError(error: unknown): SafeError {
   if (!(error instanceof Error)) return { errorType: "UnknownError" };
   const code = (error as Error & { code?: unknown }).code;
+  const knownCode = typeof code === "string" && safeErrorCodes.has(code) ? code : undefined;
+  const errorFrames = safeErrorFrames(error);
   return {
     errorType: "Error",
-    ...(typeof code === "string" && safeErrorCodes.has(code) ? { errorCode: code } : {})
+    ...(knownCode ? { errorCode: knownCode } : {}),
+    ...(errorFrames.length ? { errorFrames } : {})
   };
 }
 
@@ -216,46 +229,52 @@ export function createBootLogger(environment: NodeJS.ProcessEnv = process.env, d
   const version = environment.APP_VERSION === "development" || /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(environment.APP_VERSION ?? "")
     ? environment.APP_VERSION : "development";
   const configuredLevel = LOG_LEVELS.find((level) => level === environment.LOG_LEVEL) ?? "info";
+  const format = parseLogFormat(environment.LOG_FORMAT) ?? "pretty";
+  const output = createLogOutput(format, destination, environment);
   const includeInfo = LOG_LEVELS.indexOf(configuredLevel) <= LOG_LEVELS.indexOf("info");
   let phase: FailurePhase = "module_load";
   let failed = false;
 
-  function write(level: 30 | 60, event: string, msg: string, fields: Record<string, unknown> = {}) {
-    if (level === 30 && !includeInfo) return;
-    destination.write(`${JSON.stringify({ level, time: Date.now(), bootId, event, ...fields, msg })}\n`);
+  function write(level: "info" | "fatal", event: string, msg: string, fields: Record<string, unknown> = {}) {
+    if (level === "info" && !includeInfo) return;
+    output.write({ level, time: new Date().toISOString(), bootId, event, ...fields, msg });
   }
 
   return {
     bootId,
-    starting: () => write(30, "server.starting", "server process starting", { version, logLevel: configuredLevel }),
+    starting: () => write("info", "server.starting", "server process starting", { version, logLevel: configuredLevel, logFormat: format }),
     step(step: StartupStep) {
       phase = step.phase;
-      write(30, "server.startup_step", "server startup step", step);
+      write("info", "server.startup_step", "server startup step", step);
     },
     started(port: number, production: boolean) {
       phase = "runtime";
-      write(30, "server.started", "server listening", {
+      write("info", "server.started", "server listening", {
         version, port, mode: production ? "production" : "development", logLevel: configuredLevel,
         durationMs: Math.round(performance.now() - startedAt)
       });
     },
-    stopping: (signal: ServerSignal) => write(30, "server.stopping", "server stopping", { signal }),
-    stopped: (signal: ServerSignal) => write(30, "server.stopped", "server stopped", { signal }),
+    stopping: (signal: ServerSignal) => write("info", "server.stopping", "server stopping", { signal }),
+    stopped: (signal: ServerSignal) => write("info", "server.stopped", "server stopped", { signal }),
     fatal(source: FatalSource, error: unknown) {
       if (failed) return;
       failed = true;
       const failurePhase = source === "shutdown" ? "shutdown" : phase;
       const safe = safeError(error);
       const { code, hint } = fatalDiagnostic(failurePhase, safe);
-      write(60, "server.fatal", "server fatal error", {
-        source, phase: failurePhase, errorType: safe.errorType, code, causeCode: safe.errorCode, hint
+      write("fatal", "server.fatal", "server fatal error", {
+        source, phase: failurePhase, errorType: safe.errorType, errorFrames: safe.errorFrames, code, causeCode: safe.errorCode, hint
       });
     }
   };
 }
 
 export interface ServerLogEventFields {
-  "security.origin_rejected": { reason: "missing" | "mismatch" };
+  "security.origin_rejected": {
+    reason: "missing" | "mismatch";
+    detail?: "insecure_proxy_scheme" | "scheme" | "host" | "port" | "invalid_origin" | "other";
+    originMode: "configured" | "automatic";
+  };
   "application.created": { actorRef: LogReference };
   "application.revoked": { actorRef: LogReference };
   "application.removed": { actorRef: LogReference };
@@ -275,7 +294,6 @@ export interface ServerLogEventFields {
   "admin.account_status_changed": { actorRef: LogReference; targetRef: LogReference; disabled: boolean };
   "admin.account_deleted": { actorRef: LogReference; targetRef: LogReference };
   "sync.object_conflict": { actorRef: LogReference; objectRef: LogReference; reason: "revision" | "objectType" | "idempotency" };
-  "sync.batch_completed": { actorRef: LogReference; count: number; accepted: number; idempotent: number; conflicts: number };
   "storage.quota_rejected": { actorRef: LogReference; resource: "objects" | "attachments" | "history" };
   "sync.purge_completed": { actorRef: LogReference; count: number };
   "sync.purge_blocked": { actorRef: LogReference; count: number; reason: "conflict" | "protected_history" };
@@ -304,7 +322,6 @@ const EVENT_MESSAGES: Record<keyof ServerLogEventFields, string> = {
   "admin.account_status_changed": "account status changed",
   "admin.account_deleted": "account deleted",
   "sync.object_conflict": "object synchronization conflict",
-  "sync.batch_completed": "object batch processed",
   "storage.quota_rejected": "storage quota rejected write",
   "sync.purge_completed": "object purge completed",
   "sync.purge_blocked": "object purge blocked",
@@ -329,10 +346,81 @@ function apiRoute(request: FastifyRequest): string {
   return typeof route === "string" && route.startsWith("/api") ? route : "unmatched";
 }
 
+type SyncLogOutcome =
+  | { outcome: "no_change" | "reconcile" | "reset" }
+  | { outcome: "changes"; count: number }
+  | { outcome: "batch"; accepted: number; idempotent: number; conflicts: number };
+
+const syncOutcomes = new WeakMap<FastifyRequest, SyncLogOutcome>();
+const reasonCodes = new WeakMap<FastifyRequest, string>();
+const streaming = new WeakSet<FastifyRequest>();
+const quietReads = new Set(["/api/health", "/api/auth/me", "/api/account/storage"]);
+const SLOW_REQUEST_MS = 1_000;
+
+export function describeSyncRequest(request: FastifyRequest, outcome: SyncLogOutcome) {
+  syncOutcomes.set(request, outcome);
+}
+
+export function describeOriginRejection(request: FastifyRequest, code: "ORIGIN_REQUIRED" | "CROSS_ORIGIN_REJECTED") {
+  reasonCodes.set(request, code);
+}
+
+export function startSyncStreamLog(request: FastifyRequest) {
+  streaming.add(request);
+  const opened = performance.now();
+  let logged = false;
+  return (reason: "client_disconnect" | "server_closed" | "session_unavailable" | "stream_error", error?: unknown) => {
+    if (logged) return;
+    logged = true;
+    const fields = {
+      event: "sync.stream_closed", requestId: request.id, route: apiRoute(request), reason,
+      durationMs: Math.round(performance.now() - opened)
+    };
+    if (reason === "stream_error") {
+      request.log.error({ ...fields, ...safeError(error) }, "sync event stream failed");
+    } else request.log.debug(fields, "sync event stream closed");
+  };
+}
+
 export function registerHttpLogging(app: FastifyInstance): void {
-  const reasonCodes = new WeakMap<FastifyRequest, string>();
+  const errors = new WeakMap<FastifyRequest, SafeError>();
+  const logged = new WeakSet<FastifyRequest>();
+  const finish = (request: FastifyRequest, statusCode: number | undefined, elapsed: number, disconnected = false) => {
+    if (logged.has(request) || streaming.has(request)) return;
+    logged.add(request);
+    const route = apiRoute(request);
+    const reasonCode = reasonCodes.get(request);
+    if (route === "unmatched" && !reasonCode) return;
+    const sync = syncOutcomes.get(request);
+    const fields = {
+      event: "http.request_completed",
+      requestId: request.id,
+      method: request.method,
+      route,
+      statusCode,
+      reasonCode,
+      durationMs: Math.round(elapsed * 100) / 100,
+      ...sync,
+      ...(disconnected ? { outcome: "client_disconnect" } : {})
+    };
+    if (statusCode !== undefined && statusCode >= 500) {
+      request.log.error({ ...fields, ...errors.get(request) }, "API request completed with server error");
+    } else if ((statusCode !== undefined && statusCode >= 400) || (sync?.outcome === "batch" && sync.conflicts > 0)) {
+      request.log.warn(fields, "API request requires attention");
+    } else if (disconnected || (elapsed < SLOW_REQUEST_MS
+      && ((request.method === "GET" && quietReads.has(route)) || sync?.outcome === "no_change"))) {
+      request.log.debug(fields, "API request completed");
+    } else {
+      request.log.info(fields, "API request completed");
+    }
+  };
+
   app.addHook("onRequest", async (request, reply) => {
     reply.header("X-Request-ID", request.id);
+    // A closed connection can bypass onResponse. Successful streams own their close event.
+    if (apiRoute(request) !== "unmatched") reply.raw.once("close", () => {
+      if (!reply.raw.writableFinished) finish(request, reply.raw.headersSent ? reply.raw.statusCode : undefined, reply.elapsedTime, true);
+    });
   });
 
   app.addHook("preSerialization", async (request, reply, payload) => {
@@ -344,45 +432,39 @@ export function registerHttpLogging(app: FastifyInstance): void {
   });
 
   app.addHook("onError", async (request, _reply, error) => {
-    const route = apiRoute(request);
-    if (route === "/api/health" || route === "unmatched") return;
-    request.log.error({
-      event: "http.request_error",
-      requestId: request.id,
-      method: request.method,
-      route,
-      ...safeError(error)
-    }, "API request raised an unexpected error");
+    errors.set(request, safeError(error));
+    if (typeof error.code === "string" && responseReasonCodes.has(error.code)) reasonCodes.set(request, error.code);
   });
 
   app.addHook("onResponse", async (request, reply) => {
-    const route = apiRoute(request);
-    const reasonCode = reasonCodes.get(request);
-    if (route === "/api/health" || (route === "unmatched" && !reasonCode)) return;
-    const fields = {
-      event: "http.request_completed",
-      requestId: request.id,
-      method: request.method,
-      route,
-      statusCode: reply.statusCode,
-      ...(reasonCode ? { reasonCode } : {}),
-      durationMs: Math.round(reply.elapsedTime * 100) / 100
-    };
-    if (reply.statusCode >= 500) {
-      request.log.error(fields, "API request completed with server error");
-    } else if (reply.statusCode >= 400) {
-      request.log.warn(fields, "API request completed with client error");
-    } else {
-      request.log.info(fields, "API request completed");
-    }
+    finish(request, reply.statusCode, reply.elapsedTime);
   });
+}
+
+export async function runMaintenanceCommand(command: string, task: () => unknown | Promise<unknown>) {
+  const format = parseLogFormat(process.env.LOG_FORMAT);
+  try {
+    if (!format) throw Object.assign(new Error("Invalid LOG_FORMAT"), { code: "INVALID_LOG_FORMAT" });
+    await task();
+  } catch (error) {
+    const fields = safeError(error);
+    createLogOutput(format ?? "pretty", process.stderr).write({
+      level: "error", time: new Date().toISOString(), event: "maintenance.command_failed",
+      msg: "maintenance command failed", command, ...fields,
+      hint: fields.errorCode ? "Check the reported failure and the deployment guide."
+        : "Check command arguments, available disk space, and data directory permissions."
+    });
+    process.exitCode = 1;
+  }
 }
 
 const responseReasonCodes = new Set([
   "BROWSER_SESSION_INVALID", "BROWSER_SESSION_CHANGED", "BROWSER_UPGRADE_REQUIRED", "DEVICE_REAUTH_REQUIRED",
   "PROTOCOL_UPGRADE_REQUIRED", "CLIENT_UPGRADE_REQUIRED", "SERVER_UPGRADE_REQUIRED", "APPLICATION_VERSION_INVALID",
   "SYNC_RECONCILE_REQUIRED", "OWNERSHIP_INCOMPLETE",
-  "CONTENT_QUOTA_EXCEEDED", "HISTORY_QUOTA_EXCEEDED", "METADATA_QUOTA_EXCEEDED"
+  "CONTENT_QUOTA_EXCEEDED", "HISTORY_QUOTA_EXCEEDED", "METADATA_QUOTA_EXCEEDED",
+  "BODY_BLOCK_MISSING", "OPERATION_EXPIRED", "ATTACHMENT_OWNERSHIP_CONFLICT", "FST_ERR_RATE_LIMIT",
+  "CROSS_ORIGIN_REJECTED", "ORIGIN_REQUIRED"
 ]);
 
 export function serverRequestId(): string {

@@ -12,7 +12,7 @@ import { SyncEventHub } from "../syncEvents.js";
 import { purgeTargets } from "../trash.js";
 import { authenticatedScope, type ScopeResolver, type AuthGuard, type SessionUser } from "../types.js";
 import { objectBatchSchema, objectSchema, StorageQuotaError, writeObject } from "./objectStore.js";
-import { LogReferenceFactory, logEvent } from "../logging.js";
+import { describeSyncRequest, LogReferenceFactory, logEvent, startSyncStreamLog } from "../logging.js";
 
 export function registerSyncRoutes(
   app: FastifyInstance,
@@ -47,6 +47,8 @@ export function registerSyncRoutes(
     }
     const user = request.sessionUser as SessionUser;
     const session = request.sessionContext!;
+    const latest = syncState(db, user.id).head;
+    const logClose = startSyncStreamLog(request);
     reply.hijack();
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -63,30 +65,33 @@ export function registerSyncRoutes(
       clientId: parsed.data.clientId,
       response: reply.raw
     });
-    const latest = syncState(db, user.id).head;
     if (latest > parsed.data.since) {
       reply.raw.write(`event: changed\ndata: ${JSON.stringify({ cursor: latest })}\n\n`);
     }
     const heartbeat = setInterval(() => {
-      const active = db.prepare(`
+      try {
+        const active = db.prepare(`
         SELECT 1
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.session_id = ? AND s.user_id = ? AND s.revoked_at IS NULL
           AND s.expires_at > ? AND u.disabled = 0
       `).get(session.id, user.id, new Date().toISOString());
-      if (!active || reply.raw.destroyed || reply.raw.writableEnded) {
-        clearInterval(heartbeat);
-        unsubscribe();
-        if (!reply.raw.writableEnded) reply.raw.end();
-        return;
+        if (!active) {
+          logClose("session_unavailable");
+          if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
+        } else if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.write(": keep-alive\n\n");
+      } catch (error) {
+        logClose("stream_error", error);
+        reply.raw.destroy();
       }
-      reply.raw.write(": keep-alive\n\n");
     }, 25_000);
     heartbeat.unref();
-    request.raw.once("close", () => {
+    reply.raw.once("error", (error) => logClose("stream_error", error));
+    reply.raw.once("close", () => {
       clearInterval(heartbeat);
       unsubscribe();
+      logClose(reply.raw.writableFinished ? "server_closed" : "client_disconnect");
     });
     return reply;
   });
@@ -96,9 +101,11 @@ export function registerSyncRoutes(
     const state = syncState(db, userId);
     const query = request.query as { epoch?: string; since?: string };
     const since = Number(query.since ?? 0);
+    const reconcile = query.epoch !== state.epoch || !validSyncLease(db, userId, request.headers["x-webmd-sync-lease"])
+      || !Number.isSafeInteger(since) || since < state.floor || since > state.head;
+    describeSyncRequest(request, { outcome: reconcile ? "reconcile" : "no_change" });
     return { ...state, protocolVersion: 3, noteCatalogEnabled: catalogEnabled, bodyChunkingEnabled: config.bodyChunkingEnabled !== false, serverTime: new Date().toISOString(),
-      reconcile: query.epoch !== state.epoch || !validSyncLease(db, userId, request.headers["x-webmd-sync-lease"])
-        || !Number.isSafeInteger(since) || since < state.floor || since > state.head,
+      reconcile,
       lease: issueSyncLease(db, userId) };
   });
   app.get(`${apiPrefix}/sync/snapshot`, { preHandler: authenticate }, async (request, reply) => {
@@ -119,12 +126,16 @@ export function registerSyncRoutes(
     const { since, limit, epoch } = parsed.data;
     const state = syncState(db, scope.userId);
     const view = catalogEnabled && parsed.data.view === "catalog";
-    if ((epoch && epoch !== state.epoch) || since < state.floor || since > state.head) return { changes: [], cursor: state.head, hasMore: false, reset: true, epoch: state.epoch };
+    if ((epoch && epoch !== state.epoch) || since < state.floor || since > state.head) {
+      describeSyncRequest(request, { outcome: "reset" });
+      return { changes: [], cursor: state.head, hasMore: false, reset: true, epoch: state.epoch };
+    }
     const rows = db.prepare(`SELECT c.sequence, c.object_id, c.revision AS change_revision, c.category, c.change_type, c.created_at AS change_created_at,
         o.object_type, o.ciphertext, o.nonce, o.encryption_version, o.revision, o.deleted, o.trashed_at, o.body_block_ids, o.owner_note_id${view ? `, ${catalogColumns}` : ""}
       FROM changes c LEFT JOIN objects o ON o.user_id = c.user_id AND o.object_id = c.object_id
       ${view ? catalogJoin : ""}
       WHERE c.user_id = ? AND c.sequence > ? ORDER BY c.sequence LIMIT ?`).all(scope.userId, since, limit) as any[];
+    describeSyncRequest(request, rows.length ? { outcome: "changes", count: rows.length } : { outcome: "no_change" });
     return { epoch: state.epoch, floor: state.floor,
       changes: rows.map((r) => ({ ...objectResponse(r, view), sequence: r.sequence, serverUpdatedAt: r.change_created_at,
         ...(r.category === "history" ? { historyVersion: r.change_revision } : {}), purged: r.change_type === "purge" })),
@@ -230,12 +241,17 @@ export function registerSyncRoutes(
     }
     const scope = getScope(request);
     if (!validSyncLease(db, scope.userId, request.headers["x-webmd-sync-lease"])) return reply.code(409).send({ error: "Reconcile before uploading", code: "SYNC_RECONCILE_REQUIRED" });
-    let results;
+    const results: ReturnType<typeof writeObject>[] = [];
+    const summary = { outcome: "batch" as const, accepted: 0, idempotent: 0, conflicts: 0 };
     try {
-      results = parsed.data.objects.map(({ objectId, ...body }) => (
-        writeObject(db, scope, objectId, body, config.userStorageQuotaBytes, config.bodyChunkingEnabled !== false, catalogEnabled)
-      ));
+      for (const { objectId, ...body } of parsed.data.objects) {
+        const result = writeObject(db, scope, objectId, body, config.userStorageQuotaBytes, config.bodyChunkingEnabled !== false, catalogEnabled);
+        results.push(result);
+        if (result.status === "conflict") summary.conflicts += 1;
+        else summary[result.status] += 1;
+      }
     } catch (error) {
+      describeSyncRequest(request, summary);
       if (error instanceof StorageQuotaError) {
         logEvent(request.log, "warn", "storage.quota_rejected", {
           actorRef: logRefs.create("user", scope.userId),
@@ -259,16 +275,7 @@ export function registerSyncRoutes(
         sourceClientId.success ? sourceClientId.data : undefined
       );
     }
-    const accepted = results.filter((result) => result.status === "accepted").length;
-    const idempotent = results.filter((result) => result.status === "idempotent").length;
-    const conflicts = results.filter((result) => result.status === "conflict").length;
-    logEvent(request.log, conflicts ? "warn" : "debug", "sync.batch_completed", {
-      actorRef: logRefs.create("user", scope.userId),
-      count: results.length,
-      accepted,
-      idempotent,
-      conflicts
-    });
+    describeSyncRequest(request, summary);
     return { results };
   });
 

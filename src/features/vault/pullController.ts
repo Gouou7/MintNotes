@@ -1,4 +1,6 @@
+import { apiFailureDiagnostic, apiResponseDiagnostic } from "../../api";
 import { ensureBodyBlocks, persistBodyBlocks } from "../../storage/noteBodies";
+import { diagnosticFailureThreshold, isDiagnosticCancellation } from "../diagnostics/events";
 import type { EncryptedNoteBodyBlock, EncryptedObject, VaultDocument } from "@mint-notes/application-client";
 import { catalogSourceDigest } from "@mint-notes/application-client/crypto";
 import { operationExpired, operationId } from "@mint-notes/application-client";
@@ -97,11 +99,18 @@ export async function pullVaultChanges(dependencies: PullControllerDependencies)
       `/api/sync?since=${cursor}&limit=500&compact=1${dependencies.epoch ? `&epoch=${encodeURIComponent(dependencies.epoch)}` : ""}${dependencies.catalog ? "&view=catalog" : ""}`
     ));
     if (!isActive()) return { ...total, complete: false };
+    const diagnostic = dependencies.services.diagnostics;
+    const request = apiResponseDiagnostic(page);
+    if (page.changes.length || page.reset) diagnostic?.observe("sync-pull", {
+      phase: "sync-pull", outcome: page.reset ? "pending" : "ok", count: page.changes.length,
+      reason: page.reset ? "RECONCILE" : undefined, request
+    });
     if (page.reset || (!dependencies.fetchPage && dependencies.epoch && (!("epoch" in page) || page.epoch !== dependencies.epoch))) throw new SyncCursorResetRequired();
     if (!Number.isSafeInteger(page.cursor) || page.cursor < cursor || (page.hasMore && !dependencies.reconcileSnapshot && page.cursor <= cursor)) throw new SyncCursorResetRequired();
     if ((dependencies.validateSequence || (!dependencies.fetchPage && dependencies.epoch)) && page.changes.some((change, index) =>
       !Number.isSafeInteger(change.sequence) || change.sequence <= (index ? page.changes[index - 1].sequence : cursor) || change.sequence > page.cursor)) throw new SyncCursorResetRequired();
     const result = emptyResult();
+    let pageFailure: ReturnType<typeof apiFailureDiagnostic> | undefined;
     const candidates: Candidate[] = [];
     const blocked = new Set<string>();
     for (let change of page.changes) {
@@ -159,7 +168,11 @@ export async function pullVaultChanges(dependencies: PullControllerDependencies)
             ));
             if (decrypted.kind !== change.objectType || decrypted.deleted !== change.deleted) throw new Error("Invalid object envelope");
           }
-        } catch {
+        } catch (error) {
+          if (isActive() && !isDiagnosticCancellation(error)) {
+            const failed = apiFailureDiagnostic(error, "INTEGRITY_FAILED");
+            if (!pageFailure || diagnosticFailureThreshold(failed) < diagnosticFailureThreshold(pageFailure)) pageFailure = failed;
+          }
           result.failedObjectIds.add(change.objectId);
           blocked.add(change.objectId);
           continue;
@@ -223,7 +236,10 @@ export async function pullVaultChanges(dependencies: PullControllerDependencies)
         }
       }
       if (pending?.operation === "upsert" || candidate.recoverySource) {
-        const conflict = await dependencies.preserveConflict(candidate.recoverySource ?? pending!);
+        const conflict = await dependencies.preserveConflict(candidate.recoverySource ?? pending!).catch((error: unknown) => {
+          if (isActive()) diagnostic?.fail("sync-pull", { phase: "sync-pull", reason: "CONFLICT_RECOVERY_FAILED", request }, 1, error);
+          throw error;
+        });
         if (!conflict) {
           blocked.add(change.objectId);
           if (change.purged) result.purgeDeferred = true;
@@ -332,6 +348,16 @@ export async function pullVaultChanges(dependencies: PullControllerDependencies)
     const lock = (index: number): Promise<void> => index === keys.length
       ? commit() : coordinate(keys[index], () => lock(index + 1));
     await lock(0);
+    if (isActive() && pageFailure && (navigator.onLine || diagnosticFailureThreshold(pageFailure) === 1)) {
+      diagnostic?.fail("sync-integrity", {
+        phase: "sync-integrity", count: result.failedObjectIds.size, ...pageFailure, request: pageFailure.request ?? request
+      }, diagnosticFailureThreshold(pageFailure));
+    }
+    if (isActive() && (result.deferredActive || candidates.some((entry) => entry.committed && entry.catalogDocument))) {
+      diagnostic?.observe("sync-pull", {
+        phase: "sync-pull", outcome: "pending", reason: result.deferredActive ? "REMOTE_DEFERRED" : "BODY_PENDING", request
+      });
+    }
     for (const candidate of candidates) {
       if (candidate.conflict && !candidate.committed) await dependencies.discardConflict?.(candidate.conflict);
     }
@@ -349,6 +375,9 @@ export async function pullVaultChanges(dependencies: PullControllerDependencies)
     total.cursor = cursor;
     hasMore = page.hasMore;
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+  }
+  if (isActive() && total.complete && !total.failedObjectIds.size) {
+    dependencies.services.diagnostics?.recover("sync-integrity", { phase: "sync-integrity" });
   }
   return total;
 }

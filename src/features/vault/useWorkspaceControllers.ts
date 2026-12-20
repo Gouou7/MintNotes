@@ -542,6 +542,11 @@ export function useWorkspaceControllers({
   const hasLocalSaveFailure = syncStatus.failedLocalObjectIds.size > 0;
   const statusLabel = visibleSyncStatusText(syncStatus, t);
   const statusDetail = syncStatusDetailText(syncStatus, t);
+  const saveScopes = [...syncStatus.failedLocalObjectIds].map((id) => `save:${id}`);
+  const diagnosticScopes = hasLocalSaveFailure ? saveScopes
+    : syncStatus.visible === "error" ? ["sync-prepare", "sync-upload", "sync-pull", "sync-integrity"] : [];
+  const statusDiagnostic = diagnosticScopes.flatMap((scope) => services.diagnostics?.recentIncident(scope) ?? [])
+    .sort((a, b) => b.lastAt - a.lastAt)[0];
 
   return {
     confirmation,
@@ -571,6 +576,8 @@ export function useWorkspaceControllers({
     hasLocalSaveFailure,
     statusLabel,
     statusDetail,
+    statusDiagnostic,
+    loadDiagnostic: services.diagnostics?.recentIncident("workspace-load")?.failure,
     showMessage,
     preferences,
     setPreferences,

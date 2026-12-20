@@ -19,7 +19,7 @@ import { useObjectPersistence } from "./useObjectPersistence";
 const mocks = vi.hoisted(() => ({ api: vi.fn(), uploadChunk: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn() }));
 const cryptoClient = testCryptoClient();
 
-vi.mock("../../api", () => ({ api: mocks.api, uploadAttachmentChunk: mocks.uploadChunk,
+vi.mock("../../api", async (original) => ({ ...await original<typeof import("../../api")>(), api: mocks.api, uploadAttachmentChunk: mocks.uploadChunk,
   ApiError: class extends Error { constructor(message: string, public status: number) { super(message); } }
 }));
 vi.mock("../../crypto/client", () => ({ cryptoClient: { encryptObject: mocks.encrypt, decryptObject: mocks.decrypt } }));

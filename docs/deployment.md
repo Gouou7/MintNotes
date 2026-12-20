@@ -128,6 +128,7 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据�
 | `TRUST_PROXY` | 标准部署为 `true` | 是否信任反向代理转交的协议与客户端 IP。Compose、`.env.example` 与上述 pnpm 命令均已开启；直接运行且留空时默认为 `false`。 |
 | `BACKUP_DIR` | `/data/backups` | 备份命令的输出目录，须对运行账户可写。Compose 未透传此变量，如需在容器外更改请运行备份命令时显式传入。 |
 | `LOG_LEVEL` | `info` | 日志级别：`trace`、`debug`、`info`、`warn`、`error`、`fatal`、`silent`（`silent` 下致命错误仍会输出）。 |
+| `LOG_FORMAT` | `pretty` | `pretty` 便于在终端阅读，`json` 适用于日志采集器。 |
 
 ### 配置注意事项
 
@@ -148,10 +149,13 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据�
 
 ### 结构化日志
 
-- **生产环境**：以单行 JSON 输出到 `stdout`。默认级别会打印 `server.starting`、各启动阶段和 `server.started`；启动失败时，`server.fatal` 事件中的 `phase`、`code` 和 `hint` 会指出失败阶段、原因与处理建议。
-- **请求追踪**：重启循环可通过 `bootId` 区分；请求报错时可用响应头中的 `X-Request-ID` 检索对应日志，常见会话和同步错误还带有 `reasonCode`。
-- **本地开发**：在 `pnpm dev` 终端的 `[api]` 前缀输出中查看；如需详细排查，可在启动前设置 `LOG_LEVEL=debug`。
+- **格式统一覆盖启动、请求、后台任务和退出**。默认 `pretty` 按「时间 级别 [模块] #请求号 消息 字段」显示，TTY 自动着色。`NO_COLOR` 可关闭颜色，`FORCE_COLOR=1` 可在非 TTY 下启用颜色。`json` 每行输出一个对象，`time` 为 ISO 时间戳，`level` 为字符串。已有采集器依赖 JSON 时请显式设置 `LOG_FORMAT=json`。
+- 默认级别会记录**启动和退出**，包括 `server.starting`、各启动阶段和 `server.started`。启动失败时，`server.fatal` 事件中的 `phase`、`code` 和 `hint` 会指出失败阶段、原因和处理建议。
+- **请求追踪**：用 `bootId` 区分重启循环。运维人员可以用「设置 → 诊断日志」或响应头中的 `X-Request-ID` 检索单次请求，并查看状态码、耗时、`reasonCode` 和同步结果。浏览器超时且未收到响应时可能没有请求号，也无法仅凭超时断定写入结果。
+- **默认过滤**：普通 API 请求最多产生一条 HTTP 结果摘要。独立的安全和管理事件仍可通过同一请求号查询。成功的例行会话复核、容量查询和空轮询默认不显示，慢请求、有效同步和异常仍可查。开启调试级别只会影响此后发生的请求。
+- **本地开发使用 `pnpm dev` 时**，并行启动器会给后端输出加 `[api]` 前缀。采集时可直接读取运行 `server-dist/index.js` 的服务进程标准输出。日志配置的开发用法见[开发指南](development.md#快速启动)。
 - **日志轮转**：Compose 默认按单文件 10 MiB、保留 3 份进行轮转；pnpm 部署请由进程管理器或系统日志服务负责轮转。日志脱敏规则与运维边界见[系统设计](system-design.md#日志与运维责任)。
+- **备份与存储维护的成功结果**以 JSON 写入标准输出，便于脚本读取。失败诊断按 `LOG_FORMAT` 写入标准错误，并以非零状态退出。
 
 ### Docker 日志为空或启动失败
 

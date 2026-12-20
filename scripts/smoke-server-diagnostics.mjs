@@ -20,13 +20,16 @@ function run(args, env, ipc = false) {
   child.stderr.setEncoding("utf8").on("data", (chunk) => { errors += chunk; });
   const timeout = setTimeout(() => child.kill("SIGKILL"), 15000);
   const done = once(child, "close").then(([exitCode]) => ({ exitCode, output, errors })).finally(() => clearTimeout(timeout));
-  return { child, done, lines: () => output.split("\n").slice(0, -1).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line)) };
+  return {
+    child, done,
+    lines: () => output.split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line))
+  };
 }
 
 function serverEnvironment(directory, port, overrides = {}) {
   return {
     NODE_ENV: "development", HOST: "127.0.0.1", PORT: String(port),
-    LOG_LEVEL: "info", APP_VERSION: "0.36.0", APP_ORIGIN: "",
+    LOG_LEVEL: "info", LOG_FORMAT: "json", APP_VERSION: "0.36.0", APP_ORIGIN: "",
     MINT_NOTES_SMOKE_STORAGE_PATH: directory, ...overrides
   };
 }
@@ -75,14 +78,46 @@ export async function smokeServerDiagnostics(port) {
       assert.equal(started?.version, "0.36.0");
       assert.equal(started.port, port);
       assert.match(started.bootId, /^[a-f0-9]{16}$/);
+      const response = await fetch(`http://127.0.0.1:${port}/api/auth/config`);
+      assert.equal(response.status, 200);
+      await response.body?.cancel();
       await access(join(legacy, "backups", "pre-schema7.sqlite.sha256"));
       migrated.child.send("stop");
       assert.equal((await migrated.done).exitCode, 0);
       assert.deepEqual(migrated.lines().slice(-2).map((line) => line.event), ["server.stopping", "server.stopped"]);
       assert.ok(migrated.lines().every((line) => line.bootId === started.bootId));
+      const request = migrated.lines().find((line) => line.event === "http.request_completed" && line.route === "/api/auth/config");
+      assert.equal(request?.requestId, response.headers.get("x-request-id"));
+      assert.equal(request?.level, "info");
+      assert.ok(migrated.lines().every((line) => new Date(line.time).toISOString() === line.time && typeof line.level === "string"));
     } finally {
       if (migrated.child.exitCode === null && migrated.child.signalCode === null) migrated.child.kill("SIGKILL");
       await migrated.done;
+    }
+
+    const readable = run(["--input-type=module", "-e", `
+      process.once("message", () => { process.emit("SIGTERM"); process.disconnect(); });
+      await import("./server-dist/index.js");
+    `], serverEnvironment(legacy, port, { LOG_FORMAT: "pretty", FORCE_COLOR: "0" }), true);
+    try {
+      let response;
+      for (let attempt = 0; attempt < 100 && !response; attempt++) {
+        if (readable.child.exitCode !== null) break;
+        response = await fetch(`http://127.0.0.1:${port}/api/auth/config`, { signal: AbortSignal.timeout(500) }).catch(() => undefined);
+        if (!response) await delay(50);
+      }
+      assert.equal(response?.status, 200);
+      await response.body?.cancel();
+      readable.child.send("stop");
+      const result = await readable.done;
+      assert.equal(result.exitCode, 0, result.errors);
+      assert.match(result.output, /INFO \[server\] server process starting/);
+      assert.match(result.output, new RegExp(`INFO \\[http\\] #${response.headers.get("x-request-id")} API request completed`));
+      assert.match(result.output, /INFO \[server\] server stopped/);
+      assert.ok(result.output.trim().split("\n").every((line) => /^\d{4}-\d{2}-\d{2}T\S+ INFO /.test(line)), result.output);
+    } finally {
+      if (readable.child.exitCode === null && readable.child.signalCode === null) readable.child.kill("SIGKILL");
+      await readable.done;
     }
 
     for (const version of [6, 7]) {
@@ -103,6 +138,12 @@ export async function smokeServerDiagnostics(port) {
     }
 
     await expectFatal(serverEnvironment(root, port, { LOG_LEVEL: "fixture-secret" }), "config", "CONFIG_INVALID");
+    const invalidFormat = await run(["server-dist/index.js"], serverEnvironment(root, port, {
+      LOG_FORMAT: "private-fixture-format", LOG_LEVEL: "warn", FORCE_COLOR: "0"
+    })).done;
+    assert.equal(invalidFormat.exitCode, 1);
+    assert.match(invalidFormat.output, /FATAL \[server\].*event=server.fatal.*causeCode=INVALID_LOG_FORMAT/);
+    assert.doesNotMatch(invalidFormat.output, /private-fixture-format/);
     await mkdir(locked);
     await writeFile(join(locked, ".mint-notes.lock"), String(process.pid));
     await expectFatal(serverEnvironment(locked, port, { LOG_LEVEL: "silent" }), "storage_lock", "STORAGE_IN_USE_STOP_SERVICE_FIRST");
@@ -112,14 +153,19 @@ export async function smokeServerDiagnostics(port) {
     const probePort = listener.address().port;
     await expectFatal(serverEnvironment(blocked, probePort), "http_listen", "EADDRINUSE");
 
-    const probe = () => run(["server-dist/healthcheck.js"], { PORT: String(probePort) }).done;
+    const probe = () => run(["server-dist/healthcheck.js"], { PORT: String(probePort), LOG_FORMAT: "json" }).done;
     const healthy = await probe();
     assert.equal(healthy.exitCode, 0);
     assert.equal(healthy.output, "");
     probeResponse = 503;
     const rejected = await probe();
     assert.equal(rejected.exitCode, 1);
-    assert.deepEqual(JSON.parse(rejected.output), { event: "healthcheck.failed", code: "HTTP_ERROR", status: 503 });
+    const failure = JSON.parse(rejected.output);
+    assert.equal(failure.event, "healthcheck.failed");
+    assert.equal(failure.code, "HTTP_ERROR");
+    assert.equal(failure.status, 503);
+    assert.equal(failure.level, "error");
+    assert.equal(new Date(failure.time).toISOString(), failure.time);
     probeResponse = 0;
     const timedOut = await probe();
     assert.equal(timedOut.exitCode, 1);
@@ -129,6 +175,14 @@ export async function smokeServerDiagnostics(port) {
     const refused = await probe();
     assert.equal(refused.exitCode, 1);
     assert.equal(JSON.parse(refused.output).code, "CONNECTION_REFUSED");
+    for (const LOG_FORMAT of ["json", "pretty"]) {
+      const failed = await run(["server-dist/storageCli.js", "private-fixture-argument"], { LOG_FORMAT, FORCE_COLOR: "0" }).done;
+      assert.equal(failed.exitCode, 1);
+      assert.equal(failed.output, "");
+      assert.doesNotMatch(failed.errors, /private-fixture-argument/);
+      if (LOG_FORMAT === "json") assert.equal(JSON.parse(failed.errors).event, "maintenance.command_failed");
+      else assert.match(failed.errors, /ERROR \[maintenance\] maintenance command failed/);
+    }
     console.log("Server startup and health diagnostics passed.");
   } finally {
     if (listener.listening) {

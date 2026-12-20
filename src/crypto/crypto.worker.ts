@@ -415,6 +415,19 @@ async function handle(operation: string, payload: any): Promise<any> {
       try { return new TextDecoder().decode(bytes); }
       finally { bytes.fill(0); }
     }
+    case "sealDiagnostic":
+    case "openDiagnostic": {
+      if (!vaultKey) throw new Error("Vault is locked");
+      const aad = JSON.stringify(["webmd-diagnostic", 1, payload.userId, payload.id]);
+      if (operation === "sealDiagnostic") {
+        const bytes = new TextEncoder().encode(payload.record);
+        try { return await seal(bytes, vaultKey, aad); }
+        finally { bytes.fill(0); }
+      }
+      const bytes = await open(payload.ciphertext, payload.nonce, vaultKey, aad);
+      try { return new TextDecoder().decode(bytes); }
+      finally { bytes.fill(0); }
+    }
     case "lock": {
       if (vaultKey) vaultKey.fill(0);
       if (pendingWrapKey) pendingWrapKey.fill(0);

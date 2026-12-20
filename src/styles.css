@@ -778,6 +778,20 @@ body {
 .settings-section form { margin: 0; }
 .settings-help { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .settings-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.diagnostics-actions { justify-content: flex-start; }
+.diagnostics-record, .diagnostics-preview { padding: 12px 0; border-top: 1px solid var(--border); }
+.diagnostics-record summary, .diagnostics-preview summary { cursor: pointer; overflow-wrap: anywhere; }
+.diagnostics-record summary .settings-help { display: block; margin-inline-start: 16px; }
+.diagnostics-details { display: grid; gap: 8px; margin-top: 8px; }
+.diagnostics-details dl { display: grid; gap: 6px; margin: 0; }
+.diagnostics-details dl div { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); gap: 8px; }
+.diagnostics-details dt { color: var(--muted); }
+.diagnostics-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.diagnostics-context-list { margin: 8px 0 0; padding-inline-start: 18px; }
+.diagnostics-context-list li + li { margin-top: 4px; }
+.diagnostics-context-list code { display: block; overflow-wrap: anywhere; }
+.diagnostics-request { display: block; user-select: text; }
+.diagnostics-json { max-height: 240px; overflow: auto; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .settings-logout-section { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 30px; }
 .settings-control-row { min-width: 0; display: grid; grid-template-columns: minmax(120px, .7fr) minmax(220px, 1.3fr) auto; align-items: end; gap: 10px; }
 .settings-section label.settings-control-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(220px, 1.4fr); align-items: center; }

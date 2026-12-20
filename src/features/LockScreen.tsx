@@ -10,6 +10,9 @@ import { AppIcon } from "../components/AppIcon";
 import { translateError, useI18n } from "../i18n";
 import { submitFormOnEnter } from "./formKeyboard";
 import type { User } from "../types";
+import { apiFailureDiagnostic } from "../api";
+import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
+import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
 
 interface Props {
   user: User;
@@ -25,15 +28,18 @@ export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwit
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [diagnostic, setDiagnostic] = useState<DiagnosticEvent>();
   const [logoutConfirming, setLogoutConfirming] = useState(false);
 
   const unlock = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError("");
+    setDiagnostic(undefined);
     try {
       if (await onPin(pin) === "invalid") setError(t("lock.invalidPin"));
     } catch (reason) {
+      setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
       setError(translateError(reason, t, "lock.cannotUnlock"));
     } finally { setBusy(false); }
   };
@@ -53,6 +59,7 @@ export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwit
       <form onSubmit={unlock}>
         <Field><FieldLabel>{t("lock.devicePin")}<Input type="password" value={pin} onChange={(event) => setPin(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" autoFocus required /></FieldLabel></Field>
         {error && <Alert className="error" variant="destructive">{error}</Alert>}
+        {error && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
         <Button type="submit" size="lg" disabled={busy}><AppIcon icon={LockKeyholeOpen} data-icon="inline-start" />{busy ? t("lock.unlocking") : t("lock.unlockWithPin")}</Button>
         {browserOnline && <Button variant="secondary" size="lg" type="button" disabled={busy} onClick={onPasswordLogin}><AppIcon icon={KeyRound} data-icon="inline-start" />{t("lock.usePassword")}</Button>}
       </form>

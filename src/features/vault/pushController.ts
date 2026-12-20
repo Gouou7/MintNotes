@@ -1,4 +1,5 @@
-import { ApiError, type ApiClient } from "../../api";
+import { ApiError, apiResponseDiagnostic, type ApiClient } from "../../api";
+import type { DiagnosticLog } from "../diagnostics/log";
 import { uploadBodyBlocks } from "../../storage/noteBodies";
 import { localDb, type ObjectUploadAttempt } from "../../storage/database";
 import { ATTACHMENT_TRANSFER_CONCURRENCY } from "../attachments";
@@ -9,6 +10,7 @@ import { shouldSynchronizeWorkspaceObject } from "../workspace";
 interface PushControllerDependencies {
   transport: Pick<ApiClient, "api" | "uploadAttachmentChunk">;
   userId: string;
+  diagnostics?: DiagnosticLog;
   clientId: string;
   isActive: () => boolean;
   acknowledge: (entry: ObjectUploadAttempt, revision: number) => Promise<void>;
@@ -95,9 +97,17 @@ export async function pushVaultPending(dependencies: PushControllerDependencies)
         body: JSON.stringify({ objects: batch.map(payload) })
       });
       if (!isActive()) return;
+      const request = apiResponseDiagnostic(response);
       if (response.results.length !== batch.length || response.results.some((result, index) => result.objectId !== batch[index].objectId)) {
-        throw new Error("Invalid object upload results");
+        const error = new Error("Invalid object upload results");
+        dependencies.diagnostics?.fail("sync-upload", { phase: "sync-upload", reason: "INTEGRITY_FAILED", request }, 1, error);
+        throw error;
       }
+      const conflicts = response.results.filter((result) => result.status === "conflict").length;
+      dependencies.diagnostics?.observe("sync-upload", {
+        phase: "sync-upload", outcome: conflicts ? "pending" : "ok", count: conflicts || batch.length,
+        reason: conflicts ? "BATCH_CONFLICT" : undefined, request, localSave: "complete"
+      });
       for (let index = 0; index < batch.length; index += 1) {
         const result = response.results[index];
         if (result.status === "conflict") await conflict(batch[index]);
@@ -112,7 +122,12 @@ export async function pushVaultPending(dependencies: PushControllerDependencies)
         });
         if (isActive()) await dependencies.acknowledge(entry, response.revision);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) await conflict(entry);
+        if (error instanceof ApiError && error.status === 409) {
+          dependencies.diagnostics?.observe("sync-upload", {
+            phase: "sync-upload", outcome: "pending", reason: "BATCH_CONFLICT", request: error.diagnostic, localSave: "complete"
+          });
+          await conflict(entry);
+        }
         else throw error;
       }
     }

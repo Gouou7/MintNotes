@@ -1,4 +1,5 @@
 import { useWorkspaceServices } from "../session/workspaceServices";
+import { apiFailureDiagnostic } from "../../api";
 import { pinCache } from "../../storage/cache";
 import { useEffect, useRef, useState } from "react";
 import type { OpenAttachment } from "../../types";
@@ -83,8 +84,14 @@ export function useAttachmentUrls(options: {
           const entry = { signature, url };
           nextCache.set(normalizedId, entry);
           nextUrls.set(normalizedId, url);
+          services.diagnostics?.recover(`attachment:${id}`, { phase: "attachment-load" });
         } catch (error) {
-          if (!cancelled) options.onError(error);
+          if (!cancelled) {
+            if (options.allowNetwork && navigator.onLine) {
+              services.diagnostics?.fail(`attachment:${id}`, { phase: "attachment-load", ...apiFailureDiagnostic(error, "INTEGRITY_FAILED") }, 1, error);
+            }
+            options.onError(error);
+          }
         }
       }
       if (cancelled) return;

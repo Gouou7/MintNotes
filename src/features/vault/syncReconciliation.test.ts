@@ -8,7 +8,7 @@ import { pullVaultChanges, SyncCursorResetRequired, type PullControllerDependenc
 import type { VaultDocument } from "../../types";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), lease: vi.fn(), decrypt: vi.fn() }));
-vi.mock("../../api", () => ({ api: mocks.api, setSyncLease: mocks.lease }));
+vi.mock("../../api", async (original) => ({ ...await original<typeof import("../../api")>(), api: mocks.api, setSyncLease: mocks.lease }));
 vi.mock("../../crypto/client", () => ({ cryptoClient: { decryptObject: mocks.decrypt } }));
 const userId = "u";
 const id = "11111111-1111-4111-8111-111111111111";

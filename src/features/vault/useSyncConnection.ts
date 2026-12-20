@@ -15,7 +15,7 @@ interface SyncConnectionOptions {
 
 /** Browser network events prompt a real request; they cannot establish server reachability. */
 export function useSyncConnection(options: SyncConnectionOptions) {
-  const { transport } = useWorkspaceServices();
+  const { transport, diagnostics } = useWorkspaceServices();
   const latest = useRef(options);
   latest.current = options;
   const source = useRef<AbortController | null>(null);
@@ -95,7 +95,10 @@ export function useSyncConnection(options: SyncConnectionOptions) {
           source.current = null;
           if (safetyTimer.current !== null) window.clearInterval(safetyTimer.current);
           safetyTimer.current = null;
-          if (current()) requestFallbackPull();
+          if (current()) {
+            diagnostics?.observe("sync-pull", { phase: "sync-pull", outcome: "pending", reason: "POLLING_FALLBACK" });
+            requestFallbackPull();
+          }
         }
       }
     };

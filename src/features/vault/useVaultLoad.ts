@@ -3,7 +3,7 @@ import { mergeByObjectId } from "../syncCoordinator";
 import { useWorkspaceServices } from "../session/workspaceServices";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useState } from "react";
-import { ApiError } from "../../api";
+import { ApiError, apiFailureDiagnostic } from "../../api";
 import { isLanguagePreference, translateError, type Translate } from "../../i18n";
 import {
   cursorKey,
@@ -49,7 +49,7 @@ interface Options {
 
 /** 本地保险库加载、损坏记录隔离与首次远端校验。 */
 export function useVaultLoad(options: Options) {
-  const { cryptoClient } = useWorkspaceServices();
+  const { cryptoClient, diagnostics } = useWorkspaceServices();
   const {
     model,
     selection,
@@ -189,6 +189,9 @@ export function useVaultLoad(options: Options) {
         ]);
         const unresolved = failedLocalObjects.filter((object) => !loadedIds.has(object.objectId));
         const visibleFailures = unresolved.filter((object) => !ignoredFailureFingerprints.has(decryptFailureFingerprint(object)));
+        if (visibleFailures.length) diagnostics?.fail("workspace-verify", {
+          phase: "workspace-verify", reason: "INTEGRITY_FAILED", count: visibleFailures.length
+        });
         if (unresolved.length) {
           const pendingFailures = visibleFailures.filter((object) => pendingByKey.has(object.key)).length;
           if (visibleFailures.length) showMessage(
@@ -250,6 +253,7 @@ export function useVaultLoad(options: Options) {
         requestPush("structural");
       } catch (error) {
         if (cancelled || logoutStarted.current) return;
+        diagnostics?.fail("workspace-load", { phase: "workspace-load", ...apiFailureDiagnostic(error, "LOCAL_STORAGE") }, 1, error);
         setLoadFailure(translateError(error, t, "notice.openDatabaseFailed"));
         setLoading(false);
       }

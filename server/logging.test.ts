@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./testSupport";
 import { loadServerConfig } from "./config";
 import { openDatabase } from "./database";
-import { createBootLogger, createLoggerOptions, LogReferenceFactory } from "./logging";
+import { createBootLogger, LogReferenceFactory, safeError } from "./logging";
+import { createLogOutput } from "./logOutput";
 
 const temporaryDirectories: string[] = [];
 
@@ -46,7 +47,7 @@ describe("server logging configuration", () => {
 
   it("emits one sanitized fatal record at the failing step even in silent mode", () => {
     const lines: string[] = [];
-    const boot = createBootLogger({ LOG_LEVEL: "silent" }, { write: (line) => lines.push(line) });
+    const boot = createBootLogger({ LOG_FORMAT: "json", LOG_LEVEL: "silent" }, { write: (line) => lines.push(line) });
     boot.starting();
     boot.step({ phase: "storage_lock" });
     const error = Object.assign(new Error("private data directory"), { code: "EROFS", name: "private name" });
@@ -55,17 +56,39 @@ describe("server logging configuration", () => {
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0])).toMatchObject({
       event: "server.fatal", bootId: boot.bootId, phase: "storage_lock",
-      code: "STORAGE_PERMISSION_DENIED", causeCode: "EROFS"
+      code: "STORAGE_PERMISSION_DENIED", causeCode: "EROFS", level: "fatal",
+      time: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/)
     });
     expect(lines[0]).not.toMatch(/private|errorStack/);
   });
 
-  it("uses pretty development output and dependency-free production JSON", () => {
-    const development = createLoggerOptions({ production: false, logLevel: "info" });
-    const production = createLoggerOptions({ production: true, logLevel: "warn" });
-    expect(development.transport).toMatchObject({ target: "pino-pretty" });
-    expect(production.transport).toBeUndefined();
-    expect(production.level).toBe("warn");
+  it("defaults to pretty in both environments and validates LOG_FORMAT", () => {
+    expect(loadServerConfig({ NODE_ENV: "development" }).logFormat).toBe("pretty");
+    expect(loadServerConfig({ NODE_ENV: "production" }).logFormat).toBe("pretty");
+    expect(loadServerConfig({ LOG_FORMAT: "json" }).logFormat).toBe("json");
+    expect(() => loadServerConfig({ LOG_FORMAT: "invalid" })).toThrow("Invalid LOG_FORMAT");
+  });
+
+  it.each([
+    { environment: {}, isTTY: false, color: false },
+    { environment: {}, isTTY: true, color: true },
+    { environment: { NO_COLOR: "1" }, isTTY: true, color: false },
+    { environment: { FORCE_COLOR: "1" }, isTTY: false, color: true },
+    { environment: { FORCE_COLOR: "0" }, isTTY: true, color: false },
+    { environment: { FORCE_COLOR: "1", NO_COLOR: "1" }, isTTY: true, color: false }
+  ])("formats one readable record with color=$color for TTY=$isTTY and $environment", ({ environment, isTTY, color }) => {
+    const lines: string[] = [];
+    const logged = safeError(new Error("private content"));
+    createLogOutput("pretty", { write: (line) => lines.push(line), isTTY }, environment).write({
+      level: "error", time: "2026-12-20T00:00:00.000Z", msg: "Request failed", event: "http.request_completed",
+      requestId: "fixture-request", statusCode: 500, ...logged
+    });
+    const plain = lines[0].replace(/\u001b\[[\d;]+m/g, "");
+    expect(plain).toMatch(/^2026-12-20T00:00:00.000Z ERROR \[http\] #fixture-request Request failed /);
+    expect(plain).toContain("statusCode=500");
+    expect(plain).toMatch(/\n    at server\/logging\.test\.ts:\d+:\d+/);
+    expect(plain).not.toMatch(/private content|\/Users\//);
+    expect(lines[0].includes("\u001b")).toBe(color);
   });
 
   it("creates stable process-local anonymous references", () => {
@@ -90,7 +113,7 @@ describe("HTTP and business logs", () => {
     const db = openDatabase(directory);
     const lines: string[] = [];
     const config = {
-      ...loadServerConfig({ NODE_ENV: "production", APP_ORIGIN: "https://notes.example.test", LOG_LEVEL: "debug" }),
+      ...loadServerConfig({ NODE_ENV: "production", APP_ORIGIN: "https://notes.example.test", LOG_LEVEL: "debug", LOG_FORMAT: "json" }),
       dataDirectory: directory,
       allowRegistration: true,
       appOrigin: "https://notes.example.test",
@@ -111,7 +134,9 @@ describe("HTTP and business logs", () => {
     const health = await browserInject(app, { method: "GET", url: "/api/health" });
     expect(health.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
     expect((await browserInject(app, { method: "GET", url: "/static-test" })).statusCode).toBe(200);
-    expect(lines).toHaveLength(0);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ event: "http.request_completed", route: "/api/health", level: "debug" })
+    ]);
 
     const secretQuery = "query-value-must-not-be-logged";
     const account = registrationBody("log-private-user");
@@ -120,12 +145,14 @@ describe("HTTP and business logs", () => {
       url: `/api/auth/register?diagnostic=${secretQuery}`,
       headers: {
         origin: config.appOrigin,
+        "x-request-id": "7b4ff2a0-b442-4faa-8c12-a4be88cefda8",
         cookie: "untrusted-cookie-must-not-be-logged"
       },
       payload: account
     });
     expect(registration.statusCode, registration.body).toBe(201);
     expect(registration.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(registration.headers["x-request-id"]).not.toBe("7b4ff2a0-b442-4faa-8c12-a4be88cefda8");
     const userId = registration.json().user.id as string;
     const headers = {
       origin: config.appOrigin,
@@ -138,6 +165,10 @@ describe("HTTP and business logs", () => {
       id: "00000000-0000-4000-8000-000000000124", secret: "s".repeat(43)
     } });
     const oldBrowser = await app.inject({ method: "POST", url: "/api/auth/login", headers, payload: {} });
+    const wrongOrigin = await browserInject(app, { method: "POST", url: "/api/auth/login", headers: {
+      origin: "https://origin-private.example.test"
+    }, payload: {} });
+    expect(wrongOrigin.statusCode).toBe(403);
     const oldSync = await browserInject(app, { url: "/api/sync/status", headers: {
       ...headers, "x-webmd-protocol": "old-protocol-must-not-be-logged"
     } });
@@ -190,6 +221,11 @@ describe("HTTP and business logs", () => {
       headers,
       payload: writePayload(0, "conflict-ciphertext-must-not-be-logged")
     })).statusCode).toBe(409);
+    const batch = await browserInject(app, {
+      method: "POST", url: "/api/objects/batch", headers,
+      payload: { objects: [{ objectId, ...writePayload(0, "batch-conflict-value-must-not-be-logged") }] }
+    });
+    expect(batch.statusCode).toBe(200);
     expect((await browserInject(app, {
       method: "PUT",
       url: `/api/objects/${objectId}`,
@@ -203,15 +239,22 @@ describe("HTTP and business logs", () => {
       headers,
       payload: { username: "invited-user", displayName: "Private invite", expiresInHours: 24 }
     })).statusCode).toBe(201);
-    expect((await browserInject(app, { method: "GET", url: "/api/test/error" })).statusCode).toBe(500);
+    const errorResponse = await browserInject(app, { method: "GET", url: "/api/test/error" });
+    expect(errorResponse.statusCode).toBe(500);
 
     const records = lines.flatMap((line) => line.trim() ? [JSON.parse(line)] : []);
     const completionRecords = records.filter((record) => record.event === "http.request_completed");
     expect(completionRecords).toEqual(expect.arrayContaining([
-      expect.objectContaining({ route: "/api/auth/register", statusCode: 201, level: 30 }),
-      expect.objectContaining({ route: "/api/objects/:objectId", statusCode: 409, level: 40 }),
-      expect.objectContaining({ route: "/api/objects/:objectId", statusCode: 413, level: 40, reasonCode: "CONTENT_QUOTA_EXCEEDED" }),
-      expect.objectContaining({ route: "/api/test/error", statusCode: 500, level: 50 })
+      expect.objectContaining({ route: "/api/auth/register", statusCode: 201, level: "info" }),
+      expect.objectContaining({ route: "/api/objects/:objectId", statusCode: 409, level: "warn" }),
+      expect.objectContaining({ route: "/api/objects/:objectId", statusCode: 413, level: "warn", reasonCode: "CONTENT_QUOTA_EXCEEDED" }),
+      expect.objectContaining({ route: "/api/test/error", statusCode: 500, level: "error", errorType: "Error" }),
+      expect.objectContaining({ route: "/api/objects/batch", statusCode: 200, level: "warn", outcome: "batch", conflicts: 1 })
+    ]));
+    expect(records.filter((record) => record.requestId === errorResponse.headers["x-request-id"])).toHaveLength(1);
+    expect(records.filter((record) => record.requestId === wrongOrigin.headers["x-request-id"])).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: "security.origin_rejected", detail: "host", originMode: "configured" }),
+      expect.objectContaining({ event: "http.request_completed", reasonCode: "CROSS_ORIGIN_REJECTED", statusCode: 403 })
     ]));
     for (const [response, statusCode, reasonCode] of [
       [mismatched, 409, "BROWSER_SESSION_CHANGED"],
@@ -230,8 +273,7 @@ describe("HTTP and business logs", () => {
       expect.objectContaining({ event: "auth.login_succeeded", remembered: true }),
       expect.objectContaining({ event: "sync.object_conflict", reason: "revision" }),
       expect.objectContaining({ event: "storage.quota_rejected", resource: "objects" }),
-      expect.objectContaining({ event: "admin.account_setup_created" }),
-      expect.objectContaining({ event: "http.request_error", errorType: "Error" })
+      expect.objectContaining({ event: "admin.account_setup_created" })
     ]));
     for (const record of records.filter((entry) => entry.event?.startsWith("http."))) {
       expect(record.requestId).toMatch(/^[0-9a-f-]{36}$/);
@@ -241,6 +283,8 @@ describe("HTTP and business logs", () => {
     const output = lines.join("");
     for (const forbidden of [
       secretQuery,
+      "origin-private.example.test",
+      "7b4ff2a0-b442-4faa-8c12-a4be88cefda8",
       account.username,
       account.displayName,
       account.authSecret,

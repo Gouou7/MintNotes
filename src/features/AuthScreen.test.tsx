@@ -9,7 +9,7 @@ import { AuthScreen } from "./AuthScreen";
 
 const cryptoClient = testCryptoClient();
 
-vi.mock("../api", () => ({ api: vi.fn() }));
+vi.mock("../api", async (original) => ({ ...await original<typeof import("../api")>(), api: vi.fn() }));
 vi.mock("../crypto/client", () => ({
   cryptoClient: {
     lock: vi.fn(),

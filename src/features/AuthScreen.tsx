@@ -13,6 +13,7 @@ import { submitFormOnEnter } from "./formKeyboard";
 import { downloadRecoveryKey } from "./recoveryKey";
 import { AuthBackButton } from "./session/AuthBackButton";
 import { useAuthFlow } from "./useAuthFlow";
+import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
 import type { BrowserSession } from "../types";
 
 interface Props {
@@ -51,7 +52,7 @@ export function AuthScreen({
   const [recoveryCopyState, setRecoveryCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   const flow = useAuthFlow({ onUnlocked, getWorker, runAuthentication, offlineUnavailable });
-  const { authConfig, busy, error, setError, notice, setNotice, newRecovery, setNewRecovery } = flow;
+  const { authConfig, busy, error, setError, notice, setNotice, newRecovery, setNewRecovery, diagnostic, configDiagnostic } = flow;
 
   const openRegistration = async () => {
     if (authConfig.status === "loading") return;
@@ -120,6 +121,7 @@ export function AuthScreen({
             <span>{t("auth.recovery.confirm")}</span>
           </label>
           {error && <p className="error recovery-feedback" role="alert">{error}</p>}
+          {error && !notice && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
           <Button size="lg" disabled={!recoveryConfirmed || busy} onClick={() => void flow.confirmRecovery()}>{t("auth.recovery.saved")}</Button>
         </section>
       </main>
@@ -158,6 +160,7 @@ export function AuthScreen({
             {showConfirmHint && <p className="settings-help" role="status">{t(mode === "recover" ? "auth.newPasswordMismatch" : "auth.passwordMismatch")}</p>}
           </Field>}
           {error && <p className={notice ? "notice" : "error"}>{error}</p>}
+          {error && !notice && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
           <Button type="submit" size="lg" disabled={busy}>
             <AppIcon icon={submitAction.icon} data-icon="inline-start" />
             {t(busy ? "auth.processingKeys" : submitAction.label)}
@@ -165,6 +168,7 @@ export function AuthScreen({
         </form>
         {mode === "login" && offlineUnavailable && <p className="auth-config-error">{t("auth.offlineUnavailable")}</p>}
         {mode === "login" && !offlineUnavailable && authConfig.status === "error" && <p className="auth-config-error">{t("auth.configError")}</p>}
+        {mode === "login" && !offlineUnavailable && authConfig.status === "error" && configDiagnostic && <DiagnosticCopyButton key={configDiagnostic.at} event={configDiagnostic} />}
         <div className="auth-actions">
           {mode === "login" && <Button variant="ghost" size="lg" disabled={authConfig.status === "loading"} onClick={() => void openRegistration()}><AppIcon icon={UserRoundPlus} data-icon="inline-start" />{t("auth.register")}</Button>}
           {mode === "login" && <Button variant="ghost" size="lg" onClick={() => setMode("recover")}><AppIcon icon={KeyRound} data-icon="inline-start" />{t("auth.forgotPassword")}</Button>}

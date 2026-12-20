@@ -317,6 +317,14 @@ class NotesDatabase extends Dexie {
 
 export const localDb = new NotesDatabase();
 
+export function diagnosticRecordPrefix(userId: string): string {
+  return `diagnostics:${userId}:`;
+}
+
+export function diagnosticGenerationKey(userId: string): string {
+  return `diagnostics-generation:${userId}`;
+}
+
 export function localKey(userId: string, objectId: string): string {
   return `${userId}:${objectId}`;
 }
@@ -378,6 +386,8 @@ export async function deleteLocalUserData(userId: string, revocation?: PendingEn
       await localDb.meta.where("key").startsWith(`storage-status:${userId}:`).delete();
       await localDb.meta.where("key").startsWith(`history-invalid:${userId}:`).delete();
       await localDb.meta.where("key").startsWith(`history-verified:${userId}:`).delete();
+      await localDb.meta.where("key").startsWith(diagnosticRecordPrefix(userId)).delete();
+      await localDb.meta.delete(diagnosticGenerationKey(userId));
       await localDb.deviceCredentials.delete(userId);
       await localDb.deviceGrants.delete(userId);
       if (revocation) await localDb.pendingEndpointRevocations.put(revocation);

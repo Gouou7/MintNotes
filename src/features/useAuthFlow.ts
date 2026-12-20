@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { api, apiFailureDiagnostic } from "../api";
 import type { CryptoClient, RegistrationCrypto } from "../crypto/client";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { AuthParameters, BrowserSession } from "../types";
+import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
 
 export interface AuthConfig {
   allowRegistration: boolean;
@@ -31,6 +32,8 @@ export function useAuthFlow({
   const [authConfig, setAuthConfig] = useState<AuthConfigState>({ status: "loading" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [diagnostic, setDiagnostic] = useState<DiagnosticEvent>();
+  const [configDiagnostic, setConfigDiagnostic] = useState<DiagnosticEvent>();
   const [notice, setNotice] = useState(false);
   const [newRecovery, setNewRecovery] = useState<{ code: string; session: BrowserSession } | null>(null);
 
@@ -41,11 +44,13 @@ export function useAuthFlow({
 
   const loadAuthConfig = useCallback(async (): Promise<AuthConfig | null> => {
     setAuthConfig({ status: "loading" });
+    setConfigDiagnostic(undefined);
     try {
       const value = await api<AuthConfig>("/api/auth/config");
       setAuthConfig({ status: "ready", value });
       return value;
-    } catch {
+    } catch (error) {
+      setConfigDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(error, "UNEXPECTED_ERROR") }));
       setAuthConfig({ status: "error" });
       return null;
     }
@@ -58,11 +63,15 @@ export function useAuthFlow({
   const runAction = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
     setError("");
+    setDiagnostic(undefined);
     setNotice(false);
     try {
       await runAuthentication(action);
       return true;
     } catch (value) {
+      if (!(value instanceof UserFacingError)) {
+        setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(value, "UNEXPECTED_ERROR") }));
+      }
       setError(translateError(value, t, "auth.operationFailed"));
       await getWorker().lock().catch(() => undefined);
       return false;
@@ -154,8 +163,12 @@ export function useAuthFlow({
     if (!newRecovery || busy) return;
     setBusy(true);
     setError("");
+    setDiagnostic(undefined);
     try { await runAuthentication(() => open(newRecovery.session)); }
-    catch (reason) { setError(translateError(reason, t, "auth.operationFailed")); }
+    catch (reason) {
+      setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
+      setError(translateError(reason, t, "auth.operationFailed"));
+    }
     finally { setBusy(false); }
   }, [busy, newRecovery, open, runAuthentication, t]);
 
@@ -163,6 +176,8 @@ export function useAuthFlow({
     authConfig,
     busy,
     error,
+    diagnostic,
+    configDiagnostic,
     setError,
     notice,
     setNotice,

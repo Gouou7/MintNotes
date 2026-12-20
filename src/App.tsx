@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "./features/AuthScreen";
 import { LockScreen } from "./features/LockScreen";
 import { AccountChooser } from "./features/session/AccountChooser";
+import { AppFailure, AppFailureBoundary } from "./features/diagnostics/AppFailureBoundary";
 import { SidebarAccountSwitcher } from "./features/session/SidebarAccountSwitcher";
 import { useSessionController } from "./features/session/useSessionController";
 import { WorkspaceServicesContext } from "./features/session/workspaceServices";
@@ -32,7 +33,7 @@ export default function App() {
     showMessage(t(transitionError === "reauth" ? "account.reauth" : "account.switchFailed"), "critical");
     return clearMessages;
   }, [transitionError, t, showMessage, clearMessages]);
-  if (databaseBlocked) return <main className="loading-shell"><p role="status">{t("storage.upgradeBlocked")}</p></main>;
+  if (databaseBlocked) return <AppFailure reason="DATABASE_UPGRADE_BLOCKED">{t("storage.upgradeBlocked")}</AppFailure>;
 
   const selection = !restoring && chooser && <AccountChooser
     accounts={session.accounts} currentId={session.selectedId} busy={session.busy} error={session.error}
@@ -46,20 +47,22 @@ export default function App() {
     </main>}
     {!restoring && workspace && <div className="h-full" hidden={!workspaceVisible}>
       <WorkspaceServicesContext.Provider value={workspace}>
-        <Suspense fallback={null}>
-          <VaultApp key={workspace.id} {...workspace.account} serverSessionVerified={session.online} visible={workspaceVisible}
-            onLoadingChange={onWorkspaceLoadingChange}
-            onCredentialChange={(credential) => session.updateAccount(credential, true)}
-            onDisplayNameChange={(displayName) => session.updateAccount({ displayName })}
-            onUsernameChange={(username) => session.updateAccount({ username })}
-            onLock={() => void session.close("lock")} onLogout={() => session.close("logout")}
-            renderAccountSwitcher={session.canSwitch && workspaceVisible ? (avatarUrl) => <SidebarAccountSwitcher
-              accounts={session.accounts} current={workspace.account} currentAvatarUrl={avatarUrl} busy={session.busy}
-              onOpen={session.refreshAccounts} onChoose={session.choose} onLogin={session.beginLogin}
-            /> : undefined}
-            registerClose={session.registerClose}
-          />
-        </Suspense>
+        <AppFailureBoundary key={workspace.id} log={workspace.diagnostics} onFailure={() => onWorkspaceLoadingChange(false)}>
+          <Suspense fallback={null}>
+            <VaultApp {...workspace.account} serverSessionVerified={session.online} visible={workspaceVisible}
+              onLoadingChange={onWorkspaceLoadingChange}
+              onCredentialChange={(credential) => session.updateAccount(credential, true)}
+              onDisplayNameChange={(displayName) => session.updateAccount({ displayName })}
+              onUsernameChange={(username) => session.updateAccount({ username })}
+              onLock={() => void session.close("lock")} onLogout={() => session.close("logout")}
+              renderAccountSwitcher={session.canSwitch && workspaceVisible ? (avatarUrl) => <SidebarAccountSwitcher
+                accounts={session.accounts} current={workspace.account} currentAvatarUrl={avatarUrl} busy={session.busy}
+                onOpen={session.refreshAccounts} onChoose={session.choose} onLogin={session.beginLogin}
+              /> : undefined}
+              registerClose={session.registerClose}
+            />
+          </Suspense>
+        </AppFailureBoundary>
       </WorkspaceServicesContext.Provider>
     </div>}
     {selection}

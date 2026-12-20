@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { z } from "zod";
 import { LOG_LEVELS, type LogLevel } from "./logging.js";
+import { parseLogFormat, type LogFormat } from "./logOutput.js";
 
 export interface ServerConfig {
   bodyChunkingEnabled?: boolean;
@@ -17,6 +18,7 @@ export interface ServerConfig {
   production: boolean;
   trustProxy: boolean;
   logLevel: LogLevel;
+  logFormat: LogFormat;
 }
 
 const portValue = z.coerce.number().int().min(1).max(65_535);
@@ -64,6 +66,8 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (!LOG_LEVELS.includes(requestedLogLevel as LogLevel)) {
     throw invalidSetting("LOG_LEVEL");
   }
+  const logFormat = parseLogFormat(environment.LOG_FORMAT);
+  if (!logFormat) throw invalidSetting("LOG_FORMAT");
   const host = environment.HOST ?? "127.0.0.1";
   if (!host.trim() || host !== host.trim()) throw invalidSetting("HOST");
   return {
@@ -80,6 +84,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     appOrigin: applicationOrigin(environment.APP_ORIGIN, production),
     production,
     trustProxy: booleanEnvironmentValue("TRUST_PROXY", environment.TRUST_PROXY),
-    logLevel: requestedLogLevel as LogLevel
+    logLevel: requestedLogLevel as LogLevel,
+    logFormat
   };
 }

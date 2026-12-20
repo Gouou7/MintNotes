@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   graphPending: vi.fn(async () => false)
 }));
 
-vi.mock("../../api", () => ({ api: mocks.api }));
+vi.mock("../../api", async (original) => ({ ...await original<typeof import("../../api")>(), api: mocks.api }));
 vi.mock("../../crypto/client", () => ({ cryptoClient: { decryptObject: mocks.decryptObject } }));
 vi.mock("./localPurge", () => ({
   hasPendingLocalAuxiliaryData: mocks.auxiliaryPending,

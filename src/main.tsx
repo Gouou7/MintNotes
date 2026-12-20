@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
 import { ToastStack } from "./components/Toast";
+import { AppFailureBoundary } from "./features/diagnostics/AppFailureBoundary";
 import { createPwaUpdatePrompt, waitForPwaUpdateSurface } from "./features/pwaUpdate";
 import { PwaUpdateNotice } from "./features/PwaUpdateNotice";
 import { applyDocumentTheme } from "./features/theme";
@@ -64,7 +65,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <I18nProvider>
       <ToastStack />
-      <App />
+      <AppFailureBoundary><App /></AppFailureBoundary>
       <PwaUpdatePrompt />
     </I18nProvider>
   </StrictMode>

@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 export type ReadingPosition = { top: number; progress: number; width: number; mode: string };
 type Page =
-  | { kind: "home" | "outline" | "trash" | "settings" }
+  | { kind: "home" | "outline" | "trash" }
+  | { kind: "settings"; diagnosticFocusId?: string }
   | { kind: "note"; id: string; position?: ReadingPosition };
 
 interface Visit {

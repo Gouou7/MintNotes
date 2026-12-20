@@ -78,6 +78,8 @@ export interface CryptoClient {
   decryptAttachment(userId: string, attachmentId: string, metadata: VaultAttachment, chunks: EncryptedAttachmentChunk[]): Promise<ArrayBuffer>;
   sealDeviceGrant(userId: string, endpointId: string, id: string, secret: string): Promise<{ ciphertext: string; nonce: string }>;
   openDeviceGrant(userId: string, endpointId: string, id: string, ciphertext: string, nonce: string): Promise<string>;
+  sealDiagnostic(userId: string, id: string, record: string): Promise<{ ciphertext: string; nonce: string }>;
+  openDiagnostic(userId: string, id: string, ciphertext: string, nonce: string): Promise<string>;
   lock(): Promise<unknown>;
   dispose(): void;
 }
@@ -169,6 +171,8 @@ export function createCryptoClient(): CryptoClient {
     ),
     sealDeviceGrant: (userId, endpointId, id, secret) => call("sealDeviceGrant", { userId, endpointId, id, secret }),
     openDeviceGrant: (userId, endpointId, id, ciphertext, nonce) => call("openDeviceGrant", { userId, endpointId, id, ciphertext, nonce }),
+    sealDiagnostic: (userId, id, record) => call("sealDiagnostic", { userId, id, record }),
+    openDiagnostic: (userId, id, ciphertext, nonce) => call("openDiagnostic", { userId, id, ciphertext, nonce }),
     lock: () => call("lock"),
     dispose: () => {
       makeUnavailable("Crypto worker was terminated");

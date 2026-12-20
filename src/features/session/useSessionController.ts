@@ -7,10 +7,12 @@ import {
   rememberDeviceUnlock, restoreDeviceUnlock, unlockDeviceWithPin, updateVerifiedDeviceSession, verifiedSessionForCredential
 } from "../../crypto/deviceUnlock";
 import { deleteLocalUserData, localDb, type DeviceUnlockCredential } from "../../storage/database";
+import { createDiagnosticStorage } from "../../storage/diagnostics";
 import type { AuthEndpoint, BrowserSession, User } from "../../types";
 import { awaitClosedWorkspaces, browserAction, readSelection, requestSessionContext, retainWorkspace, shareSessionContext, subscribeToSelection, supportsAccountSwitching, writeSelection } from "./browserCoordinator";
 import { enrollDevice, requestSession } from "./deviceSession";
 import type { WorkspaceServices } from "./workspaceServices";
+import { diagnosticAlreadyReported, DiagnosticLog } from "../diagnostics/log";
 
 type Account = { user: User; endpoint: AuthEndpoint; credential: DeviceUnlockCredential | null };
 type CloseWorkspace = (discard: boolean) => Promise<boolean>;
@@ -65,6 +67,32 @@ export function useSessionController() {
   const authWorker = useRef<CryptoClient | null>(null);
   const verifyFlight = useRef(false);
   const changing = useRef(false);
+  const workspaceVisible = useRef(false);
+  workspaceVisible.current = !chooser && !login && !restoring;
+
+  useEffect(() => {
+    const report = (error: unknown) => {
+      if (workspaceVisible.current && !diagnosticAlreadyReported(error)) {
+        current.current?.diagnostics?.fail("app", { phase: "app", reason: "UNEXPECTED_ERROR" }, 1, error);
+      }
+    };
+    const onError = (event: ErrorEvent) => { if (event instanceof ErrorEvent) report(event.error); };
+    const onRejection = (event: PromiseRejectionEvent) => report(event.reason);
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+      const instance = current.current;
+      current.current = null;
+      instance?.abort.abort();
+      instance?.diagnostics?.dispose();
+      instance?.cryptoClient.dispose();
+      instance?.release();
+      authWorker.current?.dispose();
+      authWorker.current = null;
+    };
+  }, []);
 
   const refreshAccounts = async () => {
     const entries = await listAccounts();
@@ -80,6 +108,7 @@ export function useSessionController() {
       if (closeHandler.current && !await closeHandler.current(discard)) return false;
       current.current = null;
       instance.abort.abort();
+      instance.diagnostics?.dispose();
       instance.cryptoClient.dispose();
       clearPinRefreshGrant();
       sessionStorage.removeItem(linkKey);
@@ -149,6 +178,7 @@ export function useSessionController() {
     instance.transport.bindSession(session?.sessionId);
     if (session) storeSessionLink(instance, session);
     if (account.credential && hasDevicePin(account.credential)) await grantPinRefresh(account.credential, worker, selection.generation);
+    instance.diagnostics = new DiagnosticLog(createDiagnosticStorage(account.user.id, worker));
     current.current = instance;
     setSelectedId(account.user.id);
     setLocked(null);

@@ -345,7 +345,7 @@ describe("SettingsPanel", () => {
   it("keeps About last and hides administration for ordinary users", async () => {
     const container = await renderSettings({ ...admin, role: "user" });
     expect([...container.querySelectorAll(".settings-tabs button")].map(entry => entry.textContent?.trim()))
-      .toEqual(["通用", "账户与安全", "应用连接", "同步与存储", "历史与回收站", "导入与导出", "关于"]);
+      .toEqual(["通用", "账户与安全", "应用连接", "同步与存储", "历史与回收站", "导入与导出", "诊断日志", "关于"]);
     expect(container.querySelector(".admin-tab")).toBeNull();
   });
 
@@ -353,7 +353,7 @@ describe("SettingsPanel", () => {
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify);
     const tabs = [...container.querySelectorAll(".settings-tabs button")];
-    expect(tabs.map((entry) => entry.textContent?.trim())).toEqual(["通用", "账户与安全", "应用连接", "同步与存储", "历史与回收站", "导入与导出", "管理员设置", "关于"]);
+    expect(tabs.map((entry) => entry.textContent?.trim())).toEqual(["通用", "账户与安全", "应用连接", "同步与存储", "历史与回收站", "导入与导出", "管理员设置", "诊断日志", "关于"]);
     expect(tabs.every((entry) => Boolean(entry.querySelector("svg")))).toBe(true);
     await act(async () => button(container, "账户与安全").click());
     expect(container.textContent).toContain("当前设备登录满 24 小时后，可让其他设备退出登录。");

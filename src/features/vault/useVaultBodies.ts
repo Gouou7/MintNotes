@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { catalogSourceDigest } from "@mint-notes/application-client/crypto";
-import { ApiError } from "../../api";
+import { ApiError, apiFailureDiagnostic, apiResponseDiagnostic } from "../../api";
+import { diagnosticFailureThreshold, type DiagnosticPhase, type DiagnosticReason, type RequestDiagnostic } from "../diagnostics/events";
 import { localDb, localKey, type LocalCatalogNote } from "../../storage/database";
 import { ensureBodyBlocks, persistBodyBlocks } from "../../storage/noteBodies";
 import type { EncryptedObject, OpenDocument, UiPreferences } from "../../types";
@@ -85,6 +86,10 @@ export function useVaultBodies(options: {
     const cancel = () => { if (running.current?.controller === controller && running.current.priority <= priority) controller.abort(); };
     signal?.addEventListener("abort", cancel, { once: true });
     const active = () => latest.current.isActive() && latest.current.online && !requestSignal.aborted;
+    const scope = `body:${requested.objectId}`;
+    let phase: DiagnosticPhase = "body-load";
+    let fallback: DiagnosticReason = "LOCAL_STORAGE";
+    let request: RequestDiagnostic | undefined;
     const promise = (async () => {
       const key = localKey(userId, requested.objectId);
       const catalog = await localDb.noteCatalog.get(key);
@@ -94,13 +99,18 @@ export function useVaultBodies(options: {
       const matches = cached?.revision === catalog.revision && (catalog.catalog
         ? await catalogSourceDigest(cached) === catalog.catalog.sourceDigest
         : cached.ciphertext === catalog.ciphertext && cached.nonce === catalog.nonce);
+      fallback = "SYNC_FAILED";
       const envelope: EncryptedObject = matches ? cached : catalog.encryptionVersion === 2 ? catalog
         : await services.transport.api(`/api/objects/${catalog.objectId}${query}`, { signal: requestSignal });
+      request = apiResponseDiagnostic(envelope);
+      phase = "body-verify";
+      fallback = "INTEGRITY_FAILED";
       if (envelope.objectId !== catalog.objectId || envelope.objectType !== "note" || envelope.revision !== catalog.revision || envelope.deleted !== catalog.deleted
         || (catalog.catalog && await catalogSourceDigest(envelope) !== catalog.catalog.sourceDigest)) throw new Error("Invalid note body version");
       const bodyBlocks = await ensureBodyBlocks(userId, envelope, active, services.transport.api, { epoch: catalog.epoch, signal: requestSignal });
       const note = await services.cryptoClient.decryptObject(userId, envelope.objectId, "note", envelope.revision, envelope.ciphertext, envelope.nonce, { ...envelope, bodyBlocks });
       if (note.kind !== "note" || note.deleted !== catalog.deleted || !active()) throw aborted();
+      fallback = "LOCAL_STORAGE";
       let committed = false;
       await localDb.transaction("rw", localDb.noteCatalog, localDb.objects, localDb.bodyBlocks, localDb.outbox, async () => {
         if (!active() || !sameCatalog(await localDb.noteCatalog.get(key), catalog) || await localDb.outbox.get(key)) return;
@@ -115,8 +125,17 @@ export function useVaultBodies(options: {
       if (!committed || !active() || !live?.bodyPending || live.dirty || live.serverRevision !== catalog.revision) throw aborted();
       const result = { ...note, objectId: envelope.objectId, serverRevision: envelope.revision, serverTrashedAt: catalog.serverTrashedAt, dirty: false };
       latest.current.model.upsertDocument(result);
+      services.diagnostics?.recover(scope, { phase, request });
       return result;
-    })().finally(() => {
+    })().catch((error: unknown) => {
+      if (active() && navigator.onLine && !(error instanceof ApiError && error.status === 409 && priority === 0)) {
+        const failure = apiFailureDiagnostic(error, fallback);
+        const visible = (running.current?.controller === controller ? running.current.priority : priority) > 0;
+        const threshold = diagnosticFailureThreshold(failure);
+        if (visible || threshold === 1) services.diagnostics?.fail(scope, { phase, ...failure, request: failure.request ?? request }, threshold, error);
+      }
+      throw error;
+    }).finally(() => {
       signal?.removeEventListener("abort", cancel);
       if (running.current?.controller === controller) running.current = null;
     });

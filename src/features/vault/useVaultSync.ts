@@ -9,7 +9,9 @@ import { operationExpired } from "@mint-notes/application-client";
 import { maintainVaultStorage } from "./storageMaintenance";
 import type { RefObject } from "react";
 import { useEffect, useRef } from "react";
-import { ApiError } from "../../api";
+import { ApiError, apiFailureDiagnostic } from "../../api";
+import { diagnosticFailureThreshold } from "../diagnostics/events";
+import { diagnosticAlreadyReported } from "../diagnostics/log";
 import { translateError, type Translate } from "../../i18n";
 import { cursorKey, localDb, type ObjectUploadAttempt, type OutboxEntry } from "../../storage/database";
 import type { OpenDocument, OpenAttachment } from "../../types";
@@ -21,7 +23,7 @@ import { WORKSPACE_OBJECT_ID } from "../workspace";
 import { makeDocument } from "./documentFactory";
 import { removePurgedLocalData } from "./localPurge";
 import { acknowledgeOutboxEntry } from "./outboxAcknowledgement";
-import { pullVaultChanges, type PullControllerResult } from "./pullController";
+import { pullVaultChanges, SyncCursorResetRequired, type PullControllerResult } from "./pullController";
 import { pushVaultPending } from "./pushController";
 import { executeVaultSync } from "./syncExecution";
 import type { useDocumentSaveQueue } from "./useDocumentSaveQueue";
@@ -63,7 +65,7 @@ interface Options {
 /** 保险库同步调度、上传确认、拉取与冲突协调。 */
 export function useVaultSync(options: Options) {
   const services = useWorkspaceServices();
-  const { cryptoClient } = services;
+  const { cryptoClient, diagnostics } = services;
   const {
     model,
     selection,
@@ -342,6 +344,7 @@ export function useVaultSync(options: Options) {
 
   const pushPending = () => pushVaultPending({
     transport: services.transport,
+    diagnostics,
     userId,
     clientId: syncClientId.current,
     isActive: () => !logoutStarted.current,
@@ -360,13 +363,18 @@ export function useVaultSync(options: Options) {
       setUnavailable();
       return;
     }
-    const queued = await countPendingSyncEntries(userId);
+    const queued = await countPendingSyncEntries(userId).catch((error: unknown) => {
+      if (!logoutStarted.current) diagnostics?.fail("sync-prepare", { phase: "sync-prepare", ...apiFailureDiagnostic(error, "LOCAL_STORAGE") }, 1, error);
+      throw error;
+    });
     if (logoutStarted.current) return;
     if (!intent.pull && (!intent.push || queued === 0)) return;
 
     if (syncStatusTimer.current !== null) window.clearTimeout(syncStatusTimer.current);
     options.setBodySyncBusy(true);
     syncStatusTimer.current = window.setTimeout(() => setSaveState("syncing"), 200);
+    const attempt: { phase: "sync-prepare" | "sync-upload" | "sync-pull" } = { phase: "sync-prepare" };
+    let attemptedUpload = false;
     try {
       const result = await executeVaultSync({
         isActive: () => !logoutStarted.current,
@@ -376,14 +384,25 @@ export function useVaultSync(options: Options) {
             if (record.archived || record.kind === "conversion" || await localDb.objects.get(`${userId}:${record.copyId}`)) continue;
             await preserveConflict(record.source, true, false);
           }
-          return prepareVaultSynchronization(pullDependencies());
+          const ready = await prepareVaultSynchronization(pullDependencies());
+          if (ready && !logoutStarted.current) diagnostics?.recover("sync-prepare", { phase: "sync-prepare" });
+          return ready;
         },
-        push: pushPending,
-        pull: pullPreparedChanges
+        push: async () => {
+          attempt.phase = "sync-upload";
+          attemptedUpload = true;
+          await pushPending();
+        },
+        pull: async () => {
+          attempt.phase = "sync-pull";
+          return pullPreparedChanges();
+        }
       }, intent);
       await completeConflictRecoveries(userId, () => !logoutStarted.current);
       result.pending = await countPendingSyncEntries(userId);
       if (logoutStarted.current) return;
+      if (attemptedUpload && !result.pending) diagnostics?.recover("sync-upload", { phase: "sync-upload", localSave: "complete" });
+      if (intent.pull && result.complete && !result.failedObjectIds.size) diagnostics?.recover("sync-pull", { phase: "sync-pull" });
       if (result.complete && !result.failedObjectIds.size) await maintainVaultStorage({ services, userId, isActive: () => !logoutStarted.current,
         documents: documentsRef.current, attachments: attachmentsRef.current, getDocument: (id) => documentIndexRef.current.get(id), hasPendingSave: documentSaveQueue.hasPending, trashOrphan: async (attachment) => {
           await objectPersistence.persistObject(attachment); requestPush("structural");
@@ -400,6 +419,16 @@ export function useVaultSync(options: Options) {
       }
     } catch (error) {
       if (logoutStarted.current) return;
+      const { phase } = attempt;
+      if (error instanceof SyncCursorResetRequired) {
+        diagnostics?.observe(phase, { phase, outcome: "pending", reason: "RECONCILE" });
+      } else if (!diagnosticAlreadyReported(error)) {
+        const failure = apiFailureDiagnostic(error, "SYNC_FAILED");
+        if (navigator.onLine || error instanceof ApiError) {
+          diagnostics?.fail(phase, { phase, ...failure, localSave: phase === "sync-upload" ? "complete" : undefined },
+            diagnosticFailureThreshold(failure), error);
+        } else diagnostics?.observe(phase, { phase, outcome: "pending", reason: failure.reason });
+      }
       if (!(error instanceof ApiError) && !navigator.onLine) setSaveState("offline");
       else {
         const failure = synchronizationFailure(error, t);

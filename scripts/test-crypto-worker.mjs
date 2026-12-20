@@ -1,4 +1,5 @@
 import { VaultCipher } from "@mint-notes/application-client/crypto";
+import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -93,6 +94,9 @@ const encrypted = await loginWorker.call("encryptObject", {
   revision: 1,
   document
 });
+const diagnosticId = "33333333-3333-4333-8333-333333333333";
+const diagnosticRecord = JSON.stringify({ reason: "NETWORK_TIMEOUT", failures: 3 });
+const sealedDiagnostic = await loginWorker.call("sealDiagnostic", { userId, id: diagnosticId, record: diagnosticRecord });
 const applicationCredential = await loginWorker.call("createApplicationCredential", { userId });
 const applicationCipher = await VaultCipher.unlock(applicationCredential.applicationKey, {
   protocolVersion: 3, objectSchemaVersion: 2, encryptionVersion: 1, userId, historyEnabled: true,
@@ -142,6 +146,9 @@ await deviceWorker.call("unlockVaultFromDevice", {
   ciphertext: deviceWrapped.ciphertext,
   nonce: deviceWrapped.nonce
 });
+assert.equal(await deviceWorker.call("openDiagnostic", { userId, id: diagnosticId, ...sealedDiagnostic }), diagnosticRecord);
+await assert.rejects(deviceWorker.call("openDiagnostic", { userId, id: objectId, ...sealedDiagnostic }));
+await assert.rejects(deviceWorker.call("openDiagnostic", { userId: objectId, id: diagnosticId, ...sealedDiagnostic }));
 const deviceDecrypted = await deviceWorker.call("decryptObject", {
   userId,
   objectId,
@@ -152,6 +159,7 @@ const deviceDecrypted = await deviceWorker.call("decryptObject", {
 });
 const pendingCredentialRejected = deviceWorker.call("createApplicationCredential", { userId }).then(() => false, () => true);
 await deviceWorker.call("lock", {});
+await assert.rejects(deviceWorker.call("openDiagnostic", { userId, id: diagnosticId, ...sealedDiagnostic }));
 if (!await pendingCredentialRejected) throw new Error("Locking did not invalidate an in-flight application credential");
 await deviceWorker.worker.terminate();
 

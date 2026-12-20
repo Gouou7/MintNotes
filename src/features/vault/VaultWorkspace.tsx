@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { DialogPresence } from "@/components/ui/dialog-presence";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
-import { Calendar, CheckCircle2, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Calendar, CheckCircle2, ClipboardList, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "../../components/AppIcon";
 import { DialogContainer } from "../../components/AppDialog";
@@ -15,6 +15,7 @@ import { ReadingEditor } from "../../editor/product/ReadingEditor";
 import { useI18n } from "../../i18n";
 import { DEFAULT_FONT_SIZE } from "../appearance";
 import { canDeleteHistory } from "../history";
+import { DiagnosticCopyButton } from "../diagnostics/DiagnosticCopyButton";
 import { ImportResultPanel } from "../ImportResultPanel";
 import { formatNoteTime } from "../noteTime";
 import { SettingsPanelDialog, useSettingsPanelPreload } from "../SettingsPanelDialog";
@@ -61,6 +62,8 @@ export function VaultWorkspace(props: VaultAppProps) {
   const compactRight = useMediaQuery("(max-width: 1100px)");
   const { t } = useI18n();
   const [shortcutDialog, setShortcutDialog] = useState<"switcher" | "help" | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [diagnosticFocusId, setDiagnosticFocusId] = useState<string>();
 
   const mobileEvents = useRef<MobileWorkspaceEvents>(null);
   const controllers = useWorkspaceControllers(props, {
@@ -94,6 +97,8 @@ export function VaultWorkspace(props: VaultAppProps) {
     hasLocalSaveFailure,
     statusLabel,
     statusDetail,
+    statusDiagnostic,
+    loadDiagnostic,
     showMessage,
     preferences,
     setPreferences,
@@ -146,6 +151,14 @@ export function VaultWorkspace(props: VaultAppProps) {
     else if (tab === "trash") mobile.open({ kind: "trash" });
     else mobile.open({ kind: "settings" });
   };
+  const openDiagnostic = (id: string) => {
+    setStatusOpen(false);
+    if (compactTree) mobile.open({ kind: "settings", diagnosticFocusId: id });
+    else {
+      setDiagnosticFocusId(id);
+      openSettings("diagnostics");
+    }
+  };
   const openOutline = () => {
     if (compactTree) mobile.open({ kind: "outline" });
     else if (compactRight) setOutlineOpen(true);
@@ -173,7 +186,9 @@ export function VaultWorkspace(props: VaultAppProps) {
 
   if (showLoading) return null;
   if (loadFailure) {
-    return <main className="loading-shell" role="alert"><p>{loadFailure}</p></main>;
+    return <main className="loading-shell"><p role="alert">{loadFailure}</p>
+      {loadDiagnostic && <DiagnosticCopyButton event={loadDiagnostic} />}
+    </main>;
   }
 
   const menuActions: TreeMenuActions = {
@@ -201,9 +216,11 @@ export function VaultWorkspace(props: VaultAppProps) {
   const settingsEntry = settingsOpen ? settingsInitialTab ?? "general" : null;
   const renderSettings = (
     initialTab: NonNullable<typeof settingsEntry>,
-    pagePosition?: "front" | "previous" | "offscreen"
+    pagePosition?: "front" | "previous" | "offscreen",
+    focusDiagnostic?: string
   ) => <SettingsPanelDialog
         initialTab={initialTab}
+        diagnosticFocusId={focusDiagnostic}
         confirmationDialog={(pagePosition ? pagePosition === "front" : settingsOpen) ? confirmDialog : null}
         pagePosition={pagePosition}
         onPageDismissibleChange={pagePosition && initialTab !== "trash" ? mobile.setSettingsDismissible : undefined}
@@ -406,7 +423,7 @@ export function VaultWorkspace(props: VaultAppProps) {
             </div>
           </div>}
           status={<footer className="status-bar">
-            <Popover>
+            <Popover open={statusOpen} onOpenChange={setStatusOpen}>
               <PopoverTrigger render={
                 <button
                   type="button"
@@ -439,6 +456,11 @@ export function VaultWorkspace(props: VaultAppProps) {
                 {serverSessionVerified && (
                   <Button type="button" variant="secondary" size="sm" className="w-full" onClick={() => void sync.synchronize()}>
                     <AppIcon icon={RefreshCw} data-icon="inline-start" />{t("app.syncNow")}
+                  </Button>
+                )}
+                {statusDiagnostic && (
+                  <Button type="button" variant="secondary" size="sm" className="w-full" onClick={() => openDiagnostic(statusDiagnostic.id)}>
+                    <AppIcon icon={ClipboardList} data-icon="inline-start" />{t("diagnostics.openRecord")}
                   </Button>
                 )}
               </PopoverContent>
@@ -509,9 +531,13 @@ export function VaultWorkspace(props: VaultAppProps) {
           }</DialogPresence>
         </>}
         {visible && !closingWorkspace && (compactTree ? <>
-          {keepMobileSettings && renderSettings("general", mobileSettings ? mobileTrash ? "previous" : "front" : "offscreen")}
+          {keepMobileSettings && renderSettings(
+            mobile.page.kind === "settings" && mobile.page.diagnosticFocusId ? "diagnostics" : "general",
+            mobileSettings ? mobileTrash ? "previous" : "front" : "offscreen",
+            mobile.page.kind === "settings" ? mobile.page.diagnosticFocusId : undefined
+          )}
           {keepMobileTrash && renderSettings("trash", mobileTrash ? "front" : "offscreen")}
-        </> : <DialogPresence value={settingsEntry}>{(initialTab) => renderSettings(initialTab)}</DialogPresence>)}
+        </> : <DialogPresence value={settingsEntry}>{(initialTab) => renderSettings(initialTab, undefined, initialTab === "diagnostics" ? diagnosticFocusId : undefined)}</DialogPresence>)}
         {!inRightDrawer && !settingsOpen && !mobileSettings && !mobileTrash && confirmDialog}
       </div>
     </WorkspaceControllersProvider>

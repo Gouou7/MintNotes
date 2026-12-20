@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cursorKey,
   deleteLocalUserData,
+  diagnosticRecordPrefix,
+  diagnosticGenerationKey,
   ignoredDecryptFailuresKey,
   historySettingsKey,
   localDb,
@@ -43,7 +45,9 @@ describe("deleteLocalUserData", () => {
       equalsSpies.push(equals);
       vi.spyOn(table, "where").mockReturnValue({ equals } as never);
     }
-    vi.spyOn(localDb.meta, "where").mockReturnValue({ startsWith: vi.fn().mockReturnValue({ delete: vi.fn().mockResolvedValue(undefined) }) } as never);
+    const startsWith = vi.fn().mockReturnValue({ delete: vi.fn().mockResolvedValue(undefined) });
+    vi.spyOn(localDb.meta, "where").mockReturnValue({ startsWith } as never);
+    const deleteMetaKey = vi.spyOn(localDb.meta, "delete").mockResolvedValue(undefined);
     const deleteMeta = vi.spyOn(localDb.meta, "bulkDelete").mockResolvedValue(undefined);
     const deleteGrant = vi.spyOn(localDb.deviceGrants, "delete").mockResolvedValue(undefined);
     const deleteCredential = vi.spyOn(localDb.deviceCredentials, "delete").mockResolvedValue(undefined);
@@ -66,6 +70,8 @@ describe("deleteLocalUserData", () => {
       ignoredDecryptFailuresKey(userId),
       historySettingsKey(userId), `sync-state:${userId}`, `sync-lease:${userId}`, `attachment-gc:${userId}`, `note-catalog:${userId}`
     ]);
+    expect(startsWith).toHaveBeenCalledWith(diagnosticRecordPrefix(userId));
+    expect(deleteMetaKey).toHaveBeenCalledWith(diagnosticGenerationKey(userId));
     expect(deleteCredential).toHaveBeenCalledWith(userId);
     expect(deleteGrant).toHaveBeenCalledWith(userId);
   });
