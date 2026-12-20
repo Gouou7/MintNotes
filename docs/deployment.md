@@ -194,7 +194,9 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据�
    在 `.env` 中临时将 `LOG_LEVEL` 改为 `debug`，运行 `docker compose up -d --no-deps notes` 使其生效；排查完成后改回 `info` 并重复该命令。
 
 > [!WARNING]
-> 若日志出现 `STORAGE_IN_USE_STOP_SERVICE_FIRST` 或 `STORAGE_LOCK_INVALID`，说明数据目录锁被占用或异常残留。请先运行 `docker compose stop notes`，确认没有其他容器、宿主机进程或维护任务正在访问同一数据目录，再将残留的 `.mint-notes.lock` 改名归档后重启服务。切勿删除数据库、WAL 文件或已有备份。
+> `.mint-notes.lock/` 是新版存放数据目录锁的固定目录。进程退出后系统会释放锁，目录和其中的文件应保留。出现 `STORAGE_IN_USE_STOP_SERVICE_FIRST` 时，停止正在使用同一数据目录的其他服务或维护任务后重试。
+>
+> 从旧版升级时，如果 `STORAGE_LOCK_INVALID` 对应数据目录里的旧版 `.mint-notes.lock` 普通文件，先停止旧容器，并确认其他容器、宿主机进程和维护任务已停止，再将该普通文件改名归档并启动新版。数据库、WAL 和备份应保留。
 
 ## 备份
 
@@ -275,6 +277,7 @@ pnpm storage:maintenance backup-retention --backup-dir /data/backups --adopt --a
 
 - **Docker 部署**：先执行在线备份 → 更新 `docker-compose.yml` 中的镜像版本标签或摘要 → 拉取镜像并重启容器。
 - **pnpm 部署**：先执行在线备份 → 在独立目录检出新版本标签，依次执行 `pnpm --filter mint-notes... install --frozen-lockfile`、`pnpm build`（带 `APP_VERSION`）与 `pnpm prune --prod` → 停止旧服务、切换工作目录并启动新版本 → 确认业务正常后再清理旧构建目录。
+- **回退至使用 PID 锁的旧版**：确认服务、维护任务全部停止后，将新版 `.mint-notes.lock/` 目录改名归档，旧版会在原路径创建自己的锁文件。涉及数据库版本回退时，按[备份恢复流程](#从备份恢复数据)恢复旧版支持的数据库。
 
 > [!TIP]
 > **iOS 主屏幕应用提示**：iOS 的 PWA 主屏幕图标可能会缓存安装时的状态栏配置，单纯刷新页面或更新 Service Worker 不一定生效。如需重新添加到主屏幕，请先确认所有编辑与附件已同步并导出备份，再从 Safari 打开更新后的站点重新添加；切勿在仍有未同步内容时移除应用或清除站点数据。

@@ -38,6 +38,8 @@ export function registerSyncRoutes(
   const syncClientHeader = z.string().uuid().optional();
 
   if (!applicationOnly) app.get(`${apiPrefix}/sync/events`, { preHandler: authenticate, compress: false }, async (request, reply) => {
+    // Authentication may finish after preClose already drained the existing streams.
+    if (syncEvents.isClosing) return reply.code(503).send();
     const parsed = z.object({
       since: z.coerce.number().int().nonnegative().default(0),
       clientId: z.string().uuid()

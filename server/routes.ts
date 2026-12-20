@@ -1,7 +1,7 @@
 import cookie from "@fastify/cookie";
 import compress from "@fastify/compress";
 import rateLimit from "@fastify/rate-limit";
-import Fastify, { LogController } from "fastify";
+import Fastify, { LogController, type FastifyInstance } from "fastify";
 import { registerEndpointRoutes } from "./account/endpoints.js";
 import { registerProfileAssetRoutes } from "./account/profileAssets.js";
 import { registerAccountRoutes } from "./account/routes.js";
@@ -56,14 +56,33 @@ export async function createRouteApplication(options: RouteApplicationOptions = 
   });
   if (!options.db) options.reportStartup?.({ phase: "storage_lock" });
   const releaseStorageLock = options.db ? null : acquireStorageLock(config.dataDirectory);
-  let db: AppDatabase;
-  try { db = options.db ?? openDatabase(config.dataDirectory, options.reportStartup); }
-  catch (error) { releaseStorageLock?.(); throw error; }
-  app.addHook("onClose", async () => { releaseStorageLock?.(); });
+  let db: AppDatabase | undefined;
+  function closeStorage() {
+    if (releaseStorageLock) {
+      db?.close();
+      releaseStorageLock();
+    }
+  }
+  try {
+    db = options.db ?? openDatabase(config.dataDirectory, options.reportStartup);
+    await configureRoutes(app, db, config, options);
+  } catch (error) {
+    closeStorage();
+    throw error;
+  }
+  app.addHook("onClose", async () => { closeStorage(); });
+  return app;
+}
+
+async function configureRoutes(
+  app: FastifyInstance,
+  db: AppDatabase,
+  config: ServerConfig,
+  options: RouteApplicationOptions
+) {
   options.reportStartup?.({ phase: "app_setup" });
   const syncEvents = options.syncEvents ?? new SyncEventHub();
   const logRefs = new LogReferenceFactory();
-  const ownsDatabase = options.db === undefined;
   const sessionService = createSessionService(db, config, syncEvents);
   const { authenticate, requireAdmin } = sessionService;
 
@@ -108,11 +127,8 @@ export async function createRouteApplication(options: RouteApplicationOptions = 
     ? null
     : startMaintenanceJobs(db, syncEvents, app.log);
 
-  app.addHook("onClose", async () => {
+  app.addHook("preClose", async () => {
     maintenance?.stop();
-    syncEvents.closeAll();
-    if (ownsDatabase) db.close();
+    syncEvents.shutdown();
   });
-
-  return app;
 }

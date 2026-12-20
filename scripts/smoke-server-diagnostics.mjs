@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, rm, writeFile, access } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile, writeFile, access } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,16 @@ async function expectFatal(env, phase, code) {
   assert.doesNotMatch(result.output, /fixture-secret|errorStack|errorMessage/);
 }
 
+async function expectStarted(server) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const started = server.lines().find((line) => line.event === "server.started");
+    if (started) return started;
+    if (server.child.exitCode !== null || server.child.signalCode !== null) break;
+    await delay(50);
+  }
+  assert.fail("Server did not report a successful startup");
+}
+
 export async function smokeServerDiagnostics(port) {
   const root = await mkdtemp(join(tmpdir(), "mint-diagnostics-"));
   const legacy = join(root, "legacy");
@@ -66,16 +76,12 @@ export async function smokeServerDiagnostics(port) {
       await import("./server-dist/index.js");
     `], serverEnvironment(legacy, port), true);
     try {
-      for (let attempt = 0; attempt < 100 && !migrated.lines().some((line) => line.event === "server.started"); attempt++) {
-        if (migrated.child.exitCode !== null) break;
-        await delay(50);
-      }
+      const started = await expectStarted(migrated);
       const records = migrated.lines();
       assert.equal(records[0]?.event, "server.starting");
       assert.deepEqual(records.filter((line) => line.event === "server.startup_step").map((line) => line.phase),
         ["config", "module_load", "storage_lock", "database_open", "migration_backup", "migration_apply", "app_setup", "http_listen"]);
-      const started = records.find((line) => line.event === "server.started");
-      assert.equal(started?.version, "0.36.0");
+      assert.equal(started.version, "0.36.0");
       assert.equal(started.port, port);
       assert.match(started.bootId, /^[a-f0-9]{16}$/);
       const response = await fetch(`http://127.0.0.1:${port}/api/auth/config`);
@@ -95,6 +101,22 @@ export async function smokeServerDiagnostics(port) {
       await migrated.done;
     }
 
+    const interrupted = run(["server-dist/index.js"], serverEnvironment(legacy, port));
+    try {
+      await expectStarted(interrupted);
+      await expectFatal(serverEnvironment(legacy, port), "storage_lock", "STORAGE_IN_USE_STOP_SERVICE_FIRST");
+      const maintenance = await run(["server-dist/storageCli.js", "compact", "--data-dir", legacy, "--apply"], { LOG_FORMAT: "json" }).done;
+      assert.equal(maintenance.exitCode, 1);
+      assert.match(maintenance.errors, /STORAGE_IN_USE_STOP_SERVICE_FIRST/);
+      assert.equal(interrupted.child.kill("SIGKILL"), true);
+      assert.notEqual((await interrupted.done).exitCode, 0);
+      await access(join(legacy, ".mint-notes.lock", "guard.sqlite"));
+    } finally {
+      if (interrupted.child.exitCode === null && interrupted.child.signalCode === null) interrupted.child.kill("SIGKILL");
+      await interrupted.done;
+    }
+
+    // Reopen the same data directory without touching the lock left by SIGKILL.
     const readable = run(["--input-type=module", "-e", `
       process.once("message", () => { process.emit("SIGTERM"); process.disconnect(); });
       await import("./server-dist/index.js");
@@ -145,8 +167,10 @@ export async function smokeServerDiagnostics(port) {
     assert.match(invalidFormat.output, /FATAL \[server\].*event=server.fatal.*causeCode=INVALID_LOG_FORMAT/);
     assert.doesNotMatch(invalidFormat.output, /private-fixture-format/);
     await mkdir(locked);
-    await writeFile(join(locked, ".mint-notes.lock"), String(process.pid));
-    await expectFatal(serverEnvironment(locked, port, { LOG_LEVEL: "silent" }), "storage_lock", "STORAGE_IN_USE_STOP_SERVICE_FIRST");
+    const oldPidLock = join(locked, ".mint-notes.lock");
+    await writeFile(oldPidLock, "1");
+    await expectFatal(serverEnvironment(locked, port, { LOG_LEVEL: "silent" }), "storage_lock", "STORAGE_LOCK_INVALID");
+    assert.equal(await readFile(oldPidLock, "utf8"), "1");
 
     listener.listen(0, "127.0.0.1");
     await once(listener, "listening");

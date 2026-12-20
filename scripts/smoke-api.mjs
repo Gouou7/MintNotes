@@ -1,5 +1,7 @@
 import { operationId } from "../packages/application-client/dist/index.js";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +42,12 @@ async function request(url, init = {}) {
 const dataDirectory = await mkdtemp(join(tmpdir(), "mint-notes-smoke-"));
 const port = 8790;
 const baseUrl = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["server-dist/index.js"], {
+const useIpc = process.platform === "win32";
+const serverArgs = useIpc ? ["--input-type=module", "-e", `
+  process.once("message", () => { process.emit("SIGTERM"); process.disconnect(); });
+  await import("./server-dist/index.js");
+`] : ["server-dist/index.js"];
+const server = spawn(process.execPath, serverArgs, {
   cwd: process.cwd(),
   env: {
     ...process.env,
@@ -50,11 +57,24 @@ const server = spawn(process.execPath, ["server-dist/index.js"], {
     ALLOW_REGISTRATION: "true",
     NODE_ENV: "development"
   },
-  stdio: ["ignore", "pipe", "pipe"]
+  stdio: ["ignore", "ignore", "pipe", ...(useIpc ? ["ipc"] : [])]
 });
 
 let serverError = "";
 server.stderr.on("data", (chunk) => { serverError += chunk.toString(); });
+const serverClosed = once(server, "close");
+
+async function stopServer() {
+  if (server.exitCode !== null || server.signalCode !== null) return serverClosed;
+  const timeout = setTimeout(() => server.kill("SIGKILL"), 5000);
+  try {
+    if (useIpc) server.send("stop");
+    else server.kill("SIGTERM");
+    return await serverClosed;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 async function waitUntilReady() {
   for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -640,15 +660,20 @@ try {
   if (!result.isolated || !result.attachmentIsolated || !result.passwordChanged || !result.usernameChanged || !result.activationWorked || !result.encryptedAvatarIsolated || !result.recoveryKeyResetProtected || !result.userDeletionProtected || !result.userDeletionCascaded || !result.purgePropagated || !result.trashRetentionUpdated || !result.noteHistoryWorked || !result.noteHistoryClearBarrierWorked || !result.protectedHistoryWorked || !result.protectedAttachmentRetentionWorked || !result.protectedHistoryPurgedWithNote || !result.noteHistorySettingsWorked || !result.noteHistoryPurgedWithNote || !result.endpointIdentityStable || !result.endpointHistoryTracked || !result.rememberedCookiePersistent || !result.earlySessionRevokeRejected || !result.endpointRevocationIsolated || !result.matureSessionRevokeWorked || !result.batchSyncWorked || !result.sseReceiverNotified || !result.sseSourceSuppressed || !result.sseCrossUserIsolated || !result.compactPullWorked || result.alphaRole !== "admin" || result.bravoRole !== "user") {
     throw new Error(`Smoke assertions failed: ${JSON.stringify(result)}`);
   }
+  const stream = await openSyncEvents(bravo, (await pull(bravo)).cursor, crypto.randomUUID());
+  try {
+    assert.equal((await stream.reader.read()).done, false);
+    const [exitCode, signal] = await stopServer();
+    assert.equal(signal, null, "An open synchronization stream prevented graceful shutdown");
+    assert.equal(exitCode, 0, serverError);
+    result.sseClosedOnShutdown = true;
+  } finally {
+    stream.controller.abort();
+  }
   console.log(JSON.stringify(result, null, 2));
 } finally {
-  if (server.exitCode === null && server.signalCode === null) {
-    await new Promise((resolve) => {
-      server.once("exit", resolve);
-      server.kill("SIGTERM");
-    });
-  }
-  await rm(dataDirectory, { recursive: true, force: true });
+  try { await stopServer(); }
+  finally { await rm(dataDirectory, { recursive: true, force: true }); }
 }
 
 await smokeServerDiagnostics(port);

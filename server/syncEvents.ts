@@ -17,6 +17,11 @@ export class SyncEventHub {
   private readonly subscribers = new Set<SyncSubscriber>();
   private readonly pending = new Map<string, PendingNotification>();
   private flushTimer: NodeJS.Timeout | null = null;
+  private closing = false;
+
+  get isClosing(): boolean {
+    return this.closing;
+  }
 
   subscribe(subscriber: SyncSubscriber): () => void {
     this.subscribers.add(subscriber);
@@ -55,7 +60,8 @@ export class SyncEventHub {
     this.closeWhere((subscriber) => subscriber.userId === userId && subscriber.sessionId !== exceptSessionId);
   }
 
-  closeAll(): void {
+  shutdown(): void {
+    this.closing = true;
     this.closeWhere(() => true);
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;

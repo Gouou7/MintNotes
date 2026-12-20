@@ -206,8 +206,8 @@ const phaseDiagnostics: Record<FailurePhase, FatalDiagnostic> = {
 };
 
 const knownDiagnostics = new Map<string, FatalDiagnostic>([
-  ["STORAGE_IN_USE_STOP_SERVICE_FIRST", { code: "STORAGE_IN_USE_STOP_SERVICE_FIRST", hint: "Stop all services and maintenance jobs using this data directory before checking the lock file." }],
-  ["STORAGE_LOCK_INVALID", { code: "STORAGE_LOCK_INVALID", hint: "Confirm the data directory is offline before inspecting the lock file. See the deployment guide." }],
+  ["STORAGE_IN_USE_STOP_SERVICE_FIRST", { code: "STORAGE_IN_USE_STOP_SERVICE_FIRST", hint: "Stop the other service or maintenance job using this data directory before retrying. Keep the lock directory in place." }],
+  ["STORAGE_LOCK_INVALID", { code: "STORAGE_LOCK_INVALID", hint: "Check for a legacy .mint-notes.lock file. Confirm all services and maintenance jobs using the directory have stopped before archiving the file." }],
   ["SCHEMA_UNSUPPORTED", { code: "SCHEMA_UNSUPPORTED", hint: "Check the supported upgrade paths in the deployment guide and preserve the original database." }],
   ["EADDRINUSE", { code: "EADDRINUSE", hint: "Check which process is already listening on the configured port." }]
 ]);
