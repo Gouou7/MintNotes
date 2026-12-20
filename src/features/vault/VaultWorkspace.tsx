@@ -346,6 +346,7 @@ export function VaultWorkspace(props: VaultAppProps) {
               activeId={activeId}
               selectedIds={selectedIds}
               expanded={derived.effectiveExpanded}
+              manualSort={preferences.sortMode === "manual"}
               failedLocalObjectIds={syncStatus.failedLocalObjectIds}
               draggingIds={tree.treeDraggingIds}
               dropTarget={tree.treeDropTarget}
@@ -492,28 +493,27 @@ export function VaultWorkspace(props: VaultAppProps) {
               onTabChange={(rightPanelTab) => setPreferences({ ...preferences, rightPanelTab })}
               onCollapse={() => setPreferences({ ...preferences, outlineCollapsed: true })}
               onClose={closeOutline}
-            >
-              {preferences.rightPanelTab === "outline"
-                ? <WorkspaceOutline key={history.historyPreview?.item.historyId ?? activeDocument?.objectId ?? ""} items={derived.outline} editorArea={documentNavigation.editorArea}
-                  mode={history.historyPreview ? "reading" : effectiveMode} collapsed={preferences.outlineCollapsed} open={outlineOpen} onSelect={jumpToHeading} />
-                : <HistoryPanel
-                  items={history.historyItems}
-                  selectedId={history.historyPreview?.item.historyId ?? null}
-                  loading={history.historyLoading}
-                  hasMore={history.historyHasMore}
-                  disabled={!activeDocument}
-                  onSelect={(item) => void history.selectHistorySnapshot(item)}
-                  onSave={() => void historyActions.saveCurrentHistory()}
-                  renamingId={history.renamingHistoryId}
-                  onBeginRename={(item) => history.setRenamingHistoryId(item.historyId)}
-                  onRename={(item, name) => { void historyActions.renameHistorySnapshot(item, name); }}
-                  onRenameCancel={() => history.setRenamingHistoryId(null)}
-                  onToggleProtection={(item) => { void historyActions.toggleHistoryProtection(item); }}
-                  onDelete={(item) => void historyActions.deleteHistorySnapshot(item)}
-                  onClear={() => void historyActions.clearCurrentHistory()}
-                  onLoadMore={() => activeDocument && void history.loadHistory(activeDocument.objectId, history.historyCursor, true)}
-                />}
-            </WorkspacePanelHeader>
+              outline={<WorkspaceOutline key={history.historyPreview?.item.historyId ?? activeDocument?.objectId ?? ""}
+                items={derived.outline} editorArea={documentNavigation.editorArea} mode={history.historyPreview ? "reading" : effectiveMode}
+                collapsed={preferences.outlineCollapsed} open={outlineOpen} onSelect={jumpToHeading} />}
+              history={<HistoryPanel
+                items={history.historyItems}
+                selectedId={history.historyPreview?.item.historyId ?? null}
+                loading={history.historyLoading}
+                hasMore={history.historyHasMore}
+                disabled={!activeDocument}
+                onSelect={(item) => void history.selectHistorySnapshot(item)}
+                onSave={() => void historyActions.saveCurrentHistory()}
+                renamingId={history.renamingHistoryId}
+                onBeginRename={(item) => history.setRenamingHistoryId(item.historyId)}
+                onRename={(item, name) => { void historyActions.renameHistorySnapshot(item, name); }}
+                onRenameCancel={() => history.setRenamingHistoryId(null)}
+                onToggleProtection={(item) => { void historyActions.toggleHistoryProtection(item); }}
+                onDelete={(item) => void historyActions.deleteHistorySnapshot(item)}
+                onClear={() => void historyActions.clearCurrentHistory()}
+                onLoadMore={() => activeDocument && void history.loadHistory(activeDocument.objectId, history.historyCursor, true)}
+              />}
+            />
           </Sidebar>
           {inRightDrawer && !settingsOpen && confirmDialog}
         </WorkspaceDrawer>

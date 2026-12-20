@@ -77,8 +77,10 @@ export type TreeDropPosition = "before" | "inside" | "after";
 
 export function treeDropPosition(
   kind: OpenDocument["kind"],
-  ratio: number
-): TreeDropPosition {
+  ratio: number,
+  manualSort: boolean
+): TreeDropPosition | null {
+  if (!manualSort) return kind === "folder" ? "inside" : null;
   if (isFolderDropZone(kind, ratio)) return "inside";
   return ratio < .5 ? "before" : "after";
 }

@@ -5,6 +5,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/workspace.html?history&language=zh-CN");
+    if (width <= 720) await page.getByRole("button", { name: "Note one", exact: true }).click();
     if (width <= 1100) await page.locator(".right-pane-toggle").click();
     await expect(page.locator(".outline-pane")).toBeVisible();
     const panel = page.locator(".history-panel"), row = panel.locator(".history-row").first();
@@ -85,28 +86,36 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
 }
 
 test("long press opens snapshot actions in a narrow drawer", async ({ browser, browserName }) => {
-  const context = await browser.newContext({ viewport: { width: 320, height: 844 }, hasTouch: true, isMobile: browserName !== "firefox" });
+  const context = await browser.newContext({ viewport: { width: 320, height: 844 }, hasTouch: true, isMobile: browserName !== "firefox", reducedMotion: "reduce" });
   try {
     const page = await context.newPage();
     await page.goto("/workspace.html?history&language=zh-CN");
+    await page.getByRole("button", { name: "Note one", exact: true }).tap();
     await page.locator(".right-pane-toggle").tap();
     const row = page.locator(".history-row").first();
     await expect(row.locator(".history-actions")).toHaveCount(0);
     await expect(row.locator(".history-protection > svg")).toHaveCSS("opacity", "1");
-    const bounds = (await row.boundingBox())!;
-    const x = bounds.x + 20, y = bounds.y + 20;
+    const menu = page.locator(".history-context-menu");
     const session = browserName === "chromium" ? await context.newCDPSession(page) : null;
-    const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: x, clientY: y };
-    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    else await row.dispatchEvent("pointerdown", touch);
-    await expect(page.locator(".history-context-menu")).toBeVisible();
-    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    else await row.dispatchEvent("pointerup", touch);
+    const longPress = async () => {
+      const bounds = (await row.boundingBox())!;
+      const x = bounds.x + 20, y = bounds.y + 20;
+      const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: x, clientY: y };
+      if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      else await row.dispatchEvent("pointerdown", touch);
+      await expect(menu).toBeVisible();
+      if (session) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      else await row.dispatchEvent("pointerup", touch);
+    };
+    await longPress();
     await expect(row).not.toHaveClass(/\bactive\b/);
-    await expect(page.locator(".history-context-menu")).toBeVisible();
-    await page.locator(".history-context-menu").getByRole("menuitem", { name: "取消保留", exact: true }).tap();
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "取消保留", exact: true }).tap();
     await expect(row.locator(".history-protection")).toHaveCount(0);
+    await expect(menu).toBeHidden();
+    await longPress();
     await page.getByRole("button", { name: "保存历史版本", exact: true }).tap();
+    await expect(menu).toBeHidden();
     await expect(page.locator(".history-row")).toHaveCount(4);
   } finally {
     await context.close();

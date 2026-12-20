@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { type ComponentProps, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type ReactElement } from "react";
 import {
-  ChevronDown,
   ChevronRight,
   Copy,
   Download,
@@ -69,12 +69,13 @@ export function TreeNoteLock({ document }: { document: OpenDocument }) {
   </span> : null;
 }
 
-export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, expanded, failedLocalObjectIds, draggingIds, dropTarget, renamingDocumentId, onDropTarget, onSelect, onContext, menuActions, onDragSelection, onDragFinish, onMove, onRenameCommit, onRenameCancel }: {
+export function TreeLevel(props: {
   childrenByParent: Map<string | null, OpenDocument[]>;
   parentId: string | null;
   activeId: string | null;
   selectedIds: Set<string>;
   expanded: Set<string>;
+  manualSort: boolean;
   failedLocalObjectIds?: ReadonlySet<string>;
   draggingIds: ReadonlySet<string>;
   dropTarget: TreeDropTarget | null;
@@ -90,19 +91,25 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
   onRenameCancel: () => void;
 }) {
   const { t } = useI18n();
+  const { childrenByParent, parentId, activeId, selectedIds, expanded, manualSort, failedLocalObjectIds, draggingIds,
+    dropTarget, renamingDocumentId, onDropTarget, onSelect, onContext, menuActions, onDragSelection, onDragFinish,
+    onMove, onRenameCommit, onRenameCancel } = props;
   const children = childrenByParent.get(parentId) ?? [];
   return children.map((entry, entryIndex) => {
-    const dropPosition = dropTarget?.objectId === entry.objectId ? dropTarget.position : null;
+    const folder = entry.kind === "folder";
+    const open = expanded.has(entry.objectId);
+    const dropPosition = dropTarget?.objectId === entry.objectId && (manualSort || dropTarget.position === "inside")
+      ? dropTarget.position : null;
     const menuButtonProps = menuActions ? { "aria-haspopup": "menu" as const, "aria-keyshortcuts": "Shift+F10" } : {};
     const positionAtPointer = (event: DragEvent<HTMLDivElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
-      return treeDropPosition(entry.kind, (event.clientY - rect.top) / rect.height);
+      return treeDropPosition(entry.kind, (event.clientY - rect.top) / rect.height, manualSort);
     };
     const updateDropTarget = (event: DragEvent<HTMLDivElement>) => {
       const position = positionAtPointer(event);
       const isDragged = draggingIds.has(entry.objectId);
-      if (acceptTreeDrag(event, position !== "inside" || !isDragged)) {
-        onDropTarget(isDragged ? null : { objectId: entry.objectId, position });
+      if (acceptTreeDrag(event, position !== null && (position !== "inside" || !isDragged))) {
+        onDropTarget(isDragged || !position ? null : { objectId: entry.objectId, position });
       }
     };
     const row = <div
@@ -114,6 +121,7 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
         data-drop-position={dropPosition ?? undefined}
         role="treeitem"
         aria-selected={selectedIds.has(entry.objectId)}
+        aria-expanded={folder ? open : undefined}
         draggable={!entry.deleted && renamingDocumentId !== entry.objectId}
         onDragStart={(event) => {
           const ids = onDragSelection(entry);
@@ -131,6 +139,7 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
           event.stopPropagation();
           onDragFinish();
           const position = positionAtPointer(event);
+          if (!position) return;
           if (position === "inside") {
             if (!draggingIds.has(entry.objectId)) onMove(ids, entry.objectId);
           } else {
@@ -139,19 +148,23 @@ export function TreeLevel({ childrenByParent, parentId, activeId, selectedIds, e
         }}
       >
         {renamingDocumentId === entry.objectId
-          ? <div className="tree-main tree-main-renaming"><span className={entry.kind === "note" ? "tree-spacer" : undefined}>{entry.kind === "folder" && <AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} size={16} />}</span><TreeRenameInput initialValue={entry.title} label={t("app.rename")} onCommit={(value) => onRenameCommit(entry.objectId, value)} onCancel={onRenameCancel} /><TreeNoteLock document={entry} /></div>
-          : entry.kind === "folder"
-            ? <Button variant="ghost" className="tree-main" {...menuButtonProps} onClick={(event) => onSelect(entry, event)}><span><AppIcon icon={expanded.has(entry.objectId) ? ChevronDown : ChevronRight} /></span><span className="tree-title">{entry.title}</span></Button>
+          ? <div className="tree-main tree-main-renaming"><span className={!folder ? "tree-spacer" : undefined}>{folder && <AppIcon icon={ChevronRight} size={16} className="tree-chevron" />}</span><TreeRenameInput initialValue={entry.title} label={t("app.rename")} onCommit={(value) => onRenameCommit(entry.objectId, value)} onCancel={onRenameCancel} /><TreeNoteLock document={entry} /></div>
+          : folder
+            ? <Button variant="ghost" className="tree-main" {...menuButtonProps} onClick={(event) => onSelect(entry, event)}><span><AppIcon icon={ChevronRight} className="tree-chevron" /></span><span className="tree-title">{entry.title}</span></Button>
             : <Button variant="ghost" className="tree-main" {...menuButtonProps} onClick={(event) => onSelect(entry, event)}><span className="tree-spacer" /><span className="tree-title">{entry.title || t("app.untitled")}</span>{failedLocalObjectIds?.has(entry.objectId) ? <i className="tree-save-failed" title={t("app.save.localFailure")} /> : entry.dirty && <i title={t("app.notSynced")} />}<TreeNoteLock document={entry} /></Button>}
       </div>;
-    return <div className="tree-node" key={entry.objectId}>
-      {menuActions ? <TreeRowMenu document={entry} actions={menuActions} row={row} onOpen={() => onContext(entry)}
-        contextDisabled={renamingDocumentId === entry.objectId}
-        startTouchDrag={entry.deleted ? undefined : (source) => startTreeTouchDrag(
-          source, entry.title || t("app.untitled"), () => onDragSelection(entry), onDropTarget, onDragFinish, onMove
-        )} /> : row}
-      {entry.kind === "folder" && expanded.has(entry.objectId) && <div className="tree-children" role="group"><TreeLevel childrenByParent={childrenByParent} parentId={entry.objectId} activeId={activeId} selectedIds={selectedIds} expanded={expanded} failedLocalObjectIds={failedLocalObjectIds} draggingIds={draggingIds} dropTarget={dropTarget} renamingDocumentId={renamingDocumentId} onDropTarget={onDropTarget} onSelect={onSelect} onContext={onContext} menuActions={menuActions} onDragSelection={onDragSelection} onDragFinish={onDragFinish} onMove={onMove} onRenameCommit={onRenameCommit} onRenameCancel={onRenameCancel} /></div>}
-    </div>
+    const rowWithMenu = menuActions ? <TreeRowMenu document={entry} actions={menuActions} row={row} onOpen={() => onContext(entry)}
+      contextDisabled={renamingDocumentId === entry.objectId}
+      startTouchDrag={entry.deleted ? undefined : (source) => startTreeTouchDrag(
+        source, entry.title || t("app.untitled"), manualSort, () => onDragSelection(entry), onDropTarget, onDragFinish, onMove
+      )} /> : row;
+    if (!folder) return <div className="tree-node" key={entry.objectId}>{rowWithMenu}</div>;
+    return <Collapsible className="tree-node" key={entry.objectId} open={open}>
+      {rowWithMenu}
+      {!!childrenByParent.get(entry.objectId)?.length && <CollapsibleContent className="tree-children" role="group" inert={!open}>
+        <TreeLevel {...props} parentId={entry.objectId} />
+      </CollapsibleContent>}
+    </Collapsible>;
   }) as ReactNode;
 }
 

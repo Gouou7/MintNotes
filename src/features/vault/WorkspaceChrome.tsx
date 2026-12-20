@@ -4,7 +4,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select } from "@/components/ui/select";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ArrowDownToDot,
   ChevronsDownUp,
@@ -109,12 +109,13 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   </Sidebar>;
 }
 
-export function WorkspacePanelHeader({ tab, onTabChange, onCollapse, onClose, children }: {
+export function WorkspacePanelHeader({ tab, onTabChange, onCollapse, onClose, outline, history }: {
   tab: UiPreferences["rightPanelTab"];
   onTabChange: (tab: UiPreferences["rightPanelTab"]) => void;
   onCollapse: () => void;
   onClose: () => void;
-  children?: ReactNode;
+  outline?: ReactNode;
+  history?: ReactNode;
 }) {
   const { t } = useI18n();
   return <Tabs value={tab} onValueChange={(value) => onTabChange(value as UiPreferences["rightPanelTab"])} className="workspace-panel-tabs">
@@ -122,10 +123,14 @@ export function WorkspacePanelHeader({ tab, onTabChange, onCollapse, onClose, ch
       <TabsList className="right-panel-tabs" aria-label={t("app.rightPanel")}>
         <TabsTrigger value="outline" className="min-w-0 px-1"><span className="truncate">{t("app.outline")}</span></TabsTrigger>
         <TabsTrigger value="history" className="min-w-0 px-1"><span className="truncate">{t("history.title")}</span></TabsTrigger>
+        <TabsIndicator className="right-panel-tab-indicator" />
       </TabsList>
       <Button variant="ghost" size="icon" className="right-pane-collapse" onClick={onCollapse} title={t("app.collapseRight")} aria-label={t("app.collapseRight")}><AppIcon icon={PanelRightClose} /></Button>
       <Button variant="ghost" size="icon" className="mobile-outline-close" onClick={onClose} title={t("app.closeRight")} aria-label={t("app.closeRight")}><AppIcon icon={PanelRightClose} /></Button>
     </SidebarHeader>
-    <TabsContent key={tab} value={tab} className="right-panel-content" render={<SidebarContent />}>{children}</TabsContent>
+    <div className="right-panel-viewport">
+      <TabsContent value="outline" data-panel="outline" className="right-panel-content" render={<SidebarContent />}>{outline}</TabsContent>
+      <TabsContent value="history" data-panel="history" className="right-panel-content" render={<SidebarContent />}>{history}</TabsContent>
+    </div>
   </Tabs>;
 }

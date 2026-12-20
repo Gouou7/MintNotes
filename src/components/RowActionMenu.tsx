@@ -43,9 +43,18 @@ export function RowActionMenu({ row, items, label, onOpen, className = "context-
       setOpen(false);
       returnFocus.current?.focus({ preventScroll: true });
     };
+    // Dismiss on the new press so the underlying control can handle the same tap.
+    const dismissOnOutsidePress = (event: PointerEvent) => {
+      const popup = document.getElementById(menuId);
+      if (popup && !event.composedPath().includes(popup)) setOpen(false);
+    };
     window.addEventListener("keydown", escape, true);
-    return () => window.removeEventListener("keydown", escape, true);
-  }, [contextDisabled, open]);
+    window.addEventListener("pointerdown", dismissOnOutsidePress, true);
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("pointerdown", dismissOnOutsidePress, true);
+    };
+  }, [contextDisabled, menuId, open]);
 
   if (contextDisabled) return row;
 

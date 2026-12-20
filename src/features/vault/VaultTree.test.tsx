@@ -46,11 +46,12 @@ function treeMenuActions(onRename: TreeMenuActions["onRename"] = vi.fn()): TreeM
   };
 }
 
-function TreeFixture({ draggingIds = new Set(["note-b"]), onRenameCommit, onMove = vi.fn(), touch = false }: {
+function TreeFixture({ draggingIds = new Set(["note-b"]), onRenameCommit, onMove = vi.fn(), touch = false, manualSort = false }: {
   draggingIds?: ReadonlySet<string>;
   onRenameCommit?: (id: string, value: string) => void;
   onMove?: (ids: string[], parentId: string | null, beforeId?: string | null) => void;
   touch?: boolean;
+  manualSort?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState<TreeDropTarget | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -62,6 +63,7 @@ function TreeFixture({ draggingIds = new Set(["note-b"]), onRenameCommit, onMove
       activeId={null}
       selectedIds={new Set()}
       expanded={new Set()}
+      manualSort={manualSort}
       draggingIds={draggingIds}
       dropTarget={dropTarget}
       renamingDocumentId={renamingId}
@@ -118,10 +120,13 @@ describe("VaultTree drag feedback", () => {
         await vi.advanceTimersByTimeAsync(450);
       });
       expect(document.querySelector(".context-menu[role=menu]")).not.toBeNull();
-      await act(async () => send("pointermove", 100));
+      await act(async () => send("pointermove", 65));
+      expect(document.querySelector(".tree-touch-preview")).toBeNull();
+      expect(document.querySelector(".context-menu[data-open]")).not.toBeNull();
+      await act(async () => send("pointermove", 82));
       expect(document.querySelector(".tree-touch-preview")?.textContent).toBe(note.title);
       expect(folder.dataset.dropPosition).toBe("inside");
-      await act(async () => send("pointerup", 100));
+      await act(async () => send("pointerup", 82));
       expect(onMove).toHaveBeenCalledExactlyOnceWith([note.objectId], "folder", null);
       expect(document.querySelector(".tree-touch-preview")).toBeNull();
     } finally {
@@ -132,11 +137,11 @@ describe("VaultTree drag feedback", () => {
     }
   });
 
-  it("marks the before and after insertion edges independently of sorting", async () => {
+  it("marks the before and after insertion edges only in manual sort", async () => {
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
-    await act(async () => root.render(<TreeFixture />));
+    await act(async () => root.render(<TreeFixture manualSort />));
 
     const row = container.querySelector<HTMLElement>(".tree-row");
     expect(row).not.toBeNull();
@@ -152,10 +157,14 @@ describe("VaultTree drag feedback", () => {
     expect(row?.classList.contains("drop-after")).toBe(true);
     expect(row?.dataset.dropPosition).toBe("after");
 
-    await act(async () => root.render(<TreeFixture draggingIds={new Set([note.objectId])} />));
+    await act(async () => root.render(<TreeFixture manualSort draggingIds={new Set([note.objectId])} />));
     act(() => dragOver(row!, 104, note.objectId));
     expect(row?.classList.contains("drop-before")).toBe(false);
     expect(row?.classList.contains("drop-after")).toBe(false);
+    expect(row?.dataset.dropPosition).toBeUndefined();
+
+    await act(async () => root.render(<TreeFixture />));
+    act(() => expect(dragOver(row!, 104)).toEqual({ dropEffect: "none", accepted: false }));
     expect(row?.dataset.dropPosition).toBeUndefined();
 
     await act(async () => root.unmount());

@@ -355,6 +355,8 @@ test("tree long press becomes a touch drag on the mobile home page", async ({ br
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await expect(page.getByRole("menu", { name: "Open menu for Note one" })).toBeVisible();
     await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 18 }] });
+    await expect(page.locator(".tree-touch-preview")).toHaveCount(0);
+    await expect(page.getByRole("menu", { name: "Open menu for Note one" })).toBeVisible();
     await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: endY }] });
     await expect(folder).toHaveAttribute("data-drop-position", "inside");
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -365,6 +367,87 @@ test("tree long press becomes a touch drag on the mobile home page", async ({ br
   } finally {
     await context.close();
   }
+});
+
+test("a tap outside a long-press menu also activates the tapped row", async ({ browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium native touch input");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage();
+    await page.goto("/workspace.html");
+    const source = (await page.getByRole("button", { name: "Note one", exact: true }).boundingBox())!;
+    const session = await context.newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: source.x + 24, y: source.y + source.height / 2 }] });
+    const menu = page.getByRole("menu", { name: "Open menu for Note one" });
+    await expect(menu).toBeVisible();
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(menu).toBeVisible();
+
+    const folder = page.locator('[data-object-id="folder-two"]');
+    await folder.evaluate(element => element.addEventListener("click", () => {
+      element.setAttribute("data-menu-open-at-click", String(Boolean(document.querySelector(".row-context-menu[data-open]"))));
+    }, { once: true }));
+    const target = (await folder.getByRole("button", { name: "Folder two", exact: true }).boundingBox())!;
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: target.x + 24, y: target.y + target.height / 2 }] });
+    await expect(menu).not.toHaveAttribute("data-open");
+    await expect(folder).toHaveAttribute("aria-expanded", "true");
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(folder).toHaveAttribute("data-menu-open-at-click", "false");
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeHidden();
+  } finally {
+    await context.close();
+  }
+});
+
+for (const width of [1445, 834, 390]) test(`folders and right sidebar tabs animate in both directions at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 956 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/workspace.html?history");
+  await page.evaluate(() => {
+    document.addEventListener("transitionrun", event => {
+      const element = event.target;
+      if (!(element instanceof HTMLElement)) return;
+      if (element.matches(".tree-children") && event.propertyName === "height") {
+        document.body.setAttribute(`data-branch-${element.hasAttribute("inert") ? "close" : "open"}`, "animated");
+      }
+      if (element.matches(".right-panel-content") && event.propertyName === "translate") {
+        document.body.setAttribute(`data-panel-${element.dataset.panel}-${element.hasAttribute("inert") ? "exit" : "enter"}`, "animated");
+      }
+      if (element.matches(".right-panel-tab-indicator") && event.propertyName === "translate") {
+        document.body.setAttribute("data-tab-indicator", "animated");
+      }
+    });
+  });
+
+  const body = page.locator("body");
+  const folder = page.getByRole("button", { name: "Folder two", exact: true });
+  const branch = page.locator('[data-object-id="folder-two"] + .tree-children');
+  await folder.click();
+  await expect(body).toHaveAttribute("data-branch-close", "animated");
+  await expect(branch).toHaveCount(0);
+  await folder.click();
+  await expect(body).toHaveAttribute("data-branch-open", "animated");
+  await expect(branch.getByRole("button", { name: "Nested note", exact: true })).toBeVisible();
+
+  if (width <= 720) await page.getByRole("button", { name: "Note one", exact: true }).click();
+  if (width <= 1100) await page.getByRole("button", { name: "Open right sidebar", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "Right panel" });
+  await tabs.getByRole("tab", { name: "Outline", exact: true }).click();
+  await expect(body).toHaveAttribute("data-panel-history-exit", "animated");
+  await expect(body).toHaveAttribute("data-panel-outline-enter", "animated");
+  await expect(body).toHaveAttribute("data-tab-indicator", "animated");
+  await expect(page.getByRole("tabpanel", { name: "Outline" })).toBeVisible();
+  await expect(page.locator('[data-panel="history"]')).toHaveCount(0);
+  await tabs.getByRole("tab", { name: "History", exact: true }).click();
+  await expect(body).toHaveAttribute("data-panel-outline-exit", "animated");
+  await expect(body).toHaveAttribute("data-panel-history-enter", "animated");
+  await expect(page.getByRole("tabpanel", { name: "History" })).toBeVisible();
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(branch).toHaveCSS("transition-duration", "0s");
+  await expect(page.getByRole("tabpanel", { name: "History" })).toHaveCSS("transition-duration", "0s");
+  await expect(tabs.locator(".right-panel-tab-indicator")).toHaveCSS("transition-duration", "0s, 0s");
 });
 
 test("tree insertion feedback stays centered and accepts a drop between nested siblings", async ({ page }) => {
@@ -384,11 +467,23 @@ test("tree insertion feedback stays centered and accepts a drop between nested s
   }, { type, x, y, dataTransfer: transfer });
   try {
     await tree.locator('[data-object-id="note"]').dispatchEvent("dragstart", { dataTransfer: transfer });
+    expect(await dragAt("dragover", gap)).toBe(true);
+    await expect(tree.locator("[data-drop-position]")).toHaveCount(0);
+    const folder = tree.locator('[data-object-id="folder-two"]');
+    const folderBox = (await folder.boundingBox())!;
+    expect(await dragAt("dragover", folderBox.y + 1)).toBe(false);
+    await expect(folder).toHaveAttribute("data-drop-position", "inside");
+    const folderHighlight = await folder.evaluate(element => getComputedStyle(element).boxShadow.match(/rgba?\([^)]+\)/)?.[0] ?? "");
+    expect(folderHighlight).not.toBe("");
+
+    await page.getByRole("combobox", { name: "Sort order" }).click();
+    await page.getByRole("option", { name: "Manual" }).click();
     for (const y of [upperEdge - 1, gap, lower.y + 1]) {
       expect(await dragAt("dragenter", y)).toBe(false);
       expect(await dragAt("dragover", y)).toBe(false);
       const target = tree.locator("[data-drop-position]");
       await expect(target).toHaveCount(1);
+      await expect(target).toHaveAttribute("data-drop-position", /^(before|after)$/);
       const marker = await target.evaluate(element => {
         const row = element.getBoundingClientRect();
         const line = getComputedStyle(element, "::before");
@@ -400,6 +495,7 @@ test("tree insertion feedback stays centered and accepts a drop between nested s
       });
       expect(marker.center).toBeCloseTo(gap, 1);
       expect(marker.background).toContain("radial-gradient");
+      expect(marker.background).toContain(folderHighlight);
     }
     await dragAt("drop", gap);
     await expect.poll(() => page.evaluate(() => window.mintWorkspaceFixture.lastMove())).toEqual({

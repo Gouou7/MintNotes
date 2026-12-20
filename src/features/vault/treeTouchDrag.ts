@@ -8,6 +8,7 @@ const MAX_SCROLL_PER_FRAME = 16;
 export function startTreeTouchDrag(
   source: HTMLElement,
   title: string,
+  manualSort: boolean,
   begin: () => string[],
   updateTarget: (target: TreeDropTarget | null) => void,
   finish: () => void,
@@ -40,7 +41,8 @@ export function startTreeTouchDrag(
       if (ancestorId && dragged.has(ancestorId)) return null;
     }
     const bounds = row.getBoundingClientRect();
-    const position = treeDropPosition(row.dataset.treeKind === "folder" ? "folder" : "note", (clientY - bounds.top) / bounds.height);
+    const position = treeDropPosition(row.dataset.treeKind === "folder" ? "folder" : "note", (clientY - bounds.top) / bounds.height, manualSort);
+    if (!position) return null;
     return {
       target: { objectId, position },
       parentId: position === "inside" ? objectId : row.dataset.treeParent ?? null,

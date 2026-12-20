@@ -1,5 +1,6 @@
 const HOLD_MS = 450;
 const MOVE_SLOP = 10;
+const DRAG_SLOP = 24;
 const CLICK_WINDOW_MS = 650;
 
 export type RowTouchDrag = {
@@ -38,6 +39,8 @@ export function startRowTouchHold(
   startDrag?: () => RowTouchDrag | undefined
 ) {
   const { pointerId, clientX, clientY } = down;
+  let holdX = clientX;
+  let holdY = clientY;
   let held = false;
   let drag: RowTouchDrag | undefined;
   let disposed = false;
@@ -74,11 +77,15 @@ export function startRowTouchHold(
       cancel();
       return;
     }
-    if (!drag && Math.hypot(event.clientX - clientX, event.clientY - clientY) > MOVE_SLOP) {
-      if (!held) {
-        dispose();
-        return;
+    if (!held) {
+      if (Math.hypot(event.clientX - clientX, event.clientY - clientY) > MOVE_SLOP) dispose();
+      else {
+        holdX = event.clientX;
+        holdY = event.clientY;
       }
+      return;
+    }
+    if (!drag && Math.hypot(event.clientX - holdX, event.clientY - holdY) > DRAG_SLOP) {
       drag = startDrag?.();
       if (drag) {
         closeMenu();

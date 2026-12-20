@@ -64,6 +64,24 @@ export function useVaultTree(options: Options) {
 
 
   const documentTree = useRef<HTMLDivElement>(null);
+  const treeScrollRequest = useRef(0);
+
+  const scrollTreeRowIntoView = (id: string, behavior?: ScrollBehavior) => {
+    const request = ++treeScrollRequest.current;
+    window.requestAnimationFrame(() => window.requestAnimationFrame(async () => {
+      const row = documentTree.current?.querySelector<HTMLElement>(`[data-object-id="${id}"]`);
+      if (!row || request !== treeScrollRequest.current) return;
+      // Newly expanded ancestors may still limit the scrollable height.
+      const animations: Animation[] = [];
+      for (let branch = row.closest(".tree-children"); branch; branch = branch.parentElement?.closest(".tree-children") ?? null) {
+        animations.push(...(branch.getAnimations?.() ?? []));
+      }
+      if (animations.length) await Promise.allSettled(animations.map((animation) => animation.finished));
+      if (request === treeScrollRequest.current && row.isConnected && !row.closest("[inert]")) {
+        row.scrollIntoView({ behavior, block: "nearest" });
+      }
+    }));
+  };
 
   const beginTreeRename = (objectId: string) => {
     const target = documentIndexRef.current.get(objectId);
@@ -83,11 +101,7 @@ export function useVaultTree(options: Options) {
     setSelectedIds(new Set([objectId]));
     selectionAnchor.current = objectId;
     setRenamingDocumentId(objectId);
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-      documentTree.current
-        ?.querySelector<HTMLElement>(`[data-object-id="${objectId}"]`)
-        ?.scrollIntoView({ block: "nearest" });
-    }));
+    scrollTreeRowIntoView(objectId);
   };
 
   const selectDocument = async (
@@ -143,11 +157,7 @@ export function useVaultTree(options: Options) {
       ...current,
       ...folderRevealPath(documentsRef.current, entry.objectId)
     ]));
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-      documentTree.current
-        ?.querySelector<HTMLElement>(`[data-object-id="${entry.objectId}"]`)
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }));
+    scrollTreeRowIntoView(entry.objectId, "smooth");
   };
 
   const openWikiLink = (target: string) => {
@@ -269,11 +279,7 @@ export function useVaultTree(options: Options) {
     setExpanded((current) => new Set([...current, ...ancestors]));
     setSelectedIds(new Set([activeDocument.objectId]));
     selectionAnchor.current = activeDocument.objectId;
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-      documentTree.current
-        ?.querySelector<HTMLElement>(`[data-object-id="${activeDocument.objectId}"]`)
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }));
+    scrollTreeRowIntoView(activeDocument.objectId, "smooth");
   };
 
   return {

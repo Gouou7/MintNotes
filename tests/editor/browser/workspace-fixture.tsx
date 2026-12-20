@@ -117,7 +117,7 @@ function Workspace() {
       pinned={<div className="pinned-section"><div className="tree-section-label"><AppIcon icon={Pin} size={8} />Pinned</div>{[selected, lockedNote].map(entry => <div key={entry.objectId} className={`tree-row ${entry === selected ? "active" : ""}`}><Button variant="ghost" className="tree-main"><span className="tree-spacer" /><span className="tree-title">{entry.title}</span><TreeNoteLock document={entry} /></Button></div>)}</div>}
     >
       <SidebarContent className="document-tree block"><TreeLevel menuActions={{ selection: (entry) => [entry], documents: [...tree.values()].flat(), onRename: () => {}, onToggleLock: async () => {}, onCreate: async () => "", onDuplicate: async () => {}, onExport: async () => {}, onPin: async () => {}, onDelete: async () => {}, onRestore: async () => {}, onPurge: () => {} }} childrenByParent={tree} parentId={null} activeId={selected.objectId} selectedIds={new Set([selected.objectId])} expanded={expanded}
-        draggingIds={new Set()} dropTarget={dropTarget} renamingDocumentId={null} onDropTarget={setDropTarget} onSelect={entry => { if (entry.kind === "folder") setExpanded(current => { const next = new Set(current); if (next.has(entry.objectId)) next.delete(entry.objectId); else next.add(entry.objectId); return next; }); else mobile.openNote(entry.objectId); }}
+        manualSort={sortMode === "manual"} draggingIds={new Set()} dropTarget={dropTarget} renamingDocumentId={null} onDropTarget={setDropTarget} onSelect={entry => { if (entry.kind === "folder") setExpanded(current => { const next = new Set(current); if (next.has(entry.objectId)) next.delete(entry.objectId); else next.add(entry.objectId); return next; }); else mobile.openNote(entry.objectId); }}
         onContext={() => {}} onDragSelection={(entry) => [entry.objectId]} onDragFinish={() => setDropTarget(null)} onMove={(ids, parentId, beforeId) => { lastMove = { ids, parentId, beforeId }; }} onRenameCommit={() => {}} onRenameCancel={() => {}} /></SidebarContent>
     </WorkspaceSidebar>
     <PaneResizer label="Resize left panel" side="left" value={treeWidth} min={220} max={420} onResize={setTreeWidth} />
@@ -129,8 +129,10 @@ function Workspace() {
     </NotePaneLayout>
     <PaneResizer label="Resize right panel" side="right" value={outlineWidth} min={200} max={420} onResize={setOutlineWidth} />
     <WorkspaceDrawer compact={compactRight} open={outlineOpen} side="right" title="Right panel" container={shell} onClose={closeOutline}>
-    <Sidebar className="outline-pane" aria-label="Right panel"><WorkspacePanelHeader tab={tab} onTabChange={setTab} onCollapse={() => setOutlineCollapsed(true)} onClose={closeOutline}>
-      {tab === "history" && historyFixture ? <HistoryPanel
+    <Sidebar className="outline-pane" aria-label="Right panel"><WorkspacePanelHeader tab={tab} onTabChange={setTab} onCollapse={() => setOutlineCollapsed(true)} onClose={closeOutline}
+      outline={<WorkspaceOutline items={outline} editorArea={area} mode={editorMode.effectiveMode}
+        collapsed={outlineCollapsed} open={outlineOpen} onSelect={item => { editorMode.navigation.jumpToHeading(item); setOutlineOpen(false); }} />}
+      history={historyFixture ? <HistoryPanel
         items={historyItems} selectedId={selectedHistoryId} loading={false} hasMore={false} disabled={false} renamingId={renamingHistoryId}
         onSelect={item => setSelectedHistoryId(item.historyId)}
         onSave={() => setHistoryItems(items => [{ ...snapshotItems[0], historyId: crypto.randomUUID(), capturedAt: new Date().toISOString(), captureKind: "manual", protected: false }, ...items])}
@@ -139,10 +141,8 @@ function Workspace() {
         onToggleProtection={item => setHistoryItems(items => items.map(entry => entry.historyId === item.historyId ? { ...entry, protected: !entry.protected } : entry))}
         onDelete={item => setHistoryItems(items => items.filter(entry => entry.historyId !== item.historyId))}
         onClear={() => setHistoryItems(items => items.filter(item => item.protected))} onLoadMore={() => {}}
-      /> : tab === "outline" ? <WorkspaceOutline items={outline} editorArea={area} mode={editorMode.effectiveMode}
-        collapsed={outlineCollapsed} open={outlineOpen} onSelect={item => { editorMode.navigation.jumpToHeading(item); setOutlineOpen(false); }} />
-        : <nav className="outline-list"><p className="outline-empty">No history</p></nav>}
-    </WorkspacePanelHeader></Sidebar>
+      /> : <nav className="outline-list"><p className="outline-empty">No history</p></nav>}
+    /></Sidebar>
     </WorkspaceDrawer>
     {compactTree && route === "settings" && <SettingsPage kind="settings" position="front" onBack={mobile.back} dismissible style={{}}>
       {settingsActions}
