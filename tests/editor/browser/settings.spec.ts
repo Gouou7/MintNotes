@@ -112,6 +112,7 @@ test("touch settings navigation uses the native horizontal scrollbar", async ({ 
     await page.goto("/settings.html");
     const viewport = page.locator(".settings-navigation-viewport");
     await expect(viewport).toHaveCSS("scrollbar-width", "auto");
+    await expect.poll(() => viewport.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(0);
     const horizontal = page.locator('.settings-navigation [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
     await expect(horizontal).toHaveCSS("display", "none");
     await page.getByRole("tab", { name: "About", exact: true }).tap();

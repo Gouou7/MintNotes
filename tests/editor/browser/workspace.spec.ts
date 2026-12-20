@@ -513,9 +513,13 @@ test("touch scrolling uses the native thumb and keeps the editor mounted", async
   try {
     const page = await context.newPage();
     await page.goto("/workspace.html");
+    const treeViewport = page.locator(".tree-scroll-viewport");
+    await expect.poll(() => treeViewport.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(1);
     await page.getByRole("button", { name: "Note one", exact: true }).tap();
-    await page.addStyleTag({ content: ".editor-scroll-content { min-height: 1600px; }" });
     const viewport = page.locator(".editor-area");
+    await expect.poll(() => viewport.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(1);
+    await page.addStyleTag({ content: ".editor-scroll-content { min-height: 1600px; }" });
+    await expect.poll(() => viewport.evaluate(element => element.scrollHeight)).toBe(1600);
     const scrollbar = page.locator('.note-pane > [data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
     await expect(scrollbar).toHaveCSS("display", "none");
     await expect(viewport).toHaveCSS("scrollbar-width", "auto");

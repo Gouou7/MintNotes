@@ -555,7 +555,17 @@ body {
 [data-slot="scroll-area-viewport"]:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 @media (hover: none) and (pointer: coarse) {
   /* Keep the same scroll viewport and editor instance when the input device changes. */
-  [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"] { scrollbar-width: auto; -webkit-overflow-scrolling: touch; }
+  [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"] { position: relative; scrollbar-width: auto; -webkit-overflow-scrolling: touch; }
+  /* Give short content a scroll range so the browser can provide its edge effect. */
+  [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"]::after {
+    content: "";
+    position: absolute;
+    inset-block-end: -1px;
+    inset-inline-start: 0;
+    block-size: 1px;
+    inline-size: 1px;
+    pointer-events: none;
+  }
   [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"]::-webkit-scrollbar { display: revert; }
   [data-slot="scroll-area"] > [data-slot="scroll-area-scrollbar"] { display: none; }
 }
@@ -1293,6 +1303,7 @@ body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .
   .settings-sidebar > [data-slot="sidebar-header"] { margin-inline: 0; }
   .settings-title { height: var(--settings-header-height); flex-basis: var(--settings-header-height); padding: var(--safe-area-top) 64px 0 max(18px, var(--safe-area-left)); }
   .settings-navigation { --scrollbar-inset-bottom: 0px; flex: 0 0 var(--settings-tabs-height); }
+  .settings-navigation > .settings-navigation-viewport::after { content: none; }
   .settings-navigation-content {
     display: flex;
     align-items: center;
