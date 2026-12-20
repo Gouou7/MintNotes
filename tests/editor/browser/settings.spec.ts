@@ -106,11 +106,17 @@ test("settings navigation shares the main scroll area style in both orientations
 
 test("touch settings navigation uses the native horizontal scrollbar", async ({ browser, browserName }) => {
   test.skip(browserName === "firefox", "Firefox does not support mobile touch emulation");
-  const context = await browser.newContext({ viewport: { width: 390, height: 600 }, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ viewport: { width: 390, height: 600 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   try {
     const page = await context.newPage();
     await page.goto("/settings.html");
     const viewport = page.locator(".settings-navigation-viewport");
+    const header = page.locator(".settings-sidebar > header");
+    const logout = header.getByRole("button", { name: "Sign out", exact: true });
+    await expect(logout).toBeInViewport({ ratio: 1 });
+    const logoutBounds = (await logout.boundingBox())!;
+    const headerBounds = (await header.boundingBox())!;
+    expect(logoutBounds.x + logoutBounds.width).toBeCloseTo(headerBounds.x + headerBounds.width - 16, 0);
     await expect(viewport).toHaveCSS("scrollbar-width", "auto");
     await expect.poll(() => viewport.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(0);
     const horizontal = page.locator('.settings-navigation [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
@@ -118,6 +124,15 @@ test("touch settings navigation uses the native horizontal scrollbar", async ({ 
     await page.getByRole("tab", { name: "About", exact: true }).tap();
     await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
     await expect(page.locator(".settings-page-title")).toHaveText("About");
+    expect(await logout.boundingBox()).toEqual(logoutBounds);
+    await page.getByRole("tab", { name: "Sync & storage", exact: true }).tap();
+    await expect(page.locator(".settings-page-title")).toHaveText("Sync & storage");
+    const content = page.locator(".settings-content");
+    await content.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect.poll(() => content.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    expect(await logout.boundingBox()).toEqual(logoutBounds);
+    await logout.tap();
+    await expect(page.locator(".logout-confirm")).toBeVisible();
   } finally {
     await context.close();
   }
@@ -347,10 +362,13 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
         const modalBounds = (await page.locator(".settings-modal").boundingBox())!;
         const contentBounds = (await content.boundingBox())!;
         if (name === "mobile") {
-          const about = page.getByRole("tab", { name: "About", exact: true });
-          const aboutBounds = (await about.boundingBox())!;
-          expect(logoutBounds.x).toBeGreaterThanOrEqual(aboutBounds.x + aboutBounds.width);
-          expect(logoutBounds.y).toBeLessThan(contentBounds.y);
+          const sidebarHeader = page.locator(".settings-sidebar > header");
+          await expect(sidebarHeader.locator(".settings-sign-out")).toBeInViewport({ ratio: 1 });
+          const titleBounds = (await sidebarHeader.locator(".settings-title").boundingBox())!;
+          const headerBounds = (await sidebarHeader.boundingBox())!;
+          expect(logoutBounds.x).toBeGreaterThanOrEqual(titleBounds.x + titleBounds.width);
+          expect(headerBounds.x + headerBounds.width - logoutBounds.x - logoutBounds.width).toBeCloseTo(16, 0);
+          expect(logoutBounds.y + logoutBounds.height).toBeLessThanOrEqual(headerBounds.y + headerBounds.height);
         } else {
           expect(logoutBounds.x + logoutBounds.width).toBeLessThanOrEqual(contentBounds.x);
         }

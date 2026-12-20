@@ -482,6 +482,7 @@ export function SettingsPanel({
       <Sidebar className="settings-sidebar h-auto w-full">
         <SidebarHeader className="p-0">
           <SettingsHeading className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</SettingsHeading>
+          {compactTabs && logoutButton}
         </SidebarHeader>
         <ScrollArea className="settings-navigation" header={null}
           viewport={{ className: "settings-navigation-viewport", style: { overflow: compactTabs ? "auto hidden" : "hidden auto" } }}
@@ -494,7 +495,6 @@ export function SettingsPanel({
               </TabsTrigger>)}
             </div>)}
           </TabsList>
-          {compactTabs && logoutButton}
         </ScrollArea>
       </Sidebar>
       <ScrollArea className="settings-main"

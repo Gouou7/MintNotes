@@ -602,7 +602,7 @@ describe("SettingsPanel", () => {
     expect(container.querySelector("a[href='https://lucide.dev']")).toBeTruthy();
   });
 
-  it("places narrow-screen logout after the About tab and opens confirmation", async () => {
+  it("places narrow-screen logout in the settings header and opens confirmation", async () => {
     const matchMedia = window.matchMedia.bind(window);
     const viewport = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
       const result = matchMedia(query);
@@ -612,11 +612,9 @@ describe("SettingsPanel", () => {
     try {
       const onLogout = vi.fn();
       const container = await renderSettings(admin, vi.fn(), vi.fn(), onLogout);
-      const list = container.querySelector(".settings-navigation [role=tablist]");
       const logout = button(container, "退出登录");
-      const tabs = Array.from(list?.querySelectorAll("[role=tab]") ?? []);
-      expect(tabs.at(-1)?.textContent).toBe("关于");
-      expect(list?.nextElementSibling).toBe(logout);
+      expect(logout.parentElement).toBe(container.querySelector(".settings-sidebar > header"));
+      expect(container.querySelector(".settings-navigation .settings-sign-out")).toBeNull();
       expect(container.querySelector(".settings-logout-section")).toBeNull();
       await act(async () => logout.click());
       expect(onLogout).not.toHaveBeenCalled();
