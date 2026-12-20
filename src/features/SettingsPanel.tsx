@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Item, ItemContent, ItemMedia } from "@/components/ui/item";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select } from "@/components/ui/select";
-import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
+import { Sidebar, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -483,7 +483,9 @@ export function SettingsPanel({
         <SidebarHeader className="p-0">
           <SettingsHeading className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</SettingsHeading>
         </SidebarHeader>
-        <SidebarContent className="settings-navigation">
+        <ScrollArea className="settings-navigation" header={null}
+          viewport={{ className: "settings-navigation-viewport", style: { overflow: compactTabs ? "auto hidden" : "hidden auto" } }}
+          contentClassName="settings-navigation-content">
           <TabsList className="settings-tabs" variant="line" aria-label={t("settings.title")}>
             {settingsGroups.map((group) => <div className="settings-tab-group" key={group.label}>
               <span className="settings-tab-group-label" aria-hidden="true">{t(group.label)}</span>
@@ -493,7 +495,7 @@ export function SettingsPanel({
             </div>)}
           </TabsList>
           {compactTabs && logoutButton}
-        </SidebarContent>
+        </ScrollArea>
       </Sidebar>
       <ScrollArea className="settings-main"
         header={<header className="settings-header">

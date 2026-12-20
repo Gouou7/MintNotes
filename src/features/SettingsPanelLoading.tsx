@@ -22,7 +22,7 @@ export function SettingsPanelLoading({ trash, failed }: { trash: boolean; failed
       <SidebarHeader className="p-0">
         <SettingsHeading className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</SettingsHeading>
       </SidebarHeader>
-      <div className="settings-tabs" aria-hidden="true" />
+      <div className="settings-navigation" aria-hidden="true" />
     </Sidebar>
     {main}
   </div>;

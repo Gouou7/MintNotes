@@ -1114,10 +1114,14 @@ body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .
 .settings-modal { --muted: var(--overlay-muted); --control-bg: var(--settings-control-bg); --surface-input: var(--control-bg); --settings-header-height: calc(82px + var(--settings-font-growth) * 3); display: block; max-width: none; width: min(1080px, calc(100% - 40px)); height: min(800px, calc(100dvh - 48px)); max-height: none; padding: 0; border: 0; background: var(--settings-sidebar-background); }
 .settings-modal:where(:has(> .settings-layout)) { --settings-header-height: calc(64px + var(--settings-font-growth)); background: var(--settings-chrome-background); }
 .settings-layout { display: grid; gap: 0; grid-template-columns: 208px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "sidebar main" "footer main"; height: 100%; min-height: 0; }
-.settings-sidebar { grid-area: sidebar; min-height: 0; min-width: 0; padding: 14px 14px 0; border: 0; background: transparent; }
+.settings-sidebar { grid-area: sidebar; min-height: 0; min-width: 0; padding-top: 14px; border: 0; background: transparent; }
+.settings-sidebar > [data-slot="sidebar-header"] { margin-inline: 14px; }
 .settings-title { height: 44px; flex: 0 0 44px; display: flex; align-items: center; gap: 10px; margin: 0; padding: 0 12px; color: var(--text-strong); font-size: calc(15px + var(--font-adjust)); font-weight: 650; }
 .settings-title svg { color: var(--muted); }
-.settings-tabs { display: flex; width: 100%; height: auto; align-items: stretch; justify-content: flex-start; flex-direction: column; gap: 14px; padding: 8px 0 12px; min-height: 0; overflow: auto; }
+.settings-navigation { --scrollbar-inset-top: 4px; --scrollbar-inset-bottom: 4px; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.settings-navigation-viewport { flex: 1; min-height: 0; min-width: 0; overscroll-behavior: contain; }
+.settings-navigation-content { padding-inline: 14px; }
+.settings-tabs { display: flex; width: 100%; height: auto; align-items: stretch; justify-content: flex-start; flex-direction: column; gap: 14px; padding: 8px 0 12px; }
 .settings-tab-group { display: grid; gap: 3px; min-width: 0; }
 .settings-modal .settings-sidebar .settings-tab-group-label { padding: 0 10px 3px; color: var(--muted); font-size: max(11px, calc(var(--settings-font-size) - 3px)); font-weight: 600; }
 .settings-tabs button { flex: 0 0 auto; height: auto; min-height: 38px; justify-content: flex-start; gap: 10px; padding: 7px 12px; border-radius: 10px; color: var(--text); text-align: left; font-size: var(--settings-font-size); font-weight: 400; white-space: normal; }
@@ -1286,32 +1290,24 @@ body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .
   .settings-modal { --settings-header-height: calc(52px + var(--safe-area-top)); --settings-tabs-height: 52px; width: 100%; height: 100dvh; }
   .settings-layout { display: flex; flex-direction: column; gap: 0; }
   .settings-sidebar { flex: 0 0 auto; min-width: 0; padding: 0; border: 0; position: static; background: transparent; }
+  .settings-sidebar > [data-slot="sidebar-header"] { margin-inline: 0; }
   .settings-title { height: var(--settings-header-height); flex-basis: var(--settings-header-height); padding: var(--safe-area-top) 64px 0 max(18px, var(--safe-area-left)); }
-  .settings-tabs { flex-direction: row; gap: 6px; height: var(--settings-tabs-height); padding: 6px max(12px, var(--safe-area-right)) 8px max(12px, var(--safe-area-left)); border-bottom: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .settings-navigation {
-    flex: 0 0 var(--settings-tabs-height);
-    flex-direction: row;
+  .settings-navigation { --scrollbar-inset-bottom: 0px; flex: 0 0 var(--settings-tabs-height); }
+  .settings-navigation-content {
+    display: flex;
     align-items: center;
+    width: max-content;
+    min-height: 100%;
     gap: 6px;
     padding: 7px max(12px, var(--safe-area-right)) 7px max(12px, var(--safe-area-left));
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
   }
-  .settings-navigation > .settings-tabs {
-    flex: 0 0 auto;
-    width: max-content;
-    height: auto;
-    padding: 0;
-    overflow: visible;
-  }
-  .settings-modal .settings-navigation > .settings-sign-out {
+  .settings-tabs { flex: 0 0 auto; width: max-content; flex-direction: row; gap: 6px; padding: 0; }
+  .settings-modal .settings-navigation-content > .settings-sign-out {
     flex: 0 0 auto;
     padding: 6px 12px;
     border-radius: 10px;
     white-space: nowrap;
   }
-  :is(.settings-tabs, .settings-navigation)::-webkit-scrollbar { display: none; }
   .settings-tab-group { display: contents; }
   .settings-modal .settings-tab-group-label { display: none; }
   .settings-tabs button { min-height: 36px; min-width: max-content; gap: 7px; padding: 6px 12px; white-space: nowrap; }

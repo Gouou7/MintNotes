@@ -74,6 +74,54 @@ test("settings fill the shell and keep their title above the scrollable content"
   await expect(modal.locator(".settings-brand-icon")).toHaveAttribute("src", "/icon.svg");
 });
 
+test("settings navigation shares the main scroll area style in both orientations", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 365 });
+  const navigation = page.locator(".settings-navigation");
+  const viewport = navigation.locator(".settings-navigation-viewport");
+  const vertical = navigation.locator('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
+  const horizontal = navigation.locator('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
+  const thumb = '[data-slot="scroll-area-thumb"]';
+  const mainThumb = page.locator(`.settings-main [data-orientation="vertical"] > ${thumb}`);
+  for (const theme of ["light", "dark"]) {
+    await page.goto(`/settings.html?theme=${theme}`);
+    await page.mouse.move(1022, 0);
+    await expect(vertical).toHaveCSS("opacity", "0");
+    await viewport.hover();
+    await expect(vertical).toHaveCSS("opacity", "1");
+    await expect(vertical).toHaveCSS("width", "10px");
+    await expect(vertical.locator(thumb)).toHaveCSS("background-color", await mainThumb.evaluate(element => getComputedStyle(element).backgroundColor));
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await expect(page.locator(".settings-logout-section .settings-sign-out")).toBeInViewport();
+  }
+
+  await page.setViewportSize({ width: 390, height: 600 });
+  await expect(viewport).toHaveCSS("overflow-x", "auto");
+  await viewport.hover();
+  await expect(horizontal).toHaveCSS("opacity", "1");
+  await expect(horizontal).toHaveCSS("height", "10px");
+  await page.mouse.wheel(240, 0);
+  await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+});
+
+test("touch settings navigation uses the native horizontal scrollbar", async ({ browser, browserName }) => {
+  test.skip(browserName === "firefox", "Firefox does not support mobile touch emulation");
+  const context = await browser.newContext({ viewport: { width: 390, height: 600 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage();
+    await page.goto("/settings.html");
+    const viewport = page.locator(".settings-navigation-viewport");
+    await expect(viewport).toHaveCSS("scrollbar-width", "auto");
+    const horizontal = page.locator('.settings-navigation [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
+    await expect(horizontal).toHaveCSS("display", "none");
+    await page.getByRole("tab", { name: "About", exact: true }).tap();
+    await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    await expect(page.locator(".settings-page-title")).toHaveText("About");
+  } finally {
+    await context.close();
+  }
+});
+
 test("dialogs share their window and backdrop styles and finish closing before removal", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/settings.html?theme=light");
@@ -309,7 +357,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
 
         await expect(nav).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
         if (name === "mobile") {
-          const padding = await page.locator(".settings-navigation").evaluate(element => { const style = getComputedStyle(element); return [style.paddingTop, style.paddingBottom]; });
+          const padding = await page.locator(".settings-navigation-content").evaluate(element => { const style = getComputedStyle(element); return [style.paddingTop, style.paddingBottom]; });
           expect(padding[0]).toBe(padding[1]);
           expect(parseFloat(padding[0])).toBeGreaterThan(0);
           await expect(page.locator(".settings-sidebar")).toHaveCSS("backdrop-filter", "none");
