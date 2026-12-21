@@ -1,16 +1,17 @@
 import { useCallback, useState } from "react";
 import type { ToastTone } from "../components/Toast";
-import { createVaultEnvelopeBinding } from "../crypto/client";
+import { createCryptoClient, createVaultEnvelopeBinding } from "../crypto/client";
 import {
   devicePasskey, dropRevokedDevicePasskey, enableDevicePasskey, getDeviceUnlock, removeDevicePasskey,
   removeDevicePin, requiresDeviceUnlock, setAutoLockMinutes, setDevicePin
 } from "../crypto/deviceUnlock";
-import { createPasskey, type AccountPasskey, type PasskeyDirectory } from "../crypto/passkey";
+import { authenticatePasskey, createPasskey, type AccountPasskey, type PasskeyDirectory, type PasskeyEnvelope } from "../crypto/passkey";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { DeviceUnlockCredential } from "../storage/database";
 import type { AuthEndpoint, AuthParameters, User, VaultEnvelopeBinding } from "../types";
 import { prepareProfileAvatar } from "./profileAvatar";
 import { useWorkspaceServices } from "./session/workspaceServices";
+import type { TotpSetup, TotpStatus } from "./TotpSetup";
 
 export interface PendingUsernameRecoveryReset {
   binding: VaultEnvelopeBinding;
@@ -18,6 +19,17 @@ export interface PendingUsernameRecoveryReset {
   recoveryWrappedVaultKey: string;
   recoveryWrappedVaultNonce: string;
   recoveryCode: string;
+}
+
+type PasskeyRecoveryMode = "replace" | "disable";
+export interface PasskeyPasswordReplacement {
+  ticket: string;
+  authSecret: string;
+  kdfSalt: string;
+  kdfParams: AuthParameters["kdfParams"];
+  wrappedVaultKey: string;
+  wrappedVaultNonce: string;
+  setup: Omit<TotpSetup, "ticket"> | null;
 }
 
 interface UseAccountCredentialsOptions {
@@ -270,6 +282,19 @@ export function useAccountCredentials({
 
   const listPasskeys = useCallback(() => api<PasskeyDirectory>("/api/account/passkeys"), [api]);
 
+  const totpStatus = useCallback(() => api<TotpStatus>("/api/account/totp"), [api]);
+  const setupTotp = useCallback((password: string, code?: string) => withMasterPassword(password, ({ authSecret }) =>
+    api<TotpSetup>("/api/account/totp/setup", { method: "POST", body: JSON.stringify({ authSecret, code }) })
+  ), [api, withMasterPassword]);
+  const confirmTotp = useCallback((ticket: string, code: string) => api<{ backupCodes: string[] }>("/api/account/totp/confirm", {
+    method: "POST", body: JSON.stringify({ ticket, code })
+  }), [api]);
+  const changeTotp = useCallback((action: "disable" | "backup-codes", password: string, code: string) =>
+    withMasterPassword(password, ({ authSecret }) => api<{ ok: true } | { backupCodes: string[] }>(`/api/account/totp/${action}`, {
+      method: "POST", body: JSON.stringify({ authSecret, code })
+    }))
+  , [api, withMasterPassword]);
+
   const addPasskey = useCallback((name: string, password: string) => withMasterPassword(password, async ({ authSecret }) => {
     const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialCreationOptionsJSON }>("/api/account/passkeys/options", {
       method: "POST", body: JSON.stringify({ name, authSecret })
@@ -291,6 +316,49 @@ export function useAccountCredentials({
       onCredentialChange(updated ?? null);
     }
   }, [api, endpoint.id, onCredentialChange, user.id]);
+
+  const preparePasskeyPasswordRecovery = useCallback(async (
+    password: string, confirmation: string, totp: PasskeyRecoveryMode
+  ): Promise<PasskeyPasswordReplacement> => {
+    if (!serverSessionVerified) throw new UserFacingError("notice.onlineSessionRequired");
+    if (password.length < 10) throw new UserFacingError("auth.newPasswordMin");
+    if (password !== confirmation) throw new UserFacingError("auth.newPasswordMismatch");
+    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialRequestOptionsJSON }>(
+      "/api/account/passkeys/password-recovery/options", { method: "POST", body: JSON.stringify({ totp }) }
+    );
+    const { credential, prf, rpId } = await authenticatePasskey(options);
+    let worker: ReturnType<typeof createCryptoClient> | undefined;
+    try {
+      const proof = await api<{
+        ticket: string; envelopeBinding: VaultEnvelopeBinding; envelope: PasskeyEnvelope;
+        setup: Omit<TotpSetup, "ticket"> | null;
+      }>("/api/account/passkeys/password-recovery/verify", { method: "POST", body: JSON.stringify({ flow, credential }) });
+      worker = createCryptoClient();
+      await worker.unlockVaultWithPasskey({ userId: user.id, credentialId: credential.id, rpId }, prf, proof.envelope);
+      const replacement = await worker.rewrapPassword(proof.envelopeBinding, password);
+      return { ticket: proof.ticket, setup: proof.setup, ...replacement };
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === "OperationError") throw new UserFacingError("auth.passkeyFailed");
+      throw reason;
+    } finally {
+      if (prf.byteLength) new Uint8Array(prf).fill(0);
+      worker?.dispose();
+    }
+  }, [api, serverSessionVerified, user.id]);
+
+  const completePasskeyPasswordRecovery = useCallback(async (replacement: PasskeyPasswordReplacement, code?: string) => {
+    const result = await api<{ ok: true; backupCodes?: string[] }>("/api/account/passkeys/password-recovery/complete", {
+      method: "POST",
+      body: JSON.stringify({
+        ticket: replacement.ticket, code, newAuthSecret: replacement.authSecret,
+        newKdfSalt: replacement.kdfSalt, newKdfParams: replacement.kdfParams,
+        newWrappedVaultKey: replacement.wrappedVaultKey, newWrappedVaultNonce: replacement.wrappedVaultNonce
+      })
+    });
+    onNotify(t("passkeyRecovery.completed"), "info");
+    await onPasswordChanged?.();
+    return result;
+  }, [api, onNotify, onPasswordChanged, t]);
 
   const enablePasskeyUnlock = useCallback(async (key: AccountPasskey, password: string) => {
     const updated = await withMasterPassword(password, async ({ authSecret }) => {
@@ -381,8 +449,14 @@ export function useAccountCredentials({
     removePin,
     updateAutoLock,
     listPasskeys,
+    totpStatus,
+    setupTotp,
+    confirmTotp,
+    changeTotp,
     addPasskey,
     revokePasskey,
+    preparePasskeyPasswordRecovery,
+    completePasskeyPasswordRecovery,
     enablePasskeyUnlock,
     disablePasskeyUnlock,
     changePassword,

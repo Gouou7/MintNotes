@@ -360,8 +360,8 @@ describe("SettingsPanel", () => {
     expect(container.textContent).toContain("当前设备登录满 24 小时后，可让其他设备退出登录。");
     expect(container.textContent).toContain("已退出登录或已过期的设备记录将在 30 天后自动移除");
     const headings = [...container.querySelectorAll(".settings-group .settings-group-title")].map((entry) => entry.textContent?.trim());
-    expect(headings).toEqual(["账户凭据", "本机安全", "登录设备"]);
-    const deviceSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机安全")!;
+    expect(headings).toEqual(["登录与安全", "账户恢复", "本机解锁", "登录设备"]);
+    const deviceSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机解锁")!;
     expect([...deviceSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["本机 PIN", "自动锁定时间"]);
     const lockControl = deviceSection.querySelector<HTMLElement>("[role=combobox]")!;
     expect(document.getElementById(lockControl.getAttribute("aria-describedby")!)?.textContent).toContain("设置本机 PIN 或通行密钥解锁后");

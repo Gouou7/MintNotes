@@ -9,6 +9,8 @@ import type { SyncEventHub } from "../syncEvents.js";
 import type { SessionUser } from "../types.js";
 import { revokeUserCredentials } from "./credentialRevocation.js";
 import type { SessionService } from "./sessionService.js";
+import { registerTotpRoutes, type PasswordAccount } from "./totpRoutes.js";
+import { passwordKdf, passwordReplacement, replacePasswordCredentials } from "./passwordCredentials.js";
 
 export const secretField = z.string().min(20).max(1024);
 export const envelopeField = z.string().min(16).max(2_000_000);
@@ -24,12 +26,7 @@ const registerSchema = z.object({
   displayName: z.string().trim().min(1).max(80),
   authSecret: secretField,
   kdfSalt: z.string().min(16).max(200),
-  kdfParams: z.object({
-    algorithm: z.literal("argon2id"),
-    opsLimit: z.number().int().positive(),
-    memLimit: z.number().int().positive(),
-    version: z.number().int().positive()
-  }),
+  kdfParams: passwordKdf,
   wrappedVaultKey: envelopeField,
   wrappedVaultNonce: z.string().min(16).max(200),
   recoveryAuthSecret: secretField,
@@ -44,23 +41,13 @@ const loginSchema = z.object({
   rememberDevice: z.boolean().default(false)
 });
 
-const recoverySchema = z.object({
+const recoverySchema = passwordReplacement.extend({
   username: usernameField,
-  recoveryAuthSecret: secretField,
-  newAuthSecret: secretField,
-  newKdfSalt: z.string().min(16).max(200),
-  newKdfParams: registerSchema.shape.kdfParams,
-  newWrappedVaultKey: envelopeField,
-  newWrappedVaultNonce: z.string().min(16).max(200)
+  recoveryAuthSecret: secretField
 });
 
-const passwordSchema = z.object({
-  currentAuthSecret: secretField,
-  newAuthSecret: secretField,
-  newKdfSalt: z.string().min(16).max(200),
-  newKdfParams: registerSchema.shape.kdfParams,
-  newWrappedVaultKey: envelopeField,
-  newWrappedVaultNonce: z.string().min(16).max(200)
+const passwordSchema = passwordReplacement.extend({
+  currentAuthSecret: secretField
 });
 
 function hasValidEnvelopeBinding(value: { envelopeVersion: 1 | 2; envelopeContext?: string }): boolean {
@@ -77,6 +64,27 @@ export interface AuthRoutesDeps {
 
 export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvents, sessionService, logRefs }: AuthRoutesDeps) {
   const { authenticate, setSession, sessionCookie } = sessionService;
+  const totp = registerTotpRoutes(app, {
+    db, config, syncEvents, sessionService,
+    finishPasswordLogin
+  });
+
+  function finishPasswordLogin(request: Parameters<typeof setSession>[0], reply: Parameters<typeof setSession>[1],
+    row: PasswordAccount, rememberDevice: boolean, totpId?: string) {
+    const { endpoint, sessionId } = setSession(request, reply, row.id, rememberDevice, { totpId });
+    logEvent(request.log, "info", "auth.login_succeeded", {
+      actorRef: logRefs.create("user", row.id),
+      endpointRef: logRefs.create("endpoint", endpoint.id),
+      remembered: rememberDevice
+    });
+    return {
+      user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role },
+      wrappedVaultKey: row.wrapped_vault_key,
+      wrappedVaultNonce: row.wrapped_vault_nonce,
+      sessionId,
+      endpoint
+    };
+  }
 
   function insertUser(body: z.infer<typeof registerSchema>, role: "admin" | "user") {
     if (db.prepare("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE").get(body.username)) {
@@ -104,7 +112,7 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
 
   app.get("/api/auth/config", async (request) => {
     const count = (db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
-    return { allowRegistration: config.allowRegistration, bootstrapAllowed: count === 0, passkeys: Boolean(passkeyOrigin(config, request)) };
+    return { allowRegistration: config.allowRegistration, bootstrapAllowed: count === 0, passkeys: Boolean(passkeyOrigin(config, request)), totp: totp.available };
   });
 
   app.post(
@@ -206,24 +214,13 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
       const row = db.prepare(`
         SELECT id, username, display_name, role, disabled, auth_salt, auth_hash, wrapped_vault_key, wrapped_vault_nonce
         FROM users WHERE username = ? COLLATE NOCASE
-      `).get(parsed.data.username) as any;
+      `).get(parsed.data.username) as PasswordAccount | undefined;
       if (!row || row.disabled || !verifyOpaqueSecret(parsed.data.authSecret, row.auth_salt, row.auth_hash)) {
         logEvent(request.log, "warn", "auth.login_failed", { reason: "invalid_credentials" });
         return reply.code(401).send({ error: "Invalid credentials" });
       }
-      const { endpoint, sessionId } = setSession(request, reply, row.id, parsed.data.rememberDevice);
-      logEvent(request.log, "info", "auth.login_succeeded", {
-        actorRef: logRefs.create("user", row.id),
-        endpointRef: logRefs.create("endpoint", endpoint.id),
-        remembered: parsed.data.rememberDevice
-      });
-      return {
-        user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role },
-        wrappedVaultKey: row.wrapped_vault_key,
-        wrappedVaultNonce: row.wrapped_vault_nonce,
-        sessionId,
-        endpoint
-      };
+      return totp.beginLogin(request, reply, row, parsed.data.rememberDevice)
+        ?? finishPasswordLogin(request, reply, row, parsed.data.rememberDevice);
     }
   );
 
@@ -258,10 +255,7 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
       }
       const nextAuth = hashOpaqueSecret(body.newAuthSecret);
       db.transaction(() => {
-        db.prepare(`
-          UPDATE users SET auth_salt = ?, auth_hash = ?, kdf_salt = ?, kdf_params = ?,
-            wrapped_vault_key = ?, wrapped_vault_nonce = ? WHERE id = ?
-        `).run(nextAuth.salt, nextAuth.hash, body.newKdfSalt, JSON.stringify(body.newKdfParams), body.newWrappedVaultKey, body.newWrappedVaultNonce, row.id);
+        replacePasswordCredentials(db, row.id, body, nextAuth);
         revokeUserCredentials(db, row.id);
       })();
       syncEvents.closeUser(row.id);
@@ -284,13 +278,7 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
     const rawToken = request.cookies[sessionCookie];
     const currentTokenHash = rawToken ? hashToken(rawToken) : "";
     db.transaction(() => {
-      db.prepare(`
-        UPDATE users SET auth_salt = ?, auth_hash = ?, kdf_salt = ?, kdf_params = ?,
-          wrapped_vault_key = ?, wrapped_vault_nonce = ? WHERE id = ?
-      `).run(
-        nextAuth.salt, nextAuth.hash, parsed.data.newKdfSalt, JSON.stringify(parsed.data.newKdfParams),
-        parsed.data.newWrappedVaultKey, parsed.data.newWrappedVaultNonce, user.id
-      );
+      replacePasswordCredentials(db, user.id, parsed.data, nextAuth);
       revokeUserCredentials(db, user.id, { tokenHash: currentTokenHash, endpointId: request.sessionContext!.endpointId });
     })();
     syncEvents.closeUser(user.id, request.sessionContext!.id);
@@ -299,5 +287,6 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
     });
     return { ok: true };
   });
+  return totp;
 }
 import { passkeyOrigin } from "./passkeyOrigin.js";

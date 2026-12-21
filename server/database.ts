@@ -10,7 +10,7 @@ import type { ReportStartup } from "./logging.js";
 export type AppDatabase = Database.Database;
 export type RegistrationRole = "admin" | "user";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 export const supportedStorageSchema = (version: number) => Number.isInteger(version) && version >= 2 && version <= SCHEMA_VERSION;
 
 export function runRegistrationTransaction<T>(
@@ -387,11 +387,38 @@ function initializeDatabase(db: AppDatabase, dataDirectory: string, reportStartu
       expires_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS passkey_flows_expiry ON passkey_flows(expires_at);
+    CREATE TABLE IF NOT EXISTS auth_totp (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      credential_id TEXT NOT NULL UNIQUE,
+      ciphertext TEXT NOT NULL,
+      nonce TEXT NOT NULL,
+      last_counter INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      attempt_window INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS auth_totp_backup_codes (
+      user_id TEXT NOT NULL REFERENCES auth_totp(user_id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      PRIMARY KEY (user_id, code_hash)
+    );
+    CREATE TABLE IF NOT EXISTS auth_totp_flows (
+      id_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      purpose TEXT NOT NULL,
+      binding TEXT NOT NULL,
+      context TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS auth_totp_flows_user ON auth_totp_flows(user_id);
+    CREATE INDEX IF NOT EXISTS auth_totp_flows_expiry ON auth_totp_flows(expires_at);
   `);
   for (const table of ["sessions", "device_grants"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "passkey_id")) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN passkey_id TEXT`);
+    }
+    if (!columns.some((column) => column.name === "totp_id")) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN totp_id TEXT`);
     }
     db.exec(`CREATE INDEX IF NOT EXISTS ${table}_passkey ON ${table}(passkey_id) WHERE passkey_id IS NOT NULL`);
   }

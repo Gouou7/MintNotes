@@ -14,6 +14,7 @@ import { submitFormOnEnter } from "./formKeyboard";
 import { downloadRecoveryKey } from "./recoveryKey";
 import { AuthBackButton } from "./session/AuthBackButton";
 import { useAuthFlow } from "./useAuthFlow";
+import { TotpBackupCodes, TotpSetupForm } from "./TotpSetup";
 import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
 import type { BrowserSession } from "../types";
 
@@ -51,9 +52,12 @@ export function AuthScreen({
   const [rememberDevice, setRememberDevice] = useState(initialRememberDevice);
   const [recoveryConfirmed, setRecoveryConfirmed] = useState(false);
   const [recoveryCopyState, setRecoveryCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [totpCode, setTotpCode] = useState("");
+  const [useBackupCode, setUseBackupCode] = useState(false);
 
   const flow = useAuthFlow({ onUnlocked, getWorker, runAuthentication, offlineUnavailable });
   const { authConfig, busy, error, setError, notice, setNotice, newRecovery, setNewRecovery, diagnostic, configDiagnostic } = flow;
+  const config = authConfig.status === "ready" ? authConfig.value : null;
 
   const openRegistration = async () => {
     if (authConfig.status === "loading") return;
@@ -67,7 +71,11 @@ export function AuthScreen({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (mode === "login") {
-      await flow.login(username, password, rememberDevice);
+      if (await flow.login(username, password, rememberDevice)) {
+        setPassword("");
+        setTotpCode("");
+        setUseBackupCode(false);
+      }
     } else if (mode === "register") {
       await flow.register(username, displayName, password, confirmPassword);
     } else if (mode === "activate") {
@@ -91,6 +99,52 @@ export function AuthScreen({
       setRecoveryCopyState("failed");
     }
   };
+
+  if (flow.totpPending) {
+    return <main className="auth-shell auth-entry">
+      <AuthBackButton disabled={busy} onClick={() => { void flow.discardTotp(); setTotpCode(""); setError(""); }} />
+      <section className="auth-card">
+        <img className="brand-mark" src="/icon.svg" alt="Mint Notes" />
+        <h1>{t("totp.title")}</h1>
+        <form onSubmit={(event) => { event.preventDefault(); if (!busy) void flow.completeTotp(totpCode); }}>
+          <Field><FieldLabel>{t(useBackupCode ? "totp.backupCode" : "totp.code")}
+            <Input autoFocus required value={totpCode} maxLength={useBackupCode ? 45 : 6}
+              inputMode={useBackupCode ? "text" : "numeric"} autoComplete={useBackupCode ? "off" : "one-time-code"}
+              autoCapitalize="none" spellCheck={false}
+              onChange={(event) => setTotpCode(useBackupCode ? event.target.value : event.target.value.replace(/\D/g, "").slice(0, 6))} />
+          </FieldLabel></Field>
+          {error && <p className="error" role="alert">{error}</p>}
+          <Button type="submit" size="lg" disabled={busy || !totpCode}>{t("totp.verify")}</Button>
+        </form>
+        <div className="auth-actions">
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => {
+            setUseBackupCode(!useBackupCode); setTotpCode(""); setError("");
+          }}>{t(useBackupCode ? "totp.useAuthenticator" : "totp.useBackup")}</Button>
+          {config?.passkeys && supportsPasskeys() && <Button type="button" variant="secondary" disabled={busy}
+            onClick={() => { setTotpCode(""); void flow.loginWithPasskey(rememberDevice); }}>{t("auth.passkeyLogin")}</Button>}
+        </div>
+      </section>
+    </main>;
+  }
+
+  if (flow.registrationTotp) {
+    const step = flow.registrationTotp;
+    return <main className="auth-shell auth-entry">
+      <section className="auth-card recovery-card">
+        <img className="brand-mark" src="/icon.svg" alt="Mint Notes" />
+        <h1>{t(step !== "offer" && "backupCodes" in step ? "totp.backupCodes" : "totp.title")}</h1>
+        {step === "offer" ? <>
+          <p>{t("totp.description")}</p>
+          <Button type="button" disabled={busy} onClick={() => void flow.startRegistrationTotp()}>{t("totp.setup")}</Button>
+        </> : "backupCodes" in step
+          ? <TotpBackupCodes codes={step.backupCodes} busy={busy} onDone={() => void flow.finishRegistration()} />
+          : <TotpSetupForm setup={step} busy={busy} error={error} onConfirm={(code) => void flow.confirmRegistrationTotp(step.ticket, code)} />}
+        {error && (step === "offer" || "backupCodes" in step) && <p className="error" role="alert">{error}</p>}
+        {(step === "offer" || "ticket" in step) && <Button type="button" variant="ghost" disabled={busy}
+          onClick={() => void flow.finishRegistration()}>{t("totp.skip")}</Button>}
+      </section>
+    </main>;
+  }
 
   if (newRecovery) {
     return (
@@ -129,7 +183,6 @@ export function AuthScreen({
     );
   }
 
-  const config = authConfig.status === "ready" ? authConfig.value : null;
   const publicRegistrationClosed = Boolean(config && !config.bootstrapAllowed && !config.allowRegistration);
   const submitAction = submitActions[mode];
   const goBack = mode === "login" ? onBack : () => setMode("login");
@@ -146,6 +199,8 @@ export function AuthScreen({
         {mode === "register" && config?.bootstrapAllowed && <p className="auth-guidance">{t("auth.bootstrap.guidance")}</p>}
         {mode === "activate" && publicRegistrationClosed && <p className="auth-guidance warning">{t("auth.registration.closed")}</p>}
         {mode === "recover" && <p className="auth-guidance">{t("auth.recover.guidance")}</p>}
+        {mode === "recover" && !offlineUnavailable && config?.passkeys && supportsPasskeys() &&
+          <p className="auth-guidance">{t("passkeyRecovery.signInHelp")}</p>}
         <form onSubmit={submit}>
           <Field><FieldLabel>{t("auth.username")}<Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required /></FieldLabel></Field>
           {mode === "register" && <Field><FieldLabel>{t("auth.displayName")}<Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} required /></FieldLabel></Field>}
@@ -166,7 +221,7 @@ export function AuthScreen({
             <AppIcon icon={submitAction.icon} data-icon="inline-start" />
             {t(busy ? "auth.processingKeys" : submitAction.label)}
           </Button>
-          {mode === "login" && !offlineUnavailable && config?.passkeys && supportsPasskeys() &&
+          {(mode === "login" || mode === "recover") && !offlineUnavailable && config?.passkeys && supportsPasskeys() &&
             <Button type="button" variant="secondary" size="lg" disabled={busy} onClick={() => void flow.loginWithPasskey(rememberDevice)}>
               <AppIcon icon={KeyRound} data-icon="inline-start" />{t("auth.passkeyLogin")}
             </Button>}

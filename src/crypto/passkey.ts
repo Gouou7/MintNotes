@@ -90,7 +90,7 @@ async function requestPasskey(options: PublicKeyCredentialRequestOptions) {
 export async function authenticatePasskey(options: PublicKeyCredentialRequestOptionsJSON) {
   const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
   const { credential, response, prf } = await requestPasskey(publicKey);
-  if (!response.userHandle || !publicKey.rpId) {
+  if ((!response.userHandle && !publicKey.allowCredentials?.length) || !publicKey.rpId) {
     new Uint8Array(prf).fill(0);
     throw new Error("PASSKEY_VERIFICATION_FAILED");
   }
@@ -106,7 +106,7 @@ export async function authenticatePasskey(options: PublicKeyCredentialRequestOpt
         clientDataJSON: base64url(response.clientDataJSON),
         authenticatorData: base64url(response.authenticatorData),
         signature: base64url(response.signature),
-        userHandle: base64url(response.userHandle)
+        ...(response.userHandle ? { userHandle: base64url(response.userHandle) } : {})
       }
     }
   };

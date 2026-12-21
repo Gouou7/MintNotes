@@ -1,14 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { KeyRound, Plus, Trash2, X } from "lucide-react";
 import { AppIcon } from "../components/AppIcon";
 import { AppDialog } from "../components/AppDialog";
 import { SettingsButton } from "../components/SettingsButton";
 import { SettingsItem } from "../components/SettingsItem";
-import { SettingsSection } from "../components/SettingsSection";
 import { Alert } from "../components/ui/alert";
 import { DialogPresence } from "../components/ui/dialog-presence";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Input } from "../components/ui/input";
+import { Select } from "../components/ui/select";
 import { Item, ItemContent, ItemMedia } from "../components/ui/item";
 import { supportsPasskeys, type AccountPasskey, type PasskeyDirectory } from "../crypto/passkey";
 import { translateError, useI18n } from "../i18n";
@@ -30,11 +30,12 @@ const titles = {
   revoke: "settings.revokePasskey"
 } as const;
 
-export function PasskeySettings({ actions, online, remembered, localCredentialId }: {
+export function PasskeySettings({ actions, online, remembered, localCredentialId, children }: {
   actions: Actions;
   online: boolean;
   remembered: boolean;
   localCredentialId?: string;
+  children: (groups: { login: ReactNode; localUnlock: ReactNode; canRecoverPassword: boolean }) => ReactNode;
 }) {
   const { t, formatDateTime } = useI18n();
   const { listPasskeys, addPasskey, revokePasskey, enablePasskeyUnlock, disablePasskeyUnlock } = actions;
@@ -44,6 +45,7 @@ export function PasskeySettings({ actions, online, remembered, localCredentialId
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [selectedId, setSelectedId] = useState("");
 
   useEffect(() => {
     if (!online) return;
@@ -53,8 +55,9 @@ export function PasskeySettings({ actions, online, remembered, localCredentialId
   }, [listPasskeys, online]);
 
   const passkeys = directory?.passkeys ?? [];
-  if (!directory?.rpId && !passkeys.length && !localCredentialId) return null;
   const capable = supportsPasskeys();
+  const forThisSite = passkeys.filter((key) => key.rpId === directory?.rpId);
+  const selected = forThisSite.find((key) => key.id === selectedId) ?? forThisSite[0];
 
   function open(next: PasskeyAction) {
     setPassword("");
@@ -92,8 +95,7 @@ export function PasskeySettings({ actions, online, remembered, localCredentialId
     }
   }
 
-  return <>
-    <SettingsSection title={t("settings.passkeys")}>
+  const login = (directory?.rpId || passkeys.length > 0) && <>
       <SettingsItem title={t("settings.passkeyLogin")} description={t("settings.passkeyHelp")}>
         <SettingsButton icon={Plus} type="button" disabled={!online || !capable || !directory?.rpId || busy}
           onClick={() => open({ kind: "add" })}>{t("settings.addPasskey")}</SettingsButton>
@@ -108,19 +110,28 @@ export function PasskeySettings({ actions, online, remembered, localCredentialId
               {key.lastUsedAt && <small>{t("settings.lastOnline", { date: formatDateTime(key.lastUsedAt) })}</small>}
             </ItemContent>
             <div className="settings-list-actions">
-              {localCredentialId === key.id
-                ? <SettingsButton icon={KeyRound} type="button" disabled={!online || busy}
-                  onClick={() => open({ kind: "disable" })}>{t("settings.disablePasskeyUnlock")}</SettingsButton>
-                : <SettingsButton icon={KeyRound} type="button"
-                  disabled={!online || !capable || !remembered || key.rpId !== directory?.rpId || busy}
-                  onClick={() => open({ kind: "enable", key })}>{t("settings.enablePasskeyUnlock")}</SettingsButton>}
               <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={!online || busy}
                 onClick={() => open({ kind: "revoke", key })}>{t("settings.revokePasskey")}</SettingsButton>
             </div>
           </Item>
         ))}
       </div>}
-    </SettingsSection>
+    </>;
+  const localUnlock = (selected || localCredentialId) && <SettingsItem title={t("totp.localPasskeyTitle")}
+    description={t(localCredentialId ? "totp.localPasskeyEnabled" : "totp.localPasskeyHelp")}>
+    {localCredentialId
+      ? <SettingsButton icon={KeyRound} type="button" disabled={!online || busy}
+        onClick={() => open({ kind: "disable" })}>{t("settings.disablePasskeyUnlock")}</SettingsButton>
+      : <>
+        {selected && forThisSite.length > 1 && <Select aria-label={t("settings.passkeys")}
+          disabled={!online || !remembered || busy} value={selected.id} onValueChange={setSelectedId}
+          items={forThisSite.map((key) => ({ value: key.id, label: key.name }))} />}
+        <SettingsButton icon={KeyRound} type="button" disabled={!selected || !online || !capable || !remembered || busy}
+          onClick={() => { if (selected) open({ kind: "enable", key: selected }); }}>{t("settings.enablePasskeyUnlock")}</SettingsButton>
+      </>}
+  </SettingsItem>;
+  return <>
+    {children({ login, localUnlock, canRecoverPassword: capable && forThisSite.length > 0 })}
     <DialogPresence value={action}>{(pending) => <AppDialog className="settings-section pin-change-dialog"
       title={t(titles[pending.kind])} onClose={close} dismissible={!busy}>
       <form className="compact-form" onSubmit={submit}>

@@ -74,6 +74,8 @@ import { type PendingUsernameRecoveryReset, useAccountCredentials } from "./useA
 import { useMediaQuery } from "./useMediaQuery";
 import { DiagnosticSection } from "./diagnostics/DiagnosticSection";
 import { PasskeySettings } from "./PasskeySettings";
+import { PasskeyPasswordRecovery } from "./PasskeyPasswordRecovery";
+import { TotpSettings } from "./TotpSettings";
 
 const settingsGroups = [
   { label: "settings.navPreferences", tabs: [
@@ -215,6 +217,7 @@ export function SettingsPanel({
   const [newRecoveryConfirmed, setNewRecoveryConfirmed] = useState(false);
   const [accountCredentialDialogMode, setAccountCredentialDialogMode] = useState<AccountCredentialDialogMode | null>(null);
   const [logoutConfirming, setLogoutConfirming] = useState(false);
+  const [totpRevision, setTotpRevision] = useState(0);
   const currentDevices = useRef({ serverSessionVerified, deviceEndpoints, revokingSessionId });
   currentDevices.current = { serverSessionVerified, deviceEndpoints, revokingSessionId };
   const avatarInput = useRef<HTMLInputElement>(null);
@@ -589,26 +592,35 @@ export function SettingsPanel({
             <span className="profile-identity"><strong>{user.displayName}</strong><small>@{user.username}</small></span>
             <SettingsButton icon={Pencil} disabled={busy || !serverSessionVerified} onClick={openProfileDialog}>{t("settings.editProfile")}</SettingsButton>
           </div>
-          <SettingsSection title={t("settings.accountCredentials")}>
-            <SettingsItem title={t("auth.masterPassword")} description={t("settings.changePasswordHelp")}>
-              <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("password")}>{t("settings.changePassword")}</SettingsButton>
-            </SettingsItem>
-            <SettingsItem title={t("settings.recoveryKey")} description={t("settings.recoveryHelp")}>
-              <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("recovery")}>{t("settings.resetRecovery")}</SettingsButton>
-            </SettingsItem>
-          </SettingsSection>
           <PasskeySettings actions={credentials} online={serverSessionVerified} remembered={credential?.mode === "remembered"}
-            localCredentialId={devicePasskey(credential)?.credentialId} />
-          <SettingsSection title={t("settings.deviceSecurity")}>
-            <SettingsItem title={t("settings.devicePin")} description={t(hasDevicePin(credential) ? "settings.pinConfiguredHelp" : "settings.pinHelp")}>
-              <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("save")}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>
-              {hasDevicePin(credential) && <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("remove")}>{t("settings.removePin")}</SettingsButton>}
-            </SettingsItem>
-            <SettingsItem title={t("settings.autoLockAfter")} description={t("settings.autoLockHelp")}>{(control) => <Select {...control} disabled={busy} value={autoLock}
-              items={[{ value: 0, label: t("settings.offDefault") }, ...[1, 2, 5, 10, 15, 30, 60].map((minutes) => ({
-                value: minutes, label: t(minutes === 1 ? "settings.minute" : "settings.minutes", { count: minutes })
-              }))]} onValueChange={(minutes) => void updateAutoLock(minutes)} />}</SettingsItem>
-          </SettingsSection>
+            localCredentialId={devicePasskey(credential)?.credentialId}>{({ login, localUnlock, canRecoverPassword }) => <>
+              <SettingsSection title={t("totp.signInSecurity")}>
+                <SettingsItem title={t("auth.masterPassword")} description={t("settings.changePasswordHelp")}>
+                  <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("password")}>{t("settings.changePassword")}</SettingsButton>
+                  {canRecoverPassword && <PasskeyPasswordRecovery actions={credentials} disabled={busy || !serverSessionVerified}
+                    onCommitted={() => setTotpRevision((revision) => revision + 1)} />}
+                </SettingsItem>
+                <TotpSettings key={totpRevision} actions={credentials} online={serverSessionVerified} />
+                {login}
+              </SettingsSection>
+              <SettingsSection title={t("totp.accountRecovery")}>
+                <SettingsItem title={t("settings.recoveryKey")} description={t("settings.recoveryHelp")}>
+                  <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("recovery")}>{t("settings.resetRecovery")}</SettingsButton>
+                </SettingsItem>
+              </SettingsSection>
+              <SettingsSection title={t("totp.localUnlock")}>
+                <SettingsItem title={t("settings.devicePin")} description={t(hasDevicePin(credential) ? "settings.pinConfiguredHelp" : "settings.pinHelp")}>
+                  <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("save")}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>
+                  {hasDevicePin(credential) && <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("remove")}>{t("settings.removePin")}</SettingsButton>}
+                </SettingsItem>
+                {localUnlock}
+                <SettingsItem title={t("settings.autoLockAfter")} description={t("settings.autoLockHelp")}>{(control) => <Select {...control} disabled={busy} value={autoLock}
+                  items={[{ value: 0, label: t("settings.offDefault") }, ...[1, 2, 5, 10, 15, 30, 60].map((minutes) => ({
+                    value: minutes, label: t(minutes === 1 ? "settings.minute" : "settings.minutes", { count: minutes })
+                  }))]} onValueChange={(minutes) => void updateAutoLock(minutes)} />}</SettingsItem>
+              </SettingsSection>
+            </>}
+          </PasskeySettings>
           <SettingsSection title={t("settings.loginDevices")}>
             <p className="settings-help">{t("settings.loginDevicesHelp")}</p>
             {sessionsLoading && !deviceEndpoints && <p className="settings-help">{t("settings.loadingDevices")}</p>}

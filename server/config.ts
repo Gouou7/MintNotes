@@ -15,6 +15,7 @@ export interface ServerConfig {
   userHistoryQuotaBytes: number;
   sessionTtlHours: number;
   appOrigin?: string;
+  totpEncryptionKey?: Buffer;
   production: boolean;
   trustProxy: boolean;
   logLevel: LogLevel;
@@ -70,6 +71,8 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (!logFormat) throw invalidSetting("LOG_FORMAT");
   const host = environment.HOST ?? "127.0.0.1";
   if (!host.trim() || host !== host.trim()) throw invalidSetting("HOST");
+  const totpKey = environment.TOTP_ENCRYPTION_KEY;
+  if (totpKey && !/^[a-f0-9]{64}$/i.test(totpKey)) throw invalidSetting("TOTP_ENCRYPTION_KEY");
   return {
     bodyChunkingEnabled: booleanEnvironmentValue("NOTE_BODY_CHUNKING", environment.NOTE_BODY_CHUNKING, true),
     noteCatalogEnabled: booleanEnvironmentValue("NOTE_CATALOG_SYNC", environment.NOTE_CATALOG_SYNC, true),
@@ -82,6 +85,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     userHistoryQuotaBytes: numericEnvironmentValue("USER_HISTORY_QUOTA_MB", environment.USER_HISTORY_QUOTA_MB, 256) * 1024 * 1024,
     sessionTtlHours: numericEnvironmentValue("SESSION_TTL_HOURS", environment.SESSION_TTL_HOURS, 168),
     appOrigin: applicationOrigin(environment.APP_ORIGIN, production),
+    ...(totpKey ? { totpEncryptionKey: Buffer.from(totpKey, "hex") } : {}),
     production,
     trustProxy: booleanEnvironmentValue("TRUST_PROXY", environment.TRUST_PROXY),
     logLevel: requestedLogLevel as LogLevel,

@@ -25,7 +25,7 @@ pnpm dev
 - **前端（Vite）**：默认运行在 `http://localhost:5173`，并将 `/api` 代理到服务端。
 - **服务端（Fastify）**：默认监听 `http://127.0.0.1:8787`，首次启动会自动初始化开发数据库 `data/notes.sqlite`。
 - 如需分开启动前后端，可分别运行 `pnpm dev:web` 或 `pnpm dev:server`。
-- `pnpm dev` 和 `pnpm dev:server` 启动后端时会读取项目根目录 `.env` 中的 `LOG_LEVEL` 和 `LOG_FORMAT`。命令行环境变量优先，例如 `LOG_LEVEL=debug LOG_FORMAT=json pnpm dev:server`。修改文件后需重启开发服务。
+- `pnpm dev` 和 `pnpm dev:server` 从项目根目录 `.env` 读取服务端的 `LOG_LEVEL`、`LOG_FORMAT` 和 `TOTP_ENCRYPTION_KEY`。命令行环境变量优先。修改文件后需重启开发服务。两步验证密钥的格式和备份要求见[部署指南](deployment.md#配置注意事项)。
 
 ## 常用命令
 

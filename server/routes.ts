@@ -103,8 +103,8 @@ async function configureRoutes(
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
     if (request.method === "POST"
-      && (["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume"].includes(path)
-        || path.startsWith("/api/auth/passkey/"))
+      && (["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume", "/api/auth/totp"].includes(path)
+        || path.startsWith("/api/auth/passkey/") || path === "/api/auth/totp/cancel")
       && request.headers["x-webmd-browser"] !== "1") {
       return reply.code(426).send({ error: "Client upgrade required", code: "BROWSER_UPGRADE_REQUIRED" });
     }
@@ -112,9 +112,9 @@ async function configureRoutes(
 
   app.get("/api/health", async () => ({ ok: true }));
 
-  registerAuthRoutes(app, { db, config, syncEvents, sessionService, logRefs });
+  const totp = registerAuthRoutes(app, { db, config, syncEvents, sessionService, logRefs });
   registerBrowserSessionRoutes(app, sessionService, logRefs);
-  registerPasskeyRoutes(app, { db, config, sessionService, syncEvents });
+  registerPasskeyRoutes(app, { db, config, sessionService, syncEvents, logRefs, totp });
   registerAccountRoutes(app, { db, syncEvents, sessionService, logRefs });
   registerProfileAssetRoutes(app, { db, config, authenticate });
   registerApplicationRoutes(app, { db, syncEvents, authenticate, config, logRefs });
