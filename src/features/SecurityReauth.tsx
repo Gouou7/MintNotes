@@ -2,7 +2,6 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { KeyRound, ShieldCheck, X } from "lucide-react";
 import { SettingsButton } from "../components/SettingsButton";
 import { Alert } from "../components/ui/alert";
-import { Button } from "../components/ui/button";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Input } from "../components/ui/input";
 import { translateError, useI18n } from "../i18n";
@@ -97,28 +96,28 @@ export function SecurityReauth({
     {description && <p className="settings-help">{description}</p>}
     {showPasskeyOption && (
       <div className="reauth-method-switch" role="tablist" aria-label={t("reauth.chooseMethod")}>
-        <Button
+        <button
           type="button"
           role="tab"
           aria-selected={method === "password"}
-          variant={method === "password" ? "default" : "secondary"}
-          size="sm"
-          disabled={busy || disabled}
+          className="reauth-method-tab"
+          data-active={method === "password" ? "" : undefined}
+          disabled={busy}
           onClick={() => { setMethod("password"); setError(""); }}
         >
           {t("reauth.methodPassword")}
-        </Button>
-        <Button
+        </button>
+        <button
           type="button"
           role="tab"
           aria-selected={method === "passkey"}
-          variant={method === "passkey" ? "default" : "secondary"}
-          size="sm"
-          disabled={busy || disabled}
+          className="reauth-method-tab"
+          data-active={method === "passkey" ? "" : undefined}
+          disabled={busy}
           onClick={() => { setMethod("passkey"); setError(""); }}
         >
           {t("reauth.methodPasskey")}
-        </Button>
+        </button>
       </div>
     )}
 
@@ -134,7 +133,7 @@ export function SecurityReauth({
             onKeyDown={submitFormOnEnter}
             enterKeyHint={needsTotp ? "next" : "done"}
             autoFocus={!extraFields}
-            disabled={busy || disabled}
+            disabled={busy}
             required
           />
         </FieldLabel></Field>
@@ -149,7 +148,7 @@ export function SecurityReauth({
               onChange={(event) => setTotpCode(event.target.value)}
               onKeyDown={submitFormOnEnter}
               enterKeyHint="done"
-              disabled={busy || disabled}
+              disabled={busy}
               required
             />
           </FieldLabel></Field>

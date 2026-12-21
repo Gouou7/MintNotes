@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, Download, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
+import { Check, Copy, Download, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
 import { ApiError } from "../api";
 import { AppDialog } from "../components/AppDialog";
 import { AppIcon } from "../components/AppIcon";
 import { SettingsButton } from "../components/SettingsButton";
 import { SettingsItem } from "../components/SettingsItem";
+import { SettingsSection } from "../components/SettingsSection";
 import { Alert } from "../components/ui/alert";
-import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { DialogPresence } from "../components/ui/dialog-presence";
 import { Field, FieldLabel } from "../components/ui/field";
@@ -39,6 +39,7 @@ type DialogState =
   | { kind: "totp-disable" }
   | { kind: "totp-backup-codes" }
   | { kind: "passkey-add" }
+  | { kind: "passkey-rename"; key: AccountPasskey }
   | { kind: "passkey-revoke"; key: AccountPasskey }
   | { kind: "recovery-manage" }
   | { kind: "recovery-set"; rotate: boolean }
@@ -88,7 +89,7 @@ export function SecuritySettingsCard({
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
 
-  // Passkey add state
+  // Passkey add/rename state
   const [passkeyName, setPasskeyName] = useState("");
 
   // Recovery key staged state (only committed after user confirms saved)
@@ -169,6 +170,7 @@ export function SecuritySettingsCard({
   function openDialog(next: DialogState) {
     if (next && !actions.requireServerSession()) return;
     resetDialogFields();
+    if (next?.kind === "passkey-rename") setPasskeyName(next.key.name);
     setDialog(next);
   }
 
@@ -295,6 +297,30 @@ export function SecuritySettingsCard({
     closeDialog();
   }
 
+  async function submitRenamePasskey(event: FormEvent, key: AccountPasskey) {
+    event.preventDefault();
+    const trimmed = passkeyName.trim();
+    if (!trimmed || busy) return;
+    if (trimmed === key.name) {
+      closeDialog();
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await actions.renamePasskey(key.id, trimmed);
+      setDirectory((previous) => previous && {
+        ...previous,
+        passkeys: previous.passkeys.map((entry) => entry.id === key.id ? { ...entry, name: trimmed } : entry)
+      });
+      closeDialog();
+    } catch (reason) {
+      setError(translateError(reason, t, "auth.operationFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRevokePasskey(key: AccountPasskey, proof: ReauthProof) {
     const updated = await actions.revokePasskey(key.id, proof.ticket);
     if (updated) setDirectory(updated);
@@ -347,6 +373,10 @@ export function SecuritySettingsCard({
   const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
   const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
 
+  const isDestructiveDialog = Boolean(
+    dialog && (dialog.kind === "totp-disable" || dialog.kind === "passkey-revoke" || dialog.kind === "recovery-revoke")
+  );
+
   const dialogTitle = (() => {
     if (backupCodes) return t("totp.backupCodes");
     if (!dialog) return "";
@@ -357,6 +387,7 @@ export function SecuritySettingsCard({
       case "totp-disable": return t("totp.disable");
       case "totp-backup-codes": return t("totp.regenerate");
       case "passkey-add": return t("settings.addPasskey");
+      case "passkey-rename": return t("settings.renamePasskeyTitle");
       case "passkey-revoke": return t("settings.revokePasskey");
       case "recovery-manage": return t("settings.recoveryKey");
       case "recovery-set": return t(dialog.rotate ? "recoveryKey.rotate" : "recoveryKey.add");
@@ -369,116 +400,118 @@ export function SecuritySettingsCard({
     : t("recoveryKey.disabledStatus");
 
   return <>
-    <section className="settings-group" aria-labelledby="security-card-title">
-      <div className="settings-section settings-card">
-        <div className="settings-section-heading">
-          <h3 className="settings-group-title" id="security-card-title">{t("totp.signInSecurity")}</h3>
-        </div>
+    <SettingsSection title={t("totp.signInSecurity")}>
+      {/* Peer 1: Master Password + nested TOTP sub-item */}
+      <div className="security-peer-group">
+        <SettingsItem title={t("auth.masterPassword")} description={t("settings.changePasswordHelp")}>
+          <SettingsButton
+            icon={KeyRound}
+            type="button"
+            disabled={busy || !online}
+            onClick={() => openDialog({ kind: "password" })}
+          >
+            {t("action.change")}
+          </SettingsButton>
+        </SettingsItem>
+        {totp && (totp.available || totp.enabled) && (
+          <div className="settings-subitem">
+            <SettingsItem
+              title={t("totp.title")}
+              description={totp.enabled
+                ? t("totp.enabledWithCodes", { count: totp.remainingCodes })
+                : t("totp.description")}
+            >
+              <SettingsButton
+                icon={ShieldCheck}
+                type="button"
+                disabled={busy || !online}
+                onClick={() => openDialog(totp.enabled ? { kind: "totp-manage" } : { kind: "totp-setup", rebind: false })}
+              >
+                {t(totp.enabled ? "action.manage" : "action.enable")}
+              </SettingsButton>
+            </SettingsItem>
+          </div>
+        )}
+      </div>
 
-        {/* Peer 1: Master Password + nested TOTP sub-item */}
+      {/* Peer 2: Passkeys */}
+      {(directory?.rpId || passkeys.length > 0) && (
         <div className="security-peer-group">
-          <SettingsItem title={t("auth.masterPassword")} description={t("settings.changePasswordHelp")}>
+          <SettingsItem title={t("settings.passkeys")} description={t("settings.passkeyHelp")}>
+            <SettingsButton
+              icon={Plus}
+              type="button"
+              disabled={!online || !capable || !directory?.rpId || busy}
+              onClick={() => openDialog({ kind: "passkey-add" })}
+            >
+              {t("action.add")}
+            </SettingsButton>
+          </SettingsItem>
+          {passkeys.length > 0 && (
+            <div className="session-list settings-list">
+              {passkeys.map((key) => (
+                <Item className="session-row settings-list-row" key={key.id} render={<article />}>
+                  <ItemMedia className="settings-list-icon"><AppIcon icon={KeyRound} size={18} /></ItemMedia>
+                  <ItemContent className="session-details settings-list-details">
+                    <strong>{key.name}</strong>
+                    <span>{t("settings.passkeyAdded", { date: formatDateTime(key.createdAt) })}</span>
+                    {key.lastUsedAt && <small>{t("settings.lastOnline", { date: formatDateTime(key.lastUsedAt) })}</small>}
+                  </ItemContent>
+                  <div className="settings-list-actions">
+                    <SettingsButton
+                      icon={Pencil}
+                      type="button"
+                      disabled={!online || busy}
+                      onClick={() => openDialog({ kind: "passkey-rename", key })}
+                    >
+                      {t("action.rename")}
+                    </SettingsButton>
+                    <SettingsButton
+                      icon={Trash2}
+                      type="button"
+                      variant="destructive"
+                      disabled={!online || busy}
+                      onClick={() => openDialog({ kind: "passkey-revoke", key })}
+                    >
+                      {t("action.revoke")}
+                    </SettingsButton>
+                  </div>
+                </Item>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Peer 3: Recovery Key */}
+      <div className="security-peer-group">
+        <SettingsItem title={t("settings.recoveryKey")} description={recoveryDescription}>
+          {recovery?.enabled ? (
             <SettingsButton
               icon={KeyRound}
               type="button"
               disabled={busy || !online}
-              onClick={() => openDialog({ kind: "password" })}
+              onClick={() => openDialog({ kind: "recovery-manage" })}
             >
-              {t("settings.changePassword")}
+              {t("action.manage")}
             </SettingsButton>
-          </SettingsItem>
-          {totp && (totp.available || totp.enabled) && (
-            <div className="settings-subitem">
-              <SettingsItem
-                title={t("totp.title")}
-                description={totp.enabled
-                  ? t("totp.enabledWithCodes", { count: totp.remainingCodes })
-                  : t("totp.description")}
-              >
-                <SettingsButton
-                  icon={ShieldCheck}
-                  type="button"
-                  disabled={busy || !online}
-                  onClick={() => openDialog(totp.enabled ? { kind: "totp-manage" } : { kind: "totp-setup", rebind: false })}
-                >
-                  {t(totp.enabled ? "totp.manage" : "totp.setup")}
-                </SettingsButton>
-              </SettingsItem>
-            </div>
+          ) : (
+            <SettingsButton
+              icon={Plus}
+              type="button"
+              disabled={busy || !online}
+              onClick={() => openDialog({ kind: "recovery-set", rotate: false })}
+            >
+              {t("action.add")}
+            </SettingsButton>
           )}
-        </div>
-
-        {/* Peer 2: Passkeys */}
-        {(directory?.rpId || passkeys.length > 0) && (
-          <div className="security-peer-group">
-            <SettingsItem title={t("settings.passkeys")} description={t("settings.passkeyHelp")}>
-              <SettingsButton
-                icon={Plus}
-                type="button"
-                disabled={!online || !capable || !directory?.rpId || busy}
-                onClick={() => openDialog({ kind: "passkey-add" })}
-              >
-                {t("settings.addPasskey")}
-              </SettingsButton>
-            </SettingsItem>
-            {passkeys.length > 0 && (
-              <div className="session-list settings-list">
-                {passkeys.map((key) => (
-                  <Item className="session-row settings-list-row" key={key.id} render={<article />}>
-                    <ItemMedia className="settings-list-icon"><AppIcon icon={KeyRound} size={20} /></ItemMedia>
-                    <ItemContent className="session-details settings-list-details">
-                      <strong>{key.name}</strong>
-                      <span>{t("settings.passkeyAdded", { date: formatDateTime(key.createdAt) })}</span>
-                      {key.lastUsedAt && <small>{t("settings.lastOnline", { date: formatDateTime(key.lastUsedAt) })}</small>}
-                    </ItemContent>
-                    <div className="settings-list-actions">
-                      <SettingsButton
-                        icon={Trash2}
-                        type="button"
-                        variant="destructive"
-                        disabled={!online || busy}
-                        onClick={() => openDialog({ kind: "passkey-revoke", key })}
-                      >
-                        {t("settings.revokePasskey")}
-                      </SettingsButton>
-                    </div>
-                  </Item>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Peer 3: Recovery Key */}
-        <div className="security-peer-group">
-          <SettingsItem title={t("settings.recoveryKey")} description={recoveryDescription}>
-            {recovery?.enabled ? (
-              <SettingsButton
-                icon={KeyRound}
-                type="button"
-                disabled={busy || !online}
-                onClick={() => openDialog({ kind: "recovery-manage" })}
-              >
-                {t("recoveryKey.manage")}
-              </SettingsButton>
-            ) : (
-              <SettingsButton
-                icon={Plus}
-                type="button"
-                disabled={busy || !online}
-                onClick={() => openDialog({ kind: "recovery-set", rotate: false })}
-              >
-                {t("recoveryKey.add")}
-              </SettingsButton>
-            )}
-          </SettingsItem>
-        </div>
+        </SettingsItem>
       </div>
-    </section>
+    </SettingsSection>
 
     <DialogPresence value={dialog}>{(pending) => (
       <AppDialog
-        className="danger-confirm account-credential-dialog settings-section"
+        className={`${isDestructiveDialog ? "danger-confirm" : "settings-dialog-panel"} account-credential-dialog settings-section`}
         title={dialogTitle}
         onClose={closeDialog}
         dismissible={!busy && !backupCodes}
@@ -495,34 +528,35 @@ export function SecuritySettingsCard({
               onConfirm={(code) => void confirmPasswordChangeTotp(code)}
             />
           ) : (
-            <form className="compact-form" onSubmit={(event) => void submitPasswordChange(event)}>
+            <div className="reauth-step">
               <p className="settings-help">{t("settings.changePasswordHelp")}</p>
               {canUsePasskey && (
                 <div className="reauth-method-switch" role="tablist" aria-label={t("reauth.chooseMethod")}>
-                  <Button
+                  <button
                     type="button"
                     role="tab"
                     aria-selected={passwordMethod === "password"}
-                    variant={passwordMethod === "password" ? "default" : "secondary"}
-                    size="sm"
+                    className="reauth-method-tab"
+                    data-active={passwordMethod === "password" ? "" : undefined}
                     disabled={busy}
                     onClick={() => { setPasswordMethod("password"); setError(""); }}
                   >
                     {t("reauth.methodPassword")}
-                  </Button>
-                  <Button
+                  </button>
+                  <button
                     type="button"
                     role="tab"
                     aria-selected={passwordMethod === "passkey"}
-                    variant={passwordMethod === "passkey" ? "default" : "secondary"}
-                    size="sm"
+                    className="reauth-method-tab"
+                    data-active={passwordMethod === "passkey" ? "" : undefined}
                     disabled={busy}
                     onClick={() => { setPasswordMethod("passkey"); setPasswordTotpMode("keep"); setError(""); }}
                   >
                     {t("reauth.methodPasskey")}
-                  </Button>
+                  </button>
                 </div>
               )}
+              <form className="compact-form" onSubmit={(event) => void submitPasswordChange(event)}>
 
               {passwordMethod === "password" && (
                 <>
@@ -630,17 +664,20 @@ export function SecuritySettingsCard({
               <div className="settings-actions">
                 <SettingsButton icon={X} type="button" disabled={busy} onClick={closeDialog}>{t("common.cancel")}</SettingsButton>
                 <SettingsButton icon={KeyRound} type="submit" variant="default" disabled={busy}>
-                  {t(passwordMethod === "passkey" ? "passkeyRecovery.verify" : "settings.changePassword")}
+                  {t(passwordMethod === "passkey" ? "passkeyRecovery.verify" : "common.save")}
                 </SettingsButton>
               </div>
-            </form>
+              </form>
+            </div>
           )
         ) : pending.kind === "totp-manage" ? (
-          <div className="totp-backup-codes">
-            <p>{t("totp.remainingCodes", { count: totp?.remainingCodes ?? 0 })}</p>
-            <Button type="button" variant="secondary" disabled={!online || !totp?.available} onClick={() => openDialog({ kind: "totp-setup", rebind: true })}>{t("totp.replace")}</Button>
-            <Button type="button" variant="secondary" disabled={!online} onClick={() => openDialog({ kind: "totp-backup-codes" })}>{t("totp.regenerate")}</Button>
-            <Button type="button" variant="destructive" disabled={!online} onClick={() => openDialog({ kind: "totp-disable" })}>{t("totp.disable")}</Button>
+          <div className="settings-dialog-menu">
+            <p className="settings-help">{t("totp.remainingCodes", { count: totp?.remainingCodes ?? 0 })}</p>
+            <div className="settings-actions">
+              <SettingsButton icon={RefreshCw} type="button" disabled={!online || !totp?.available} onClick={() => openDialog({ kind: "totp-setup", rebind: true })}>{t("totp.replace")}</SettingsButton>
+              <SettingsButton icon={KeyRound} type="button" disabled={!online} onClick={() => openDialog({ kind: "totp-backup-codes" })}>{t("totp.regenerate")}</SettingsButton>
+              <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={!online} onClick={() => openDialog({ kind: "totp-disable" })}>{t("action.disable")}</SettingsButton>
+            </div>
           </div>
         ) : pending.kind === "totp-setup" ? (
           totpSetup ? (
@@ -701,11 +738,30 @@ export function SecuritySettingsCard({
                 />
               </FieldLabel></Field>
             }
-            submitLabel={t("settings.addPasskey")}
+            submitLabel={t("action.add")}
             disabled={busy || !online || !passkeyName.trim()}
             onCancel={closeDialog}
             onVerified={handleAddPasskey}
           />
+        ) : pending.kind === "passkey-rename" ? (
+          <form className="compact-form" onSubmit={(event) => void submitRenamePasskey(event, pending.key)}>
+            <Field><FieldLabel>{t("settings.passkeyName")}
+              <Input
+                value={passkeyName}
+                onChange={(event) => setPasskeyName(event.target.value)}
+                onKeyDown={submitFormOnEnter}
+                enterKeyHint="done"
+                maxLength={80}
+                autoFocus
+                required
+              />
+            </FieldLabel></Field>
+            {error && <Alert variant="destructive">{error}</Alert>}
+            <div className="settings-actions">
+              <SettingsButton icon={X} type="button" disabled={busy} onClick={closeDialog}>{t("common.cancel")}</SettingsButton>
+              <SettingsButton icon={Check} type="submit" variant="default" disabled={busy || !passkeyName.trim()}>{t("common.save")}</SettingsButton>
+            </div>
+          </form>
         ) : pending.kind === "passkey-revoke" ? (
           <SecurityReauth
             purpose="passkey.revoke"
@@ -713,22 +769,24 @@ export function SecuritySettingsCard({
             totpEnabled={totpEnabled}
             canUsePasskey={canUsePasskey}
             description={t("settings.revokePasskeyHelp", { name: pending.key.name })}
-            submitLabel={t("settings.revokePasskey")}
+            submitLabel={t("action.revoke")}
             destructive
             disabled={busy || !online}
             onCancel={closeDialog}
             onVerified={(proof) => handleRevokePasskey(pending.key, proof)}
           />
         ) : pending.kind === "recovery-manage" ? (
-          <div className="totp-backup-codes">
-            <p>{recoveryDescription}</p>
+          <div className="settings-dialog-menu">
+            <p className="settings-help">{recoveryDescription}</p>
             <p className="settings-help">{t("recoveryKey.securityWarning")}</p>
-            <Button type="button" variant="secondary" disabled={!online} onClick={() => openDialog({ kind: "recovery-set", rotate: true })}>
-              <AppIcon icon={RefreshCw} data-icon="inline-start" />{t("recoveryKey.rotate")}
-            </Button>
-            <Button type="button" variant="destructive" disabled={!online} onClick={() => openDialog({ kind: "recovery-revoke" })}>
-              <AppIcon icon={Trash2} data-icon="inline-start" />{t("recoveryKey.revoke")}
-            </Button>
+            <div className="settings-actions">
+              <SettingsButton icon={RefreshCw} type="button" disabled={!online} onClick={() => openDialog({ kind: "recovery-set", rotate: true })}>
+                {t("action.rotate")}
+              </SettingsButton>
+              <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={!online} onClick={() => openDialog({ kind: "recovery-revoke" })}>
+                {t("action.revoke")}
+              </SettingsButton>
+            </div>
           </div>
         ) : pending.kind === "recovery-set" ? (
           stagedRecovery ? (

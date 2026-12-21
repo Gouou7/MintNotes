@@ -265,6 +265,17 @@ export function registerPasskeyRoutes(
     return stored ? { id } : reply.code(409).send(rejected);
   });
 
+  app.patch("/api/account/passkeys/:id", authenticated, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const params = z.object({ id: encoded(1400) }).safeParse(request.params);
+    const body = z.object({ name: z.string().trim().min(1).max(80) }).safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "Invalid passkey name" });
+    const updated = db.prepare("UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ?")
+      .run(body.data.name, params.data.id, request.sessionUser!.id).changes === 1;
+    if (!updated) return reply.code(404).send(rejected);
+    return { id: params.data.id, name: body.data.name };
+  });
+
   app.post("/api/account/passkeys/:id/revoke", authenticated, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const params = z.object({ id: encoded(1400) }).safeParse(request.params);

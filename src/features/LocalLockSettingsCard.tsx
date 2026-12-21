@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { KeyRound, Trash2 } from "lucide-react";
 import { AppDialog } from "../components/AppDialog";
-import { AppIcon } from "../components/AppIcon";
 import { SettingsButton } from "../components/SettingsButton";
 import { SettingsItem } from "../components/SettingsItem";
 import { SettingsSection } from "../components/SettingsSection";
-import { Button } from "../components/ui/button";
 import { DialogPresence } from "../components/ui/dialog-presence";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Input } from "../components/ui/input";
@@ -106,6 +104,8 @@ export function LocalLockSettingsCard({
       ? t("localLock.enabledDescription")
       : t("localLock.disabledDescription");
 
+  const isDestructive = Boolean(dialog && (dialog.kind === "disable-lock" || dialog.kind === "pin-remove"));
+
   const dialogTitle = (() => {
     if (!dialog) return "";
     switch (dialog.kind) {
@@ -138,7 +138,7 @@ export function LocalLockSettingsCard({
             disabled={actions.busy || !lockEnabled}
             value={lockEnabled ? autoLock : 0}
             items={[
-              { value: 0, label: t("settings.offDefault") },
+              { value: 0, label: t("localLock.off") },
               ...[1, 2, 5, 10, 15, 30, 60].map((minutes) => ({
                 value: minutes,
                 label: t(minutes === 1 ? "settings.minute" : "settings.minutes", { count: minutes })
@@ -160,7 +160,7 @@ export function LocalLockSettingsCard({
             disabled={actions.busy || !online}
             onClick={() => openDialog({ kind: "pin-manage" })}
           >
-            {t("localLock.managePin")}
+            {t("action.manage")}
           </SettingsButton>
         ) : (
           <SettingsButton
@@ -169,7 +169,7 @@ export function LocalLockSettingsCard({
             disabled={actions.busy || !online}
             onClick={() => openDialog({ kind: "pin-save", change: false })}
           >
-            {t("settings.setPin")}
+            {t("action.setup")}
           </SettingsButton>
         )}
       </SettingsItem>
@@ -177,20 +177,22 @@ export function LocalLockSettingsCard({
 
     <DialogPresence value={dialog}>{(pending) => (
       <AppDialog
-        className="danger-confirm pin-change-dialog settings-section"
+        className={`${isDestructive ? "danger-confirm" : "settings-dialog-panel"} pin-change-dialog settings-section`}
         title={dialogTitle}
         onClose={closeDialog}
         dismissible={!actions.busy}
       >
         {pending.kind === "pin-manage" ? (
-          <div className="totp-backup-codes">
-            <p>{t("localLock.pinManageHelp")}</p>
-            <Button type="button" variant="secondary" disabled={!online} onClick={() => openDialog({ kind: "pin-save", change: true })}>
-              <AppIcon icon={KeyRound} data-icon="inline-start" />{t("settings.changePin")}
-            </Button>
-            <Button type="button" variant="destructive" disabled={!online} onClick={() => openDialog({ kind: "pin-remove" })}>
-              <AppIcon icon={Trash2} data-icon="inline-start" />{t("settings.removePin")}
-            </Button>
+          <div className="settings-dialog-menu">
+            <p className="settings-help">{t("localLock.pinManageHelp")}</p>
+            <div className="settings-actions">
+              <SettingsButton icon={KeyRound} type="button" disabled={!online} onClick={() => openDialog({ kind: "pin-save", change: true })}>
+                {t("settings.changePin")}
+              </SettingsButton>
+              <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={!online} onClick={() => openDialog({ kind: "pin-remove" })}>
+                {t("settings.removePin")}
+              </SettingsButton>
+            </div>
           </div>
         ) : pending.kind === "disable-lock" ? (
           <SecurityReauth
@@ -227,7 +229,7 @@ export function LocalLockSettingsCard({
                 />
               </FieldLabel></Field>
             }
-            submitLabel={t(pending.change ? "settings.changePin" : "settings.setPin")}
+            submitLabel={t(pending.change ? "common.save" : "action.setup")}
             disabled={actions.busy || !online || !isValidDevicePin(newPin)}
             onCancel={closeDialog}
             onVerified={onSavePinVerified}

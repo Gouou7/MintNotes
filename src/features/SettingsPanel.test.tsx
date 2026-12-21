@@ -156,7 +156,7 @@ describe("SettingsPanel", () => {
     expect((button(container, "修改显示名称") as HTMLButtonElement).disabled).toBe(true);
     expect(button(container, "修改用户名").classList).toContain("profile-action-button");
     expect((button(container, "修改用户名") as HTMLButtonElement).disabled).toBe(true);
-    expect(button(container, "关闭").classList).toContain("profile-action-button");
+    expect(button(container.querySelector(".profile-edit-dialog") as HTMLElement, "关闭").classList).toContain("profile-action-button");
   });
 
   it("enables code block wrapping by default and saves explicit changes", async () => {
@@ -324,13 +324,16 @@ describe("SettingsPanel", () => {
     const securityCard = container.querySelectorAll(".settings-group")[0]!;
     expect(securityCard.querySelector(".settings-subitem .settings-item-title")?.textContent).toBe("两步验证");
     const localLockSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机锁定")!;
-    expect([...localLockSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["本机锁定", "闲置锁定", "PIN 解锁"]);
-    const lockSwitch = localLockSection.querySelector<HTMLElement>("[role='switch'][aria-label='本机锁定']")!;
+    expect([...localLockSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["启动时锁定", "闲置锁定", "PIN 解锁"]);
+    const lockSwitch = localLockSection.querySelector<HTMLElement>("[role='switch'][aria-label='启动时锁定']")!;
     expect(lockSwitch.getAttribute("aria-checked")).toBe("false");
     expect(lockSwitch.hasAttribute("data-disabled") || (lockSwitch as HTMLButtonElement).disabled).toBe(true);
-    expect(button(container, "设置 PIN")).toBeTruthy();
+    const idleSelect = localLockSection.querySelector<HTMLElement>("[role='combobox']")!;
+    expect(idleSelect.textContent?.trim()).toBe("关闭");
+    expect(localLockSection.textContent).not.toContain("关闭（默认）");
+    expect(button(localLockSection as HTMLElement, "设置")).toBeTruthy();
     expect(container.querySelector("input[placeholder='至少 4 个字符']")).toBeNull();
-    await act(async () => button(container, "设置 PIN").click());
+    await act(async () => button(localLockSection as HTMLElement, "设置").click());
     const dialog = container.querySelector(".pin-change-dialog")!;
     const pinInput = dialog.querySelector("input[placeholder='至少 4 个字符']") as HTMLInputElement;
     expect(pinInput.minLength).toBe(4);
@@ -378,7 +381,8 @@ describe("SettingsPanel", () => {
     const unconfigured = await renderSettings();
     mockPinApi();
     await act(async () => button(unconfigured, "账户与安全").click());
-    await act(async () => button(unconfigured, "设置 PIN").click());
+    const unconfiguredLock = [...unconfigured.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机锁定") as HTMLElement;
+    await act(async () => button(unconfiguredLock, "设置").click());
     let dialog = unconfigured.querySelector(".pin-change-dialog")!;
     let inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(2);
@@ -391,7 +395,8 @@ describe("SettingsPanel", () => {
     mockPinApi();
     await act(async () => button(configured, "账户与安全").click());
     expect(configured.querySelector("input[placeholder='至少 4 个字符']")).toBeNull();
-    await act(async () => button(configured, "管理 PIN").click());
+    const configuredLock = [...configured.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机锁定") as HTMLElement;
+    await act(async () => button(configuredLock, "管理").click());
     dialog = configured.querySelector(".pin-change-dialog")!;
     await act(async () => button(dialog as HTMLElement, "移除 PIN").click());
     dialog = configured.querySelector(".pin-change-dialog")!;
@@ -447,7 +452,9 @@ describe("SettingsPanel", () => {
     expect(container.querySelector(".account-credential-dialog")).toBeNull();
     expect(container.querySelector("input[type='password']")).toBeNull();
 
-    await act(async () => button(container, "修改主密码").click());
+    const peerGroups = [...container.querySelectorAll(".security-peer-group")] as HTMLElement[];
+    expect(peerGroups).toHaveLength(3);
+    await act(async () => button(peerGroups[0]!, "修改").click());
     let dialog = container.querySelector(".account-credential-dialog")!;
     let inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(3);
@@ -460,7 +467,7 @@ describe("SettingsPanel", () => {
     expect(api).toHaveBeenCalledWith("/api/auth/password", expect.objectContaining({ method: "POST" }));
     expect(container.querySelector(".account-credential-dialog")).toBeNull();
 
-    await act(async () => button(container, "添加恢复密钥").click());
+    await act(async () => button(peerGroups[2]!, "添加").click());
     dialog = container.querySelector(".account-credential-dialog")!;
     inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(1);
@@ -474,6 +481,47 @@ describe("SettingsPanel", () => {
     await act(async () => button(container, "确认保存并启用").click());
     expect(api).toHaveBeenCalledWith("/api/account/recovery-key", expect.objectContaining({ method: "POST" }));
     expect(container.querySelector(".account-credential-dialog")).toBeNull();
+  });
+
+  it("renames an existing passkey from the sign-in security card", async () => {
+    const onNotify = vi.fn();
+    let passkeyName = "Apple";
+    const container = await renderSettings(admin, onNotify);
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === "/api/account/totp") return { available: true, enabled: false, remainingCodes: 0, canRebind: false } as never;
+      if (path === "/api/account/passkeys") return {
+        rpId: "localhost",
+        passkeys: [{ id: "pk-1", rpId: "localhost", name: passkeyName, createdAt: deletedAt, lastUsedAt: null }]
+      } as never;
+      if (path === "/api/account/passkeys/pk-1" && init?.method === "PATCH") {
+        passkeyName = JSON.parse(String(init.body)).name;
+        return { id: "pk-1", name: passkeyName } as never;
+      }
+      if (path === "/api/account/recovery-key") return { enabled: false, createdAt: null } as never;
+      if (path === "/api/account/endpoints") return { canRevokeOthers: true, revokeEligibleAt: deletedAt, inactiveRetentionDays: 30, endpoints: [] } as never;
+      return {} as never;
+    });
+    await act(async () => button(container, "账户与安全").click());
+    await act(async () => { await Promise.resolve(); });
+
+    const passkeyRow = container.querySelector(".security-peer-group .settings-list-row") as HTMLElement;
+    expect(passkeyRow.textContent).toContain("Apple");
+    await act(async () => button(passkeyRow, "重命名").click());
+    const dialog = container.querySelector(".account-credential-dialog")!;
+    const input = dialog.querySelector("input") as HTMLInputElement;
+    expect(input.value).toBe("Apple");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "MacBook Touch ID");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await Promise.resolve(); });
+    expect(api).toHaveBeenCalledWith("/api/account/passkeys/pk-1", expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ name: "MacBook Touch ID" })
+    }));
+    expect(container.querySelector(".account-credential-dialog")).toBeNull();
+    expect(container.querySelector(".security-peer-group .settings-list-row")?.textContent).toContain("MacBook Touch ID");
+    expect(onNotify).toHaveBeenCalledWith("通行密钥已重命名。", "info");
   });
 
   it("uses an accessible sliding switch for automatic note history", async () => {

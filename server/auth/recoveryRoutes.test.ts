@@ -38,6 +38,12 @@ async function setupFixture() {
     headers: { origin, cookie, "x-webmd-totp": "1" },
     payload
   });
+  const patch = (url: string, payload: object, cookie = "") => browserInject(app, {
+    method: "PATCH",
+    url,
+    headers: { origin, cookie },
+    payload
+  });
   const get = (url: string, cookie = "") => browserInject(app, {
     method: "GET",
     url,
@@ -62,6 +68,7 @@ async function setupFixture() {
     app,
     db,
     post,
+    patch,
     get,
     authSecret,
     cookie,
@@ -178,6 +185,16 @@ describe("opt-in recovery key, unified reauth, and account recovery", () => {
 
       // Revoking a passkey requires a valid passkey.revoke ticket
       expect((await f.post(`/api/account/passkeys/${keyId}/revoke`, { ticket: "z".repeat(43) }, f.cookie)).statusCode).toBe(401);
+      // Rename passkey succeeds for owner, rejects blank names, and rejects unknown IDs
+      expect((await f.patch(`/api/account/passkeys/${keyId}`, { name: "   " }, f.cookie)).statusCode).toBe(400);
+      expect((await f.patch("/api/account/passkeys/missing-key", { name: "Renamed" }, f.cookie)).statusCode).toBe(404);
+      const renamed = await f.patch(`/api/account/passkeys/${keyId}`, { name: "  MacBook Touch ID  " }, f.cookie);
+      expect(renamed.statusCode).toBe(200);
+      expect(renamed.json()).toEqual({ id: keyId, name: "MacBook Touch ID" });
+      const afterRename = await f.get("/api/account/passkeys", f.cookie);
+      expect(afterRename.json<{ passkeys: Array<{ id: string; name: string }> }>().passkeys).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: keyId, name: "MacBook Touch ID" })])
+      );
       const revokePasskeyTicket = (await f.post("/api/account/reauth/password", {
         purpose: "passkey.revoke",
         authSecret: f.authSecret,

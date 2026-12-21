@@ -790,10 +790,47 @@ body {
 .passkey-recovery-options legend { margin-bottom: 6px; }
 .passkey-recovery-options label { display: flex; align-items: center; gap: 8px; }
 .reauth-step { display: grid; gap: 12px; }
-.reauth-method-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.reauth-method-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--settings-sub-block);
+}
+.reauth-method-tab {
+  appearance: none;
+  border: 0;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--settings-font-size, 14px);
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.reauth-method-tab[data-active] { background: var(--settings-control-bg); color: var(--text-strong); }
+@media (hover: hover) {
+  .reauth-method-tab:not(:disabled):not([data-active]):hover { color: var(--text-strong); }
+}
+.reauth-method-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.reauth-method-tab:disabled { opacity: .55; cursor: not-allowed; }
 .security-peer-group { display: grid; gap: 10px; }
-.security-peer-group + .security-peer-group { padding-top: 12px; border-top: 1px solid var(--border); }
-.settings-subitem { padding: 10px 12px 10px 14px; margin-left: 4px; border-left: 2px solid var(--border); border-radius: 0 10px 10px 0; background: var(--surface-muted, var(--accent-soft)); }
+.security-peer-group + .security-peer-group { padding-top: 14px; border-top: var(--settings-divider); }
+.security-peer-group > .settings-item .settings-item-title { font-weight: 600; }
+.settings-subitem {
+  position: relative;
+  margin: 2px 0 0 8px;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid color-mix(in srgb, var(--text-strong) 14%, transparent);
+}
+.settings-dialog-menu { display: grid; gap: 10px; }
+.settings-dialog-menu > .settings-help { margin: 0; }
+.settings-dialog-menu > .settings-actions { margin-top: 6px; }
 .recovery-summary-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .recovery-summary-list li { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 14px; line-height: 1.5; }
 .recovery-summary-list li svg { flex: 0 0 auto; margin-top: 3px; color: var(--accent); }
@@ -928,12 +965,13 @@ body {
 .activation-result { display: grid; gap: 7px; padding: 14px; border: 0; border-radius: 12px; background: var(--accent-soft); }
 .activation-result code { overflow: auto; padding: 8px 10px; background: var(--surface); border-radius: 8px; }
 .settings-section .settings-list-actions button { white-space: nowrap; }
-.danger-confirm, .admin-create-dialog { max-width: none; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 0; background: var(--surface-raised); }
-:is(.danger-confirm, .admin-create-dialog) > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.danger-confirm, .admin-create-dialog, .settings-dialog-panel { max-width: none; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 0; background: var(--surface-raised); }
+:is(.danger-confirm, .admin-create-dialog, .settings-dialog-panel) > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .danger-confirm > header h3 { margin: 0; color: var(--danger); }
 .danger-confirm > p { color: var(--muted); font-size: calc(13px + var(--font-adjust)); line-height: 1.55; }
-.admin-create-dialog > header h3 { margin: 0; color: var(--text-strong); font-weight: 650; }
-.admin-create-dialog > .settings-help { margin: 0; }
+:is(.admin-create-dialog, .settings-dialog-panel) > header h3 { margin: 0; color: var(--text-strong); font-weight: 650; }
+:is(.admin-create-dialog, .settings-dialog-panel) > .settings-help { margin: 0; }
+.settings-dialog-panel .recovery-result { background: var(--settings-sub-block); }
 .admin-create-dialog .settings-item { display: grid; gap: 6px; }
 .admin-create-dialog .settings-item-control { width: 100%; }
 .settings-section.admin-create-dialog .settings-item-control > :is([data-slot="input"], .quota-controls) { width: 100%; }
@@ -1396,7 +1434,7 @@ body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .
 @media (max-width: 720px) { .settings-modal .settings-page-title { font-size: calc(var(--settings-font-size) + 6px); } }
 .settings-modal .settings-content h3 { font-size: calc(var(--settings-font-size) + 1px); font-weight: 650; }
 .settings-modal .settings-content h4 { font-size: var(--settings-font-size); font-weight: 500; }
-.settings-modal :is(.danger-confirm, .admin-create-dialog) > header h3 { font-size: calc(var(--settings-font-size) + 4px); }
+.settings-modal :is(.danger-confirm, .admin-create-dialog, .settings-dialog-panel) > header h3 { font-size: calc(var(--settings-font-size) + 4px); }
 .settings-modal .settings-content .about-product h3 { font-size: calc(var(--settings-font-size) + 7px); }
 .settings-modal .profile-identity strong { font-size: calc(var(--settings-font-size) + 3px); }
 .settings-modal .storage-total strong { font-size: calc(var(--settings-font-size) + 16px); }

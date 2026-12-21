@@ -393,6 +393,17 @@ export function useAccountCredentials({
     return syncPasskeysToDevice();
   }, [api, cryptoClient, syncPasskeysToDevice, user.id]);
 
+  const renamePasskey = useCallback(async (id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return false;
+    await api<{ id: string; name: string }>(`/api/account/passkeys/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name: trimmed })
+    });
+    onNotify(t("notice.passkeyRenamed"), "info");
+    return true;
+  }, [api, onNotify, t]);
+
   const revokePasskey = useCallback(async (id: string, ticket: string) => {
     await api(`/api/account/passkeys/${encodeURIComponent(id)}/revoke`, {
       method: "POST",
@@ -525,6 +536,7 @@ export function useAccountCredentials({
     disableTotp,
     regenerateBackupCodes,
     addPasskey,
+    renamePasskey,
     revokePasskey,
     preparePasswordChange,
     commitPasswordChange,
