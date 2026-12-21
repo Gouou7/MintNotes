@@ -1,4 +1,5 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select";
+import { cn } from "cn";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { AppIcon } from "../AppIcon";
@@ -6,23 +7,26 @@ import { overlayFont } from "../overlayFont";
 import { buttonVariants } from "./button";
 
 interface SelectProps<Value extends string | number> extends Pick<SelectPrimitive.Trigger.Props, "id" | "title" | "aria-label" | "aria-describedby"> {
+  className?: string;
   items: readonly { value: Value; label: string }[];
   value: Value;
   disabled?: boolean;
+  leadingIcon?: LucideIcon;
   triggerIcon?: LucideIcon;
   onValueChange: (value: Value) => void;
 }
 
-export function Select<Value extends string | number>({ items, value, disabled, triggerIcon, onValueChange, ...triggerProps }: SelectProps<Value>) {
+export function Select<Value extends string | number>({ items, value, disabled, className, leadingIcon, triggerIcon, onValueChange, ...triggerProps }: SelectProps<Value>) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [font, setFont] = useState<ReturnType<typeof overlayFont>>();
   return <SelectPrimitive.Root items={items} value={value} disabled={disabled} onValueChange={(next) => {
     if (next !== null) onValueChange(next);
   }} onOpenChange={(open) => { if (open) setFont(overlayFont(trigger.current)); }}>
     <SelectPrimitive.Trigger ref={trigger} data-slot="select-trigger"
-      className={triggerIcon ? buttonVariants({ variant: "ghost", size: "icon" }) : "inline-flex h-8 w-fit min-w-0 items-center justify-between gap-2 rounded-[10px] border-0 bg-[var(--control-bg)] px-3 text-sm text-popover-foreground outline-none select-none transition-colors hover:bg-[var(--control-hover)] data-popup-open:bg-[var(--control-hover)] focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50"}
+      className={cn(triggerIcon ? buttonVariants({ variant: "ghost", size: "icon" }) : "inline-flex h-8 w-fit min-w-0 items-center justify-between gap-2 rounded-[10px] border-0 bg-[var(--control-bg)] px-3 text-sm text-popover-foreground outline-none select-none transition-colors hover:bg-[var(--control-hover)] data-popup-open:bg-[var(--control-hover)] focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50", className)}
       {...triggerProps}>
-      <SelectPrimitive.Value className={triggerIcon ? "sr-only" : "truncate"} />
+      {!triggerIcon && leadingIcon && <AppIcon icon={leadingIcon} className="size-4 shrink-0 text-muted-foreground" />}
+      <SelectPrimitive.Value className={triggerIcon ? "sr-only" : cn("truncate", leadingIcon && "flex-1 text-left")} />
       {triggerIcon ? <AppIcon icon={triggerIcon} /> : <SelectPrimitive.Icon className="shrink-0 text-muted-foreground"><AppIcon icon={ChevronDown} className="size-4" /></SelectPrimitive.Icon>}
     </SelectPrimitive.Trigger>
     <SelectPrimitive.Portal>

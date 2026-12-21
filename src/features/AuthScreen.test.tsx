@@ -2,6 +2,7 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { chooseSelect } from "../components/select.testSupport";
 import { testCryptoClient } from "./session/workspaceServices.testSupport";
 import { I18nProvider } from "../i18n";
 import { AuthScreen } from "./AuthScreen";
@@ -122,11 +123,11 @@ describe("AuthScreen account entry points", () => {
 
   it("switches the login interface language immediately", async () => {
     const container = await renderAuth({ allowRegistration: true, bootstrapAllowed: false });
-    const language = container.querySelector("select[aria-label='界面语言']") as HTMLSelectElement;
-    await act(async () => {
-      language.value = "en";
-      language.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const language = container.querySelector<HTMLElement>("[role='combobox'][aria-label='界面语言']")!;
+    expect(language.querySelector(".lucide-languages")).toBeTruthy();
+    await chooseSelect(language, "English");
+    expect(language.textContent).toBe("English");
+    expect(language.getAttribute("aria-expanded")).toBe("false");
     expect(button(container, "Log in")).toBeTruthy();
     expect(button(container, "Forgot password")).toBeTruthy();
     expect(document.documentElement.lang).toBe("en");
@@ -166,8 +167,9 @@ describe("AuthScreen account entry points", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const container = await renderAuth({ allowRegistration: false, bootstrapAllowed: true });
     await click(button(container, "注册"));
-    const textInputs = [...container.querySelectorAll("input:not([type='password'])")] as HTMLInputElement[];
-    const passwordInputs = [...container.querySelectorAll("input[type='password']")] as HTMLInputElement[];
+    const form = container.querySelector("form")!;
+    const textInputs = [...form.querySelectorAll<HTMLInputElement>("input:not([type='password'])")];
+    const passwordInputs = [...form.querySelectorAll<HTMLInputElement>("input[type='password']")];
     await setInputValue(textInputs[0]!, "audit-user");
     await setInputValue(textInputs[1]!, "Audit user");
     for (const input of passwordInputs) await setInputValue(input, "AuditPass-2026!");

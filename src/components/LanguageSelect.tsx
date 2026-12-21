@@ -1,4 +1,5 @@
-import { NativeSelect } from "@/components/ui/native-select";
+import { Select } from "@/components/ui/select";
+import { Languages } from "lucide-react";
 import { LANGUAGE_OPTIONS, type LanguagePreference, useI18n } from "../i18n";
 
 export function LanguageSelect({
@@ -16,19 +17,15 @@ export function LanguageSelect({
 }) {
   const { t } = useI18n();
   return (
-    <NativeSelect
+    <Select
+      leadingIcon={Languages}
       className={className}
       id={id}
       aria-describedby={describedBy}
       value={value}
-      onChange={(event) => onChange(event.target.value as LanguagePreference)}
+      items={LANGUAGE_OPTIONS.map((option) => option.value === "system" ? { ...option, label: t("language.system") } : option)}
+      onValueChange={onChange}
       aria-label={t("language.selector")}
-    >
-      {LANGUAGE_OPTIONS.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.value === "system" ? t("language.system") : option.label}
-        </option>
-      ))}
-    </NativeSelect>
+    />
   );
 }
