@@ -80,7 +80,11 @@ export async function smokeServerDiagnostics(port) {
       const records = migrated.lines();
       assert.equal(records[0]?.event, "server.starting");
       assert.deepEqual(records.filter((line) => line.event === "server.startup_step").map((line) => line.phase),
-        ["config", "module_load", "storage_lock", "database_open", "migration_backup", "migration_apply", "app_setup", "http_listen"]);
+        ["config", "module_load", "storage_lock", "database_open", "migration_backup", "migration_apply", "database_ready", "app_setup", "http_listen"]);
+      const dbReady = records.find((line) => line.event === "server.startup_step" && line.phase === "database_ready");
+      assert.equal(dbReady?.schemaVersion, 10);
+      assert.equal(dbReady?.fromSchema, 5);
+      assert.equal(dbReady?.migrated, true);
       assert.equal(started.version, "0.36.0");
       assert.equal(started.port, port);
       assert.match(started.bootId, /^[a-f0-9]{16}$/);
