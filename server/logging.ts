@@ -185,7 +185,8 @@ export function safeError(error: unknown): SafeError {
 
 export type StartupStep =
   | { phase: "module_load" | "config" | "storage_lock" | "database_open" | "app_setup" | "http_listen" }
-  | { phase: "migration_backup" | "migration_apply"; fromSchema: number; toSchema: number };
+  | { phase: "migration_backup" | "migration_apply"; fromSchema: number; toSchema: number }
+  | { phase: "database_ready"; schemaVersion: number; fromSchema?: number; migrated: boolean };
 export type ReportStartup = (step: StartupStep) => void;
 type ServerSignal = "SIGINT" | "SIGTERM" | "fatal";
 type FailurePhase = StartupStep["phase"] | "runtime" | "shutdown";
@@ -199,6 +200,7 @@ const phaseDiagnostics: Record<FailurePhase, FatalDiagnostic> = {
   database_open: { code: "DATABASE_OPEN_FAILED", hint: "Check the mounted data directory and database permissions. Preserve the database and WAL." },
   migration_backup: { code: "MIGRATION_BACKUP_FAILED", hint: "Check disk space and backup directory permissions. Preserve any existing migration backup before retrying." },
   migration_apply: { code: "DATABASE_MIGRATION_FAILED", hint: "Preserve the database and verified upgrade backup. See the deployment guide before retrying." },
+  database_ready: { code: "DATABASE_OPEN_FAILED", hint: "Check the mounted data directory and database permissions. Preserve the database and WAL." },
   app_setup: { code: "APP_SETUP_FAILED", hint: "Verify that the deployed build contains matching server and web assets." },
   http_listen: { code: "HTTP_LISTEN_FAILED", hint: "Check the service's listen address and port." },
   runtime: { code: "UNEXPECTED_ERROR", hint: "Check the preceding logs for the same boot ID." },
@@ -213,7 +215,7 @@ const knownDiagnostics = new Map<string, FatalDiagnostic>([
 ]);
 
 const storagePermissionCodes = new Set(["EACCES", "EPERM", "EROFS", "SQLITE_PERM", "SQLITE_READONLY"]);
-const storagePhases = new Set<FailurePhase>(["storage_lock", "database_open", "migration_backup", "migration_apply"]);
+const storagePhases = new Set<FailurePhase>(["storage_lock", "database_open", "migration_backup", "migration_apply", "database_ready"]);
 
 function fatalDiagnostic(phase: FailurePhase, error: SafeError): FatalDiagnostic {
   const code = error.errorCode;

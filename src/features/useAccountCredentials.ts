@@ -378,11 +378,15 @@ export function useAccountCredentials({
     api<{ backupCodes: string[] }>("/api/account/totp/backup-codes", { method: "POST", body: JSON.stringify({ ticket }) })
   , [api]);
 
-  const addPasskey = useCallback(async (name: string, ticket: string) => {
+  const prepareAddPasskey = useCallback(async (name: string, ticket: string) => {
     const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialCreationOptionsJSON }>(
       "/api/account/passkeys/options",
       { method: "POST", body: JSON.stringify({ name, ticket }) }
     );
+    return { flow, options, name };
+  }, [api]);
+
+  const completeAddPasskey = useCallback(async (flow: string, options: PublicKeyCredentialCreationOptionsJSON) => {
     const { credential: created, prf, rpId } = await createPasskey(options);
     try {
       const envelope = await cryptoClient.wrapVaultForPasskey({ userId: user.id, credentialId: created.id, rpId }, prf);
@@ -535,7 +539,8 @@ export function useAccountCredentials({
     confirmTotp,
     disableTotp,
     regenerateBackupCodes,
-    addPasskey,
+    prepareAddPasskey,
+    completeAddPasskey,
     renamePasskey,
     revokePasskey,
     preparePasswordChange,

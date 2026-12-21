@@ -288,9 +288,16 @@ describe("opt-in recovery key, unified reauth, and account recovery", () => {
     `);
     raw.close();
 
-    const upgraded = openDatabase(directory);
+    const migrationSteps: Array<Record<string, unknown>> = [];
+    const upgraded = openDatabase(directory, (step) => { migrationSteps.push(step); });
     try {
       expect(Number(upgraded.pragma("user_version", { simple: true }))).toBe(10);
+      expect(migrationSteps).toEqual([
+        { phase: "database_open" },
+        { phase: "migration_backup", fromSchema: 9, toSchema: 10 },
+        { phase: "migration_apply", fromSchema: 9, toSchema: 10 },
+        { phase: "database_ready", schemaVersion: 10, fromSchema: 9, migrated: true }
+      ]);
       const columns = (upgraded.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>).map((c) => c.name);
       expect(columns).not.toContain("recovery_auth_salt");
       expect(columns).not.toContain("recovery_auth_hash");
@@ -300,6 +307,16 @@ describe("opt-in recovery key, unified reauth, and account recovery", () => {
       expect(upgraded.prepare("SELECT COUNT(*) AS count FROM account_recovery_keys").get()).toEqual({ count: 0 });
     } finally {
       upgraded.close();
+    }
+    const reopenSteps: Array<Record<string, unknown>> = [];
+    const reopened = openDatabase(directory, (step) => { reopenSteps.push(step); });
+    try {
+      expect(reopenSteps).toEqual([
+        { phase: "database_open" },
+        { phase: "database_ready", schemaVersion: 10, migrated: false }
+      ]);
+    } finally {
+      reopened.close();
     }
   });
 });

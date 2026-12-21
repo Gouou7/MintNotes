@@ -91,6 +91,11 @@ export function SecuritySettingsCard({
 
   // Passkey add/rename state
   const [passkeyName, setPasskeyName] = useState("");
+  const [stagedPasskey, setStagedPasskey] = useState<{
+    flow: string;
+    options: PublicKeyCredentialCreationOptionsJSON;
+    name: string;
+  } | null>(null);
 
   // Recovery key staged state (only committed after user confirms saved)
   const [stagedRecovery, setStagedRecovery] = useState<{
@@ -162,6 +167,7 @@ export function SecuritySettingsCard({
     setTotpSetup(null);
     setBackupCodes(null);
     setPasskeyName("");
+    setStagedPasskey(null);
     setStagedRecovery(null);
     setRecoveryConfirmed(false);
     setRecoveryCopyState("idle");
@@ -288,13 +294,31 @@ export function SecuritySettingsCard({
     }
   }
 
-  async function handleAddPasskey(proof: ReauthProof) {
+  async function handlePrepareAddPasskey(proof: ReauthProof) {
     const trimmed = passkeyName.trim();
     if (!trimmed) return;
-    const updated = await actions.addPasskey(trimmed, proof.ticket);
-    if (updated) setDirectory(updated);
-    else void refreshAll();
-    closeDialog();
+    const prepared = await actions.prepareAddPasskey(trimmed, proof.ticket);
+    setError("");
+    setStagedPasskey(prepared);
+  }
+
+  async function handleCompleteAddPasskey() {
+    if (!stagedPasskey || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await actions.completeAddPasskey(stagedPasskey.flow, stagedPasskey.options);
+      if (updated) setDirectory(updated);
+      else void refreshAll();
+      closeDialog();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        setStagedPasskey(null);
+      }
+      setError(translateError(reason, t, "auth.passkeyFailed"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function submitRenamePasskey(event: FormEvent, key: AccountPasskey) {
@@ -722,27 +746,40 @@ export function SecuritySettingsCard({
             onVerified={(proof) => handleTotpReauth(proof, "backup-codes")}
           />
         ) : pending.kind === "passkey-add" ? (
-          <SecurityReauth
-            purpose="passkey.add"
-            actions={actions}
-            totpEnabled={totpEnabled}
-            canUsePasskey={canUsePasskey}
-            extraFields={
-              <Field><FieldLabel>{t("settings.passkeyName")}
-                <Input
-                  value={passkeyName}
-                  onChange={(event) => setPasskeyName(event.target.value)}
-                  required
-                  maxLength={80}
-                  autoFocus
-                />
-              </FieldLabel></Field>
-            }
-            submitLabel={t("action.add")}
-            disabled={busy || !online || !passkeyName.trim()}
-            onCancel={closeDialog}
-            onVerified={handleAddPasskey}
-          />
+          stagedPasskey ? (
+            <div className="settings-dialog-menu">
+              <p className="settings-help">{t("settings.passkeyReadyHelp", { name: stagedPasskey.name })}</p>
+              {error && <Alert variant="destructive">{error}</Alert>}
+              <div className="settings-actions">
+                <SettingsButton icon={X} type="button" disabled={busy} onClick={closeDialog}>{t("common.cancel")}</SettingsButton>
+                <SettingsButton icon={KeyRound} type="button" variant="default" disabled={busy || !online} onClick={() => void handleCompleteAddPasskey()}>
+                  {t("settings.createPasskey")}
+                </SettingsButton>
+              </div>
+            </div>
+          ) : (
+            <SecurityReauth
+              purpose="passkey.add"
+              actions={actions}
+              totpEnabled={totpEnabled}
+              canUsePasskey={canUsePasskey}
+              extraFields={
+                <Field><FieldLabel>{t("settings.passkeyName")}
+                  <Input
+                    value={passkeyName}
+                    onChange={(event) => setPasskeyName(event.target.value)}
+                    required
+                    maxLength={80}
+                    autoFocus
+                  />
+                </FieldLabel></Field>
+              }
+              submitLabel={t("reauth.continue")}
+              disabled={busy || !online || !passkeyName.trim()}
+              onCancel={closeDialog}
+              onVerified={handlePrepareAddPasskey}
+            />
+          )
         ) : pending.kind === "passkey-rename" ? (
           <form className="compact-form" onSubmit={(event) => void submitRenamePasskey(event, pending.key)}>
             <Field><FieldLabel>{t("settings.passkeyName")}

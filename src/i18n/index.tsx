@@ -343,6 +343,7 @@ const messages = {
   "auth.login": { en: "Log in", "zh-CN": "登录", "zh-TW": "登入" },
   "auth.passkeyLogin": { en: "Log in with a passkey", "zh-CN": "使用通行密钥登录", "zh-TW": "使用通行密鑰登入" },
   "auth.passkeyFailed": { en: "Could not use this passkey. Try again or choose another way to unlock.", "zh-CN": "无法使用此通行密钥。请重试或选择其他解锁方式。", "zh-TW": "無法使用此通行密鑰。請重試或選擇其他解鎖方式。" },
+  "auth.passkeyAlreadyExists": { en: "This authenticator already has a passkey for this account.", "zh-CN": "此设备或验证器已为当前账户绑定过通行密钥。", "zh-TW": "此裝置或驗證器已為目前帳戶綁定過通行密鑰。" },
   "auth.passkeyPrfUnavailable": {
     en: "This passkey provider did not make PRF available, so the passkey cannot unlock encrypted notes. Choose a provider that supports PRF.",
     "zh-CN": "当前通行密钥提供方未提供 PRF 支持，无法解锁加密笔记。请改用支持 PRF 的提供方。",
@@ -472,6 +473,8 @@ const messages = {
   "settings.passkeyLogin": { en: "Passkey login", "zh-CN": "通行密钥登录", "zh-TW": "通行密鑰登入" },
   "settings.passkeyHelp": { en: "Sign in to your account using a compatible passkey.", "zh-CN": "使用兼容的通行密钥登录账户。", "zh-TW": "使用相容的通行密鑰登入帳戶。" },
   "settings.addPasskey": { en: "Add passkey", "zh-CN": "添加通行密钥", "zh-TW": "新增通行密鑰" },
+  "settings.createPasskey": { en: "Create passkey", "zh-CN": "创建通行密钥", "zh-TW": "建立通行密鑰" },
+  "settings.passkeyReadyHelp": { en: "Identity verified. Select Create passkey below to create “{name}” on this device.", "zh-CN": "身份已验证。点击下方按钮在当前设备上创建通行密钥「{name}」。", "zh-TW": "身分已驗證。點擊下方按鈕在目前裝置上建立通行密鑰「{name}」。" },
   "settings.passkeyName": { en: "Passkey name", "zh-CN": "通行密钥名称", "zh-TW": "通行密鑰名稱" },
   "settings.renamePasskeyTitle": { en: "Rename passkey", "zh-CN": "重命名通行密钥", "zh-TW": "重新命名通行密鑰" },
   "settings.passkeyAdded": { en: "Added {date}", "zh-CN": "添加于 {date}", "zh-TW": "新增於 {date}" },
@@ -1407,7 +1410,8 @@ export function translateError(error: unknown, t: Translate, fallback: MessageKe
   if (code === "CURRENT_PASSWORD_INCORRECT") return t("api.currentPasswordIncorrect");
   if (code === "TOTP_UNAVAILABLE") return t("totp.unavailable");
   if (code === "TOTP_RATE_LIMITED") return t("totp.rateLimited");
-  if (code === "PASSKEY_VERIFICATION_FAILED") return t("auth.passkeyFailed");
+  if (code === "PASSKEY_VERIFICATION_FAILED" || error.message === "PASSKEY_VERIFICATION_FAILED") return t("auth.passkeyFailed");
+  if (error instanceof DOMException && error.name === "InvalidStateError") return t("auth.passkeyAlreadyExists");
   if (error.message === "PASSKEY_PRF_UNAVAILABLE") return t("auth.passkeyPrfUnavailable");
   if (error.message === "PASSKEY_UPDATE_PIN") return t("settings.passkeyUpdatePin");
   if (Object.hasOwn(errorMessages, error.message)) return t(errorMessages[error.message]);

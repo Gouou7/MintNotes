@@ -468,4 +468,11 @@ function initializeDatabase(db: AppDatabase, dataDirectory: string, reportStartu
   db.pragma(`user_version = ${SCHEMA_VERSION}`);
   });
   initialize.immediate();
+  const migrated = version > 0 && version < SCHEMA_VERSION;
+  reportStartup?.({
+    phase: "database_ready",
+    schemaVersion: SCHEMA_VERSION,
+    ...(migrated || version === 0 ? { fromSchema: version } : {}),
+    migrated
+  });
 }

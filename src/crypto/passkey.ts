@@ -55,15 +55,17 @@ function credentialIdBytes(id: string): ArrayBuffer {
 
 export async function createPasskey(options: PublicKeyCredentialCreationOptionsJSON) {
   const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
-  const credential = await navigator.credentials.create({ publicKey: { ...publicKey, extensions: { prf: {} } } });
+  const credential = await navigator.credentials.create({ publicKey: { ...publicKey, extensions: prfRequest() } });
   if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAttestationResponse)) {
     throw new Error("PASSKEY_VERIFICATION_FAILED");
   }
-  if (!credential.getClientExtensionResults().prf?.enabled) throw new Error("PASSKEY_PRF_UNAVAILABLE");
+  const prfExtension = credential.getClientExtensionResults().prf;
+  const hasInlinePrf = Boolean(prfExtension?.results?.first && prfExtension.results.first.byteLength === 32);
+  if (!prfExtension?.enabled && !hasInlinePrf) throw new Error("PASSKEY_PRF_UNAVAILABLE");
   const rpId = publicKey.rp.id;
   if (!rpId) throw new Error("PASSKEY_VERIFICATION_FAILED");
-  // Exercise the assertion path too. Some authenticators only evaluate PRF here.
-  const { prf } = await requestLocalPasskey(credential.id, rpId);
+  // Use inline PRF output from create() when available; fall back to assertion evaluation otherwise.
+  const prf = hasInlinePrf ? readPrf(credential) : (await requestLocalPasskey(credential.id, rpId)).prf;
   return {
     prf,
     rpId,
