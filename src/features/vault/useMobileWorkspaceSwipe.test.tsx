@@ -2,7 +2,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMobileNavigation } from "./useMobileNavigation";
-import { useMobileWorkspaceSwipe } from "./useMobileWorkspaceSwipe";
+import { useMobileWorkspaceSwipe, workspaceModal } from "./useMobileWorkspaceSwipe";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -15,31 +15,33 @@ function Workspace() {
   const note = useRef<HTMLDivElement>(null);
   const mobile = useMobileNavigation({
     enabled: true,
-    canNavigate: () => true,
+    canNavigate: () => !workspaceModal(),
     onBlockedBack: () => {},
     noteExists: () => true,
     leaveNote: async () => true,
     showNote: async () => true
   });
   useMobileWorkspaceSwipe(shell, true, mobile.visitKey, {
-    canStart: mobile.isCurrentVisit,
+    canStart: (key) => mobile.isCurrentVisit(key) && !workspaceModal(),
     targets: () => note.current ? [{ action: "back", element: note.current }] : [],
     commit: mobile.back
   });
   return <div ref={shell} data-page={mobile.page.kind}>
     <button onClick={() => mobile.openNote("note")}>Open note</button>
     <div ref={note} />
+    <button onClick={mobile.back}><span>Back</span></button>
+    <input aria-label="Title" />
   </div>;
 }
 
-function swipeEvent(type: "touchstart" | "touchmove" | "touchend", x: number, cancelable = true) {
+function swipeEvent(type: "touchstart" | "touchmove" | "touchend" | "touchcancel", x: number, cancelable = true, target: Element = swipeSurface) {
   const point = { identifier: 1, clientX: x, clientY: 180 };
   const event = new Event(type, { bubbles: true, cancelable });
   Object.defineProperties(event, {
-    touches: { value: type === "touchend" ? [] : [point] },
+    touches: { value: type === "touchend" || type === "touchcancel" ? [] : [point] },
     changedTouches: { value: [point] }
   });
-  swipeSurface.dispatchEvent(event);
+  target.dispatchEvent(event);
   return event;
 }
 
@@ -49,10 +51,14 @@ function settleAppSwipe() {
   swipeEvent("touchend", 300);
 }
 
-async function openNote() {
+async function renderWorkspace() {
   await act(async () => root.render(<Workspace />));
   swipeSurface = container.querySelector("button + div")!;
   Object.defineProperty(swipeSurface, "offsetWidth", { value: 390 });
+}
+
+async function openNote() {
+  await renderWorkspace();
   const homeState: unknown = window.history.state;
   await act(async () => container.querySelector("button")!.click());
   return homeState;
@@ -76,22 +82,77 @@ describe("mobile workspace return gestures", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["iPhone", "iPad desktop mode"])("reserves the system edge and cancels an earlier swipe on %s", async (device) => {
+  it.each(["iPhone", "iPad desktop mode"])("intercepts the left edge at touchstart and commits one app swipe on %s", async (device) => {
     if (device === "iPad desktop mode") {
       vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh)");
       vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
       vi.spyOn(window.navigator, "maxTouchPoints", "get").mockReturnValue(5);
     }
     await openNote();
-    settleAppSwipe();
-    expect(swipeSurface.parentElement?.dataset.swipe).toBe("back");
-
-    expect(swipeEvent("touchstart", 24).defaultPrevented).toBe(false);
-    expect(swipeEvent("touchmove", 220).defaultPrevented).toBe(false);
+    expect(swipeEvent("touchstart", 28).defaultPrevented).toBe(true);
+    expect(swipeEvent("touchmove", 220).defaultPrevented).toBe(true);
     swipeEvent("touchend", 245);
     vi.advanceTimersByTime(300);
 
-    expect(swipeSurface.parentElement?.dataset.swipe).toBeUndefined();
+    expect(swipeSurface.parentElement?.dataset.swipeCommit).toBe("back");
+    expect(window.history.back).toHaveBeenCalledOnce();
+  });
+
+  it("can resume a settling swipe from the left edge", async () => {
+    await openNote();
+    settleAppSwipe();
+    swipeSurface.style.transform = "none";
+
+    expect(swipeEvent("touchstart", 12).defaultPrevented).toBe(true);
+    vi.advanceTimersByTime(300);
+    expect(window.history.back).not.toHaveBeenCalled();
+    expect(swipeEvent("touchmove", 220).defaultPrevented).toBe(true);
+    swipeEvent("touchend", 245);
+    vi.advanceTimersByTime(300);
+    expect(window.history.back).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the home back edge and the right edge available to the browser", async () => {
+    await renderWorkspace();
+    expect(swipeEvent("touchstart", 12).defaultPrevented).toBe(false);
+    swipeEvent("touchend", 12);
+    await act(async () => container.querySelector("button")!.click());
+    expect(swipeEvent("touchstart", window.innerWidth - 12).defaultPrevented).toBe(false);
+  });
+
+  it("replays short edge taps on inputs and back buttons", async () => {
+    await openNote();
+    const title = container.querySelector("input")!;
+    expect(swipeEvent("touchstart", 18, true, title).defaultPrevented).toBe(true);
+    swipeEvent("touchend", 18, true, title);
+    expect(document.activeElement).toBe(title);
+
+    const backIcon = container.querySelector("button span")!;
+    expect(swipeEvent("touchstart", 18, true, backIcon).defaultPrevented).toBe(true);
+    await act(async () => { swipeEvent("touchend", 18, true, backIcon); });
+    expect(window.history.back).toHaveBeenCalledOnce();
+  });
+
+  it("does not replay an edge tap after movement, cancellation or a newly opened menu", async () => {
+    await openNote();
+    const backIcon = container.querySelector("button span")!;
+    swipeEvent("touchstart", 18, true, backIcon);
+    swipeEvent("touchmove", 2, true, backIcon);
+    swipeEvent("touchend", 18, true, backIcon);
+    swipeEvent("touchstart", 18, true, backIcon);
+    swipeEvent("touchcancel", 18, true, backIcon);
+    swipeEvent("touchend", 18, true, backIcon);
+
+    swipeEvent("touchstart", 18, true, backIcon);
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("data-open", "");
+    container.append(menu);
+    swipeEvent("touchend", 18, true, backIcon);
+    expect(swipeEvent("touchstart", 18, true, menu).defaultPrevented).toBe(true);
+    swipeEvent("touchmove", 220, true, menu);
+    swipeEvent("touchend", 245, true, menu);
+    vi.advanceTimersByTime(300);
     expect(window.history.back).not.toHaveBeenCalled();
   });
 

@@ -117,9 +117,11 @@ export function useMobileWorkspace(
   useLayoutEffect(() => {
     const previous = previousRoute.current;
     previousRoute.current = { page, key: mobile.visitKey };
+    const host = shell.current;
     if (!enabled || page !== "note" || previous.page !== "note" || previous.key === mobile.visitKey
+      || (mobile.direction === "back" && host?.dataset.swipeCommit === "back")
       || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const pane = shell.current?.querySelector<HTMLElement>('[data-mobile-page="note"]');
+    const pane = host?.querySelector<HTMLElement>('[data-mobile-page="note"]');
     const from = mobile.direction === "forward" ? "100%" : "-18%";
     const animation = pane?.animate(
       [{ transform: "translate3d(" + from + ", 0, 0)" }, { transform: "translate3d(0, 0, 0)" }],
