@@ -4,11 +4,13 @@ import {
   type DeviceUnlockCredential,
   type DirectDeviceUnlockCredential,
   type LegacyDeviceUnlockCredential,
-  type PinProtectedDeviceUnlockCredential,
+  type LocalPasskeyEnvelope,
   type PasskeyDeviceUnlockCredential,
+  type PinProtectedDeviceUnlockCredential,
+  type SavedLocalPin,
   type VerifiedDeviceSession
 } from "../storage/database";
-import { requestLocalPasskey, type AccountPasskey } from "./passkey";
+import { supportsPasskeys, type PasskeyDirectory } from "./passkey";
 import type { AuthEndpoint, User } from "../types";
 
 const PIN_REFRESH_GRANT_KEY = "webmd-pin-refresh-grant-v1";
@@ -36,8 +38,69 @@ function equalVerifier(left: string, right: string): boolean {
   return difference === 0;
 }
 
+async function generateDeviceKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
 export function clearPinRefreshGrant(): void {
   sessionStorage.removeItem(PIN_REFRESH_GRANT_KEY);
+}
+
+export function devicePasskeys(credential: DeviceUnlockCredential | null | undefined): LocalPasskeyEnvelope[] {
+  if (!credential) return [];
+  if (credential.passkeys?.length) return credential.passkeys;
+  if (credential.version === 4 && credential.passkey) {
+    return [{ ...credential.passkey, scope: credential.passkey.scope ?? "device" }];
+  }
+  if (credential.version === 3 && credential.protection === "pin" && credential.passkey) {
+    return [{ ...credential.passkey, scope: credential.passkey.scope ?? "device" }];
+  }
+  return [];
+}
+
+export function devicePasskey(credential: DeviceUnlockCredential | null | undefined): LocalPasskeyEnvelope | undefined {
+  return devicePasskeys(credential)[0];
+}
+
+function isDirectCredential(credential: DeviceUnlockCredential): credential is DirectDeviceUnlockCredential {
+  return credential.version === 3 && credential.protection === "device";
+}
+
+function isPinProtectedCredential(credential: DeviceUnlockCredential): credential is PinProtectedDeviceUnlockCredential {
+  return credential.version === 3 && credential.protection === "pin";
+}
+
+function isLegacyPinCredential(credential: DeviceUnlockCredential): credential is LegacyDeviceUnlockCredential & {
+  pinSalt: string;
+  pinVerifier: string;
+} {
+  return credential.version === 2 && Boolean(credential.pinSalt && credential.pinVerifier);
+}
+
+export function hasDevicePin(credential: DeviceUnlockCredential | null | undefined):
+  credential is PinProtectedDeviceUnlockCredential | (LegacyDeviceUnlockCredential & { pinSalt: string; pinVerifier: string }) {
+  return Boolean(credential && (isPinProtectedCredential(credential) || isLegacyPinCredential(credential)));
+}
+
+export function hasConfiguredPin(credential: DeviceUnlockCredential | null | undefined): boolean {
+  if (!credential) return false;
+  return hasDevicePin(credential) || (isDirectCredential(credential) && Boolean(credential.savedPin));
+}
+
+export function canEnableLocalLock(credential: DeviceUnlockCredential | null | undefined, passkeysSupported = supportsPasskeys()): boolean {
+  if (!credential) return false;
+  return hasConfiguredPin(credential) || (passkeysSupported && devicePasskeys(credential).length > 0);
+}
+
+export function requiresDeviceUnlock(credential: DeviceUnlockCredential | null | undefined): boolean {
+  if (!credential) return false;
+  if (hasDevicePin(credential)) return true;
+  if (credential.version === 4 && devicePasskeys(credential).length > 0) return true;
+  return false;
 }
 
 export async function rememberDeviceUnlock(
@@ -64,11 +127,8 @@ export async function rememberDeviceUnlock(
     else clearPinRefreshGrant();
     return credential;
   }
-  const deviceKey = await crypto.subtle.generateKey(
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"]
-  );
+  const preservePrevious = previous?.endpointId === endpointId && previous.version === 3 && previous.protection === "device";
+  const deviceKey = preservePrevious ? previous.deviceKey : await generateDeviceKey();
   const wrapped = await cryptoClient.wrapVaultForDevice(userId, deviceKey);
   const credential: DirectDeviceUnlockCredential = {
     userId,
@@ -81,7 +141,10 @@ export async function rememberDeviceUnlock(
     version: 3,
     protection: "device",
     failedPinAttempts: 0,
-    autoLockMinutes: previous?.endpointId === endpointId && !hasDevicePin(previous) ? previous.autoLockMinutes : 0,
+    autoLockMinutes: 0,
+    localLockUserOptOut: preservePrevious ? previous.localLockUserOptOut : false,
+    savedPin: preservePrevious ? previous.savedPin : undefined,
+    passkeys: preservePrevious ? previous.passkeys : undefined,
     updatedAt: new Date().toISOString()
   };
   await localDb.deviceCredentials.put(credential);
@@ -150,23 +213,6 @@ export async function updateVerifiedDeviceSession(
   return updated;
 }
 
-export function hasDevicePin(credential: DeviceUnlockCredential | null | undefined):
-  credential is PinProtectedDeviceUnlockCredential | (LegacyDeviceUnlockCredential & { pinSalt: string; pinVerifier: string }) {
-  return Boolean(credential && (
-    isPinProtectedCredential(credential)
-    || (credential.version === 2 && credential.pinSalt && credential.pinVerifier)
-  ));
-}
-
-export function devicePasskey(credential: DeviceUnlockCredential | null | undefined) {
-  if (credential?.version === 4 || (credential?.version === 3 && credential.protection === "pin")) return credential.passkey;
-  return undefined;
-}
-
-export function requiresDeviceUnlock(credential: DeviceUnlockCredential | null | undefined): boolean {
-  return hasDevicePin(credential) || Boolean(devicePasskey(credential));
-}
-
 async function replaceDeviceCredential(previous: DeviceUnlockCredential, next: DeviceUnlockCredential) {
   await localDb.transaction("rw", localDb.deviceCredentials, async () => {
     const current = await localDb.deviceCredentials.get(previous.userId);
@@ -177,89 +223,302 @@ async function replaceDeviceCredential(previous: DeviceUnlockCredential, next: D
   });
 }
 
-export async function enableDevicePasskey(userId: string, endpointId: string, key: AccountPasskey, worker: CryptoClient) {
-  const credential = await getDeviceUnlock(userId, endpointId);
-  if (!credential || credential.mode !== "remembered") throw new Error("DEVICE_NOT_REMEMBERED");
-  if (isLegacyPinCredential(credential)) throw new Error("PASSKEY_UPDATE_PIN");
-  const { prf } = await requestLocalPasskey(key.id, key.rpId);
-  try {
-    const envelope = await worker.wrapVaultForPasskey({ userId, endpointId, rpId: key.rpId, credentialId: key.id }, prf);
-    const passkey = { credentialId: key.id, rpId: key.rpId, ...envelope };
-    const updatedAt = new Date().toISOString();
-    const next: DeviceUnlockCredential = isPinProtectedCredential(credential) ? { ...credential, passkey, updatedAt } : {
-      userId, endpointId, mode: credential.mode, version: 4, protection: "passkey", passkey,
-      verifiedSession: credential.verifiedSession, failedPinAttempts: 0, autoLockMinutes: credential.autoLockMinutes, updatedAt
-    };
-    await replaceDeviceCredential(credential, next);
-    clearPinRefreshGrant();
-    return next;
-  } finally {
-    if (prf.byteLength) new Uint8Array(prf).fill(0);
-  }
+function samePasskeyList(left: LocalPasskeyEnvelope[], right: LocalPasskeyEnvelope[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => {
+    const other = right[index];
+    return item.credentialId === other.credentialId
+      && item.rpId === other.rpId
+      && item.ciphertext === other.ciphertext
+      && item.nonce === other.nonce
+      && (item.scope ?? "account") === (other.scope ?? "account");
+  });
 }
 
-export async function removeDevicePasskey(userId: string, endpointId: string, worker: CryptoClient) {
+export async function syncDevicePasskeys(
+  userId: string,
+  endpointId: string,
+  directory: PasskeyDirectory,
+  worker: CryptoClient,
+  generation?: string,
+  passkeysSupported = supportsPasskeys()
+): Promise<DeviceUnlockCredential | undefined> {
   const credential = await getDeviceUnlock(userId, endpointId);
-  if (!credential || !devicePasskey(credential)) return credential;
+  if (!credential) return undefined;
+  const synced: LocalPasskeyEnvelope[] = directory.passkeys
+    .filter((entry) => directory.rpId && entry.rpId === directory.rpId && entry.envelope)
+    .map((entry) => ({
+      credentialId: entry.id,
+      rpId: entry.rpId,
+      ciphertext: entry.envelope!.ciphertext,
+      nonce: entry.envelope!.nonce,
+      scope: "account" as const
+    }));
+  const currentPasskeys = devicePasskeys(credential);
   const updatedAt = new Date().toISOString();
-  if (isPinProtectedCredential(credential)) {
-    const next = { ...credential, passkey: undefined, updatedAt };
+
+  if (isDirectCredential(credential)) {
+    const shouldAutoEnable = !credential.localLockUserOptOut
+      && (Boolean(credential.savedPin) || (passkeysSupported && synced.length > 0));
+    if (shouldAutoEnable) {
+      const next: DeviceUnlockCredential = credential.savedPin
+        ? {
+            userId,
+            endpointId,
+            mode: credential.mode,
+            deviceKey: credential.deviceKey,
+            verifiedSession: credential.verifiedSession,
+            version: 3,
+            protection: "pin",
+            ...credential.savedPin,
+            passkeys: synced,
+            failedPinAttempts: 0,
+            autoLockMinutes: credential.autoLockMinutes,
+            localLockUserOptOut: false,
+            updatedAt
+          }
+        : {
+            userId,
+            endpointId,
+            mode: credential.mode,
+            deviceKey: credential.deviceKey,
+            verifiedSession: credential.verifiedSession,
+            version: 4,
+            protection: "passkey",
+            passkeys: synced,
+            failedPinAttempts: 0,
+            autoLockMinutes: credential.autoLockMinutes,
+            localLockUserOptOut: false,
+            updatedAt
+          };
+      await replaceDeviceCredential(credential, next);
+      await grantPinRefresh(next, worker, generation);
+      return next;
+    }
+    if (samePasskeyList(currentPasskeys, synced) && credential.passkeys !== undefined) return credential;
+    const next: DirectDeviceUnlockCredential = { ...credential, passkeys: synced, updatedAt };
     await replaceDeviceCredential(credential, next);
-    clearPinRefreshGrant();
     return next;
   }
-  const deviceKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  const { ciphertext, nonce } = await worker.wrapVaultForDevice(userId, deviceKey);
+
+  if (isPinProtectedCredential(credential)) {
+    if (samePasskeyList(currentPasskeys, synced) && !credential.passkey) return credential;
+    const next: PinProtectedDeviceUnlockCredential = {
+      ...credential,
+      passkey: undefined,
+      passkeys: synced,
+      updatedAt
+    };
+    await replaceDeviceCredential(credential, next);
+    return next;
+  }
+
+  if (credential.version === 4) {
+    if (!passkeysSupported || synced.length === 0) {
+      const deviceKey = credential.deviceKey ?? await generateDeviceKey();
+      const wrapped = await worker.wrapVaultForDevice(userId, deviceKey);
+      const next: DirectDeviceUnlockCredential = {
+        userId,
+        endpointId,
+        mode: credential.mode,
+        deviceKey,
+        verifiedSession: credential.verifiedSession,
+        version: 3,
+        protection: "device",
+        ciphertext: wrapped.ciphertext,
+        nonce: wrapped.nonce,
+        passkeys: synced,
+        failedPinAttempts: 0,
+        autoLockMinutes: 0,
+        localLockUserOptOut: false,
+        updatedAt
+      };
+      await replaceDeviceCredential(credential, next);
+      clearPinRefreshGrant();
+      return next;
+    }
+    if (samePasskeyList(currentPasskeys, synced) && !credential.passkey && credential.deviceKey) return credential;
+    const deviceKey = credential.deviceKey ?? await generateDeviceKey();
+    const next: PasskeyDeviceUnlockCredential = {
+      ...credential,
+      deviceKey,
+      passkey: undefined,
+      passkeys: synced,
+      updatedAt
+    };
+    await replaceDeviceCredential(credential, next);
+    await grantPinRefresh(next, worker, generation);
+    return next;
+  }
+
+  return credential;
+}
+
+export async function setLocalLockEnabled(
+  userId: string,
+  endpointId: string,
+  enabled: boolean,
+  worker: CryptoClient,
+  generation?: string,
+  passkeysSupported = supportsPasskeys()
+): Promise<DeviceUnlockCredential> {
+  const credential = await getDeviceUnlock(userId, endpointId);
+  if (!credential) throw new Error("当前设备没有可用的本机解锁凭据");
+  const updatedAt = new Date().toISOString();
+  const passkeys = devicePasskeys(credential);
+
+  if (enabled) {
+    if (!canEnableLocalLock(credential, passkeysSupported)) {
+      throw new Error("请先添加通行密钥或设置 PIN");
+    }
+    if (requiresDeviceUnlock(credential)) return credential;
+    if (isDirectCredential(credential) && credential.savedPin) {
+      const next: PinProtectedDeviceUnlockCredential = {
+        userId,
+        endpointId,
+        mode: credential.mode,
+        deviceKey: credential.deviceKey,
+        verifiedSession: credential.verifiedSession,
+        version: 3,
+        protection: "pin",
+        ...credential.savedPin,
+        passkeys,
+        failedPinAttempts: 0,
+        autoLockMinutes: 0,
+        localLockUserOptOut: false,
+        updatedAt
+      };
+      await replaceDeviceCredential(credential, next);
+      await grantPinRefresh(next, worker, generation);
+      return next;
+    }
+    const deviceKey = "deviceKey" in credential && credential.deviceKey ? credential.deviceKey : await generateDeviceKey();
+    const next: PasskeyDeviceUnlockCredential = {
+      userId,
+      endpointId,
+      mode: credential.mode,
+      deviceKey,
+      verifiedSession: credential.verifiedSession,
+      version: 4,
+      protection: "passkey",
+      passkeys,
+      failedPinAttempts: 0,
+      autoLockMinutes: 0,
+      localLockUserOptOut: false,
+      updatedAt
+    };
+    await replaceDeviceCredential(credential, next);
+    await grantPinRefresh(next, worker, generation);
+    return next;
+  }
+
+  // Disabling local lock: wrap vault directly for startup unlock and remember user opt-out.
+  const deviceKey = "deviceKey" in credential && credential.deviceKey ? credential.deviceKey : await generateDeviceKey();
+  const wrapped = await worker.wrapVaultForDevice(userId, deviceKey);
+  const savedPin: SavedLocalPin | undefined = isPinProtectedCredential(credential)
+    ? {
+        pinKdfVersion: credential.pinKdfVersion,
+        pinSalt: credential.pinSalt,
+        pinCiphertext: credential.pinCiphertext,
+        pinNonce: credential.pinNonce
+      }
+    : isDirectCredential(credential)
+      ? credential.savedPin
+      : undefined;
   const next: DirectDeviceUnlockCredential = {
-    userId, endpointId, deviceKey, ciphertext, nonce, updatedAt,
-    mode: credential.mode, verifiedSession: credential.verifiedSession,
-    version: 3, protection: "device", failedPinAttempts: 0, autoLockMinutes: 0
+    userId,
+    endpointId,
+    mode: credential.mode,
+    deviceKey,
+    verifiedSession: credential.verifiedSession,
+    version: 3,
+    protection: "device",
+    ciphertext: wrapped.ciphertext,
+    nonce: wrapped.nonce,
+    savedPin,
+    passkeys,
+    failedPinAttempts: 0,
+    autoLockMinutes: 0,
+    localLockUserOptOut: true,
+    updatedAt
   };
   await replaceDeviceCredential(credential, next);
   clearPinRefreshGrant();
   return next;
 }
 
-export async function unlockDeviceWithPasskey(credential: DeviceUnlockCredential, prf: ArrayBuffer, worker: CryptoClient) {
-  const passkey = devicePasskey(credential);
+export async function unlockDeviceWithPasskey(
+  credential: DeviceUnlockCredential,
+  credentialId: string,
+  rpId: string,
+  prf: ArrayBuffer,
+  worker: CryptoClient,
+  generation?: string
+) {
+  const passkey = devicePasskeys(credential).find(
+    (entry) => entry.credentialId === credentialId && entry.rpId === rpId
+  );
   if (!passkey) return false;
-  const { credentialId, rpId, ciphertext, nonce } = passkey;
   try {
     const { userId, endpointId } = credential;
     const current = await getDeviceUnlock(userId, endpointId);
     if (current?.updatedAt !== credential.updatedAt) return false;
-    await worker.unlockVaultWithPasskey({ userId, endpointId, credentialId, rpId }, prf, { ciphertext, nonce });
-    clearPinRefreshGrant();
+    const binding = (passkey.scope ?? "account") === "device"
+      ? { userId, endpointId, credentialId: passkey.credentialId, rpId: passkey.rpId }
+      : { userId, credentialId: passkey.credentialId, rpId: passkey.rpId };
+    await worker.unlockVaultWithPasskey(binding, prf, { ciphertext: passkey.ciphertext, nonce: passkey.nonce });
+    await grantPinRefresh(current, worker, generation);
     return true;
   } finally {
     if (prf.byteLength) new Uint8Array(prf).fill(0);
   }
 }
 
-export async function dropRevokedDevicePasskey(userId: string, endpointId: string, credentialId: string) {
+export async function dropRevokedDevicePasskeys(
+  userId: string,
+  endpointId: string,
+  revokedIds: string[]
+): Promise<DeviceUnlockCredential | undefined> {
+  if (!revokedIds.length) return getDeviceUnlock(userId, endpointId);
+  const revoked = new Set(revokedIds);
   return localDb.transaction("rw", localDb.deviceCredentials, async () => {
     const current = await getDeviceUnlock(userId, endpointId);
-    if (!current || devicePasskey(current)?.credentialId !== credentialId) return current;
+    if (!current) return undefined;
+    const existing = devicePasskeys(current);
+    const remaining = existing.filter((entry) => !revoked.has(entry.credentialId));
+    if (remaining.length === existing.length) return current;
     clearPinRefreshGrant();
+    const updatedAt = new Date().toISOString();
     if (isPinProtectedCredential(current)) {
-      const next = { ...current, passkey: undefined, updatedAt: new Date().toISOString() };
+      const next: PinProtectedDeviceUnlockCredential = {
+        ...current,
+        passkey: undefined,
+        passkeys: remaining,
+        updatedAt
+      };
       await localDb.deviceCredentials.put(next);
       return next;
     }
-    await localDb.deviceCredentials.delete(userId);
-    return undefined;
+    if (isDirectCredential(current)) {
+      const next: DirectDeviceUnlockCredential = { ...current, passkeys: remaining, updatedAt };
+      await localDb.deviceCredentials.put(next);
+      return next;
+    }
+    if (current.version === 4) {
+      if (remaining.length > 0) {
+        const next: PasskeyDeviceUnlockCredential = { ...current, passkey: undefined, passkeys: remaining, updatedAt };
+        await localDb.deviceCredentials.put(next);
+        return next;
+      }
+      await localDb.deviceCredentials.delete(userId);
+      return undefined;
+    }
+    return current;
   });
 }
 
-function isPinProtectedCredential(credential: DeviceUnlockCredential): credential is PinProtectedDeviceUnlockCredential {
-  return credential.version === 3 && credential.protection === "pin";
-}
-
-function isLegacyPinCredential(credential: DeviceUnlockCredential): credential is LegacyDeviceUnlockCredential & {
-  pinSalt: string;
-  pinVerifier: string;
-} {
-  return credential.version === 2 && Boolean(credential.pinSalt && credential.pinVerifier);
+export async function dropRevokedDevicePasskey(userId: string, endpointId: string, credentialId: string) {
+  return dropRevokedDevicePasskeys(userId, endpointId, [credentialId]);
 }
 
 function readPinRefreshGrant(userId: string, endpointId: string): PinRefreshGrant | null {
@@ -282,7 +541,7 @@ function readPinRefreshGrant(userId: string, endpointId: string): PinRefreshGran
 export async function grantPinRefresh(
   credential: DeviceUnlockCredential, cryptoClient: CryptoClient, generation?: string
 ): Promise<void> {
-  if (!hasDevicePin(credential)) {
+  if (!requiresDeviceUnlock(credential) || !("deviceKey" in credential) || !credential.deviceKey) {
     clearPinRefreshGrant();
     return;
   }
@@ -295,7 +554,7 @@ export async function grantPinRefresh(
       nonce: wrapped.nonce,
       lastActivityAt: Date.now(),
       generation,
-      pinSalt: credential.pinSalt
+      pinSalt: hasDevicePin(credential) ? credential.pinSalt : undefined
     };
     sessionStorage.setItem(PIN_REFRESH_GRANT_KEY, JSON.stringify(grant));
   } catch {
@@ -317,15 +576,17 @@ export async function restoreDeviceUnlock(
   generation?: string
 ): Promise<boolean> {
   const credential = await getDeviceUnlock(userId, endpointId);
-  if (!credential || credential.version === 4) return false;
-  if (isPinProtectedCredential(credential) || isLegacyPinCredential(credential)) {
+  if (!credential) return false;
+  if (requiresDeviceUnlock(credential)) {
+    if (!("deviceKey" in credential) || !credential.deviceKey) return false;
     const grant = allowPinRefresh ? readPinRefreshGrant(userId, endpointId) : null;
     const expired = Boolean(
       grant
       && credential.autoLockMinutes > 0
       && Date.now() - grant.lastActivityAt >= credential.autoLockMinutes * 60 * 1000
     );
-    if (!grant || expired || grant.generation !== generation || grant.pinSalt !== credential.pinSalt) {
+    const expectedPinSalt = hasDevicePin(credential) ? credential.pinSalt : undefined;
+    if (!grant || expired || grant.generation !== generation || grant.pinSalt !== expectedPinSalt) {
       clearPinRefreshGrant();
       return false;
     }
@@ -339,6 +600,7 @@ export async function restoreDeviceUnlock(
       return false;
     }
   }
+  if (credential.version === 4 || isPinProtectedCredential(credential)) return false;
   try {
     await cryptoClient.unlockVaultFromDevice(userId, credential.deviceKey, credential.ciphertext, credential.nonce);
     if (credential.version === 2) {
@@ -353,16 +615,14 @@ export async function restoreDeviceUnlock(
         version: 3,
         protection: "device",
         failedPinAttempts: 0,
-        autoLockMinutes: credential.autoLockMinutes,
+        autoLockMinutes: 0,
+        localLockUserOptOut: false,
         updatedAt: new Date().toISOString()
       };
       await localDb.deviceCredentials.put(migrated);
     }
     return true;
   } catch {
-    // A browser/Web Crypto operation may fail transiently. Preserve the
-    // credential so a master-password fallback can replace it safely; never
-    // turn a refresh error into irreversible local trust deletion.
     await cryptoClient.lock().catch(() => undefined);
     return false;
   }
@@ -372,15 +632,22 @@ export function isValidDevicePin(pin: string): boolean {
   return [...pin].length >= 4;
 }
 
-export async function setDevicePin(userId: string, endpointId: string, pin: string, cryptoClient: CryptoClient, generation?: string): Promise<void> {
+export async function setDevicePin(
+  userId: string,
+  endpointId: string,
+  pin: string,
+  cryptoClient: CryptoClient,
+  generation?: string
+): Promise<void> {
   if (!isValidDevicePin(pin)) throw new Error("PIN 至少需要 4 个字符");
   const credential = await getDeviceUnlock(userId, endpointId);
   if (!credential) throw new Error("当前设备没有可用的本机解锁凭据");
   const salt = toBase64(crypto.getRandomValues(new Uint8Array(16)));
-  const deviceKey = credential.version === 4
-    ? await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
-    : credential.deviceKey;
+  const deviceKey = "deviceKey" in credential && credential.deviceKey
+    ? credential.deviceKey
+    : await generateDeviceKey();
   const wrapped = await cryptoClient.wrapVaultForDeviceWithPin(userId, endpointId, deviceKey, pin, salt);
+  // Setting a new PIN on this device automatically enables local lock and clears opt-out.
   const protectedCredential: PinProtectedDeviceUnlockCredential = {
     userId,
     endpointId,
@@ -393,26 +660,50 @@ export async function setDevicePin(userId: string, endpointId: string, pin: stri
     pinSalt: salt,
     pinCiphertext: wrapped.ciphertext,
     pinNonce: wrapped.nonce,
-    passkey: devicePasskey(credential),
+    passkeys: devicePasskeys(credential),
     failedPinAttempts: 0,
     autoLockMinutes: credential.autoLockMinutes,
+    localLockUserOptOut: false,
     updatedAt: new Date().toISOString()
   };
   await replaceDeviceCredential(credential, protectedCredential);
   await grantPinRefresh(protectedCredential, cryptoClient, generation);
 }
 
-export async function removeDevicePin(userId: string, endpointId: string, cryptoClient: CryptoClient): Promise<void> {
+export async function removeDevicePin(
+  userId: string,
+  endpointId: string,
+  cryptoClient: CryptoClient,
+  generation?: string,
+  passkeysSupported = supportsPasskeys()
+): Promise<void> {
   const credential = await getDeviceUnlock(userId, endpointId);
-  if (!credential || credential.version === 4) return;
-  const passkey = devicePasskey(credential);
-  if (passkey) {
-    await replaceDeviceCredential(credential, {
-      userId, endpointId, mode: credential.mode, version: 4, protection: "passkey", passkey,
-      verifiedSession: credential.verifiedSession, failedPinAttempts: 0,
-      autoLockMinutes: credential.autoLockMinutes, updatedAt: new Date().toISOString()
-    });
-    clearPinRefreshGrant();
+  if (!credential) return;
+  const updatedAt = new Date().toISOString();
+  if (isDirectCredential(credential)) {
+    if (!credential.savedPin) return;
+    await replaceDeviceCredential(credential, { ...credential, savedPin: undefined, updatedAt });
+    return;
+  }
+  if (credential.version === 4) return;
+  const passkeys = devicePasskeys(credential);
+  if (passkeysSupported && passkeys.length > 0) {
+    const next: PasskeyDeviceUnlockCredential = {
+      userId,
+      endpointId,
+      mode: credential.mode,
+      deviceKey: credential.deviceKey,
+      version: 4,
+      protection: "passkey",
+      passkeys,
+      verifiedSession: credential.verifiedSession,
+      failedPinAttempts: 0,
+      autoLockMinutes: credential.autoLockMinutes,
+      localLockUserOptOut: false,
+      updatedAt
+    };
+    await replaceDeviceCredential(credential, next);
+    await grantPinRefresh(next, cryptoClient, generation);
     return;
   }
   const wrapped = await cryptoClient.wrapVaultForDevice(userId, credential.deviceKey);
@@ -426,9 +717,11 @@ export async function removeDevicePin(userId: string, endpointId: string, crypto
     protection: "device",
     ciphertext: wrapped.ciphertext,
     nonce: wrapped.nonce,
+    passkeys,
     failedPinAttempts: 0,
     autoLockMinutes: 0,
-    updatedAt: new Date().toISOString()
+    localLockUserOptOut: false,
+    updatedAt
   };
   await replaceDeviceCredential(credential, directCredential);
   clearPinRefreshGrant();
@@ -509,6 +802,7 @@ export async function unlockDeviceWithPin(
       pinNonce: wrapped.nonce,
       failedPinAttempts: 0,
       autoLockMinutes: credential.autoLockMinutes,
+      localLockUserOptOut: false,
       updatedAt: new Date().toISOString()
     };
     await replaceDeviceCredential(credential, migrated);

@@ -17,17 +17,23 @@ const cryptoClient = testCryptoClient();
 vi.mock("../api", () => ({ api: vi.fn() }));
 vi.mock("../crypto/client", () => ({
   createVaultEnvelopeBinding: vi.fn(() => ({ version: 2, context: "abcdefghijklmnopqrstuv" })),
-  cryptoClient: { prepareLogin: vi.fn(), discardPendingLogin: vi.fn(), rotateRecoveryKey: vi.fn(), rewrapPasswordEnvelope: vi.fn(), rewrapVaultEnvelopes: vi.fn(), encryptProfileAvatar: vi.fn(), decryptProfileAvatar: vi.fn(), rewrapPassword: vi.fn() }
+  cryptoClient: {
+    prepareLogin: vi.fn(),
+    discardPendingLogin: vi.fn(),
+    createRecoveryKey: vi.fn(),
+    rewrapPasswordEnvelope: vi.fn(),
+    encryptProfileAvatar: vi.fn(),
+    decryptProfileAvatar: vi.fn(),
+    rewrapPassword: vi.fn()
+  }
 }));
 vi.mock("../crypto/deviceUnlock", async (importOriginal) => ({
   ...await importOriginal<typeof import("../crypto/deviceUnlock")>(),
   getDeviceUnlock: vi.fn(),
-  hasDevicePin: (credential: { version?: number; protection?: string; pinVerifier?: string } | null) => Boolean(
-    credential && ((credential.version === 3 && credential.protection === "pin") || credential.pinVerifier)
-  ),
   removeDevicePin: vi.fn(),
   setAutoLockMinutes: vi.fn(),
-  setDevicePin: vi.fn()
+  setDevicePin: vi.fn(),
+  setLocalLockEnabled: vi.fn()
 }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -82,6 +88,15 @@ function mockApi() {
         active: true
       }]
     } as never;
+    if (path === "/api/account/totp") return { available: true, enabled: false, remainingCodes: 0, canRebind: false } as never;
+    if (path === "/api/account/passkeys") return { rpId: "localhost", passkeys: [] } as never;
+    if (path === "/api/account/recovery-key" && !init?.method) return { enabled: false, createdAt: null } as never;
+    if (path === "/api/account/reauth/password") return {
+      ticket: "t".repeat(43),
+      method: "password",
+      envelopeBinding: { version: 2, context: "abcdefghijklmnopqrstuv" }
+    } as never;
+    if (path === "/api/account/reauth/consume") return { ok: true } as never;
     if (path === "/api/admin/users") return { users: [], setups: [] } as never;
     return {} as never;
   });
@@ -209,17 +224,23 @@ describe("SettingsPanel", () => {
     expect(onNotify).toHaveBeenCalledWith("显示名称已更新", "info");
   });
 
-  it("changes the username only after rewrapping both vault envelopes", async () => {
+  it("changes the username via unified reauth without requiring a recovery key", async () => {
     const onUsername = vi.fn();
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify, vi.fn(), vi.fn(), onUsername);
     await act(async () => button(container, "账户与安全").click());
-    vi.mocked(api).mockImplementation(async (path) => {
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === "/api/account/totp") return { available: true, enabled: false, remainingCodes: 0, canRebind: false } as never;
+      if (path === "/api/account/passkeys") return { rpId: "localhost", passkeys: [] } as never;
+      if (path === "/api/account/recovery-key" && !init?.method) return { enabled: false, createdAt: null } as never;
       if (String(path).startsWith("/api/auth/parameters/")) return {
         kdfSalt: "salt",
         kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 64, version: 1 },
-        recoveryWrappedVaultKey: "recovery",
-        recoveryWrappedVaultNonce: "nonce",
+        envelopeBinding: { version: 1, context: "admin" }
+      } as never;
+      if (path === "/api/account/reauth/password") return {
+        ticket: "u".repeat(43),
+        method: "password",
         envelopeBinding: { version: 1, context: "admin" }
       } as never;
       if (path === "/api/account/username") return { user: { ...admin, username: "renamed-admin" } } as never;
@@ -227,12 +248,9 @@ describe("SettingsPanel", () => {
     });
     vi.mocked(cryptoClient.prepareLogin).mockResolvedValue({ authSecret: "auth-secret" });
     vi.mocked(cryptoClient.discardPendingLogin).mockResolvedValue({ discarded: true });
-    vi.mocked(cryptoClient.rewrapVaultEnvelopes).mockResolvedValue({
+    vi.mocked(cryptoClient.rewrapPasswordEnvelope).mockResolvedValue({
       wrappedVaultKey: "wrapped",
-      wrappedVaultNonce: "wrapped-nonce",
-      recoveryAuthSecret: "recovery-auth",
-      recoveryWrappedVaultKey: "recovery-wrapped",
-      recoveryWrappedVaultNonce: "recovery-nonce"
+      wrappedVaultNonce: "wrapped-nonce"
     });
     const setValue = (input: HTMLInputElement, value: string) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -246,71 +264,13 @@ describe("SettingsPanel", () => {
     await act(async () => profileForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const dialog = container.querySelector(".username-change-dialog")!;
     const dialogInputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
-    expect(dialogInputs).toHaveLength(2);
-    await act(async () => {
-      setValue(dialogInputs[0]!, "current-password");
-      setValue(dialogInputs[1]!, "current-recovery-key");
-    });
+    expect(dialogInputs).toHaveLength(1);
+    await act(async () => setValue(dialogInputs[0]!, "current-password"));
     await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(cryptoClient.rewrapVaultEnvelopes).toHaveBeenCalledWith(
-      { version: 2, context: "abcdefghijklmnopqrstuv" },
-      "current-recovery-key"
-    );
+    expect(cryptoClient.rewrapPasswordEnvelope).toHaveBeenCalledWith({ version: 2, context: "abcdefghijklmnopqrstuv" });
     expect(api).toHaveBeenCalledWith("/api/account/username", expect.objectContaining({ method: "PATCH" }));
     expect(onUsername).toHaveBeenCalledWith("renamed-admin");
     expect(onNotify).toHaveBeenCalledWith("用户名已更新。其他设备需使用新用户名重新登录。", "info");
-  });
-
-  it("resets a missing recovery key before committing the username change", async () => {
-    const onUsername = vi.fn();
-    const onNotify = vi.fn();
-    const container = await renderSettings(admin, onNotify, vi.fn(), vi.fn(), onUsername);
-    await act(async () => button(container, "账户与安全").click());
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (String(path).startsWith("/api/auth/parameters/")) return {
-        kdfSalt: "salt",
-        kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 64, version: 1 },
-        recoveryWrappedVaultKey: "recovery",
-        recoveryWrappedVaultNonce: "nonce",
-        envelopeBinding: { version: 1, context: "admin" }
-      } as never;
-      if (path === "/api/account/username") return { user: { ...admin, username: "renamed-admin" } } as never;
-      return {} as never;
-    });
-    vi.mocked(cryptoClient.prepareLogin).mockResolvedValue({ authSecret: "auth-secret" });
-    vi.mocked(cryptoClient.discardPendingLogin).mockResolvedValue({ discarded: true });
-    vi.mocked(cryptoClient.rotateRecoveryKey).mockResolvedValue({
-      recoveryAuthSecret: "replacement-recovery-auth",
-      recoveryWrappedVaultKey: "replacement-recovery-wrapped",
-      recoveryWrappedVaultNonce: "replacement-recovery-nonce",
-      recoveryCode: "replacement-recovery-code"
-    });
-    vi.mocked(cryptoClient.rewrapPasswordEnvelope).mockResolvedValue({ wrappedVaultKey: "wrapped", wrappedVaultNonce: "wrapped-nonce" });
-    const setValue = (input: HTMLInputElement, value: string) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    await act(async () => button(container, "编辑资料").click());
-    const profileForm = container.querySelectorAll(".profile-edit-dialog form")[1]!;
-    const profileInput = profileForm.querySelector("input")!;
-    await act(async () => setValue(profileInput, "renamed-admin"));
-    await act(async () => profileForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    const dialog = container.querySelector(".username-change-dialog")!;
-    await act(async () => setValue(dialog.querySelector("input[type='password']")!, "current-password"));
-    await act(async () => button(container, "重置恢复密钥并继续").click());
-    await act(async () => { await Promise.resolve(); });
-    expect(container.querySelector(".username-change-dialog textarea")?.textContent).toBe("replacement-recovery-code");
-    const confirm = container.querySelector(".username-change-dialog input[type='checkbox']") as HTMLInputElement;
-    await act(async () => confirm.click());
-    await act(async () => button(container, "完成用户名修改").click());
-    await act(async () => { await Promise.resolve(); });
-    const usernameCall = vi.mocked(api).mock.calls.find(([path]) => path === "/api/account/username")!;
-    expect(JSON.parse(String(usernameCall[1]?.body))).toMatchObject({
-      username: "renamed-admin",
-      replacementRecoveryAuthSecret: "replacement-recovery-auth"
-    });
-    expect(onUsername).toHaveBeenCalledWith("renamed-admin");
-    expect(onNotify).toHaveBeenCalledWith("用户名和恢复密钥已更新。其他设备需使用新用户名重新登录。", "info");
   });
 
   it("keeps deleted folders collapsed, reveals matching paths, and auto-saves retention", async () => {
@@ -350,7 +310,7 @@ describe("SettingsPanel", () => {
     expect(container.querySelector(".admin-tab")).toBeNull();
   });
 
-  it("groups PIN and automatic locking under device security while retaining their independent controls", async () => {
+  it("organizes sign-in security with peer credentials, nested TOTP, and unified local lock controls", async () => {
     const onNotify = vi.fn();
     const container = await renderSettings(admin, onNotify);
     const tabs = [...container.querySelectorAll(".settings-tabs button")];
@@ -360,33 +320,22 @@ describe("SettingsPanel", () => {
     expect(container.textContent).toContain("当前设备登录满 24 小时后，可让其他设备退出登录。");
     expect(container.textContent).toContain("已退出登录或已过期的设备记录将在 30 天后自动移除");
     const headings = [...container.querySelectorAll(".settings-group .settings-group-title")].map((entry) => entry.textContent?.trim());
-    expect(headings).toEqual(["登录与安全", "账户恢复", "本机解锁", "登录设备"]);
-    const deviceSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机解锁")!;
-    expect([...deviceSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["本机 PIN", "自动锁定时间"]);
-    const lockControl = deviceSection.querySelector<HTMLElement>("[role=combobox]")!;
-    expect(document.getElementById(lockControl.getAttribute("aria-describedby")!)?.textContent).toContain("设置本机 PIN 或通行密钥解锁后");
+    expect(headings).toEqual(["登录与安全", "本机锁定", "登录设备"]);
+    const securityCard = container.querySelectorAll(".settings-group")[0]!;
+    expect(securityCard.querySelector(".settings-subitem .settings-item-title")?.textContent).toBe("两步验证");
+    const localLockSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机锁定")!;
+    expect([...localLockSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["本机锁定", "闲置锁定", "PIN 解锁"]);
+    const lockSwitch = localLockSection.querySelector<HTMLElement>("[role='switch'][aria-label='本机锁定']")!;
+    expect(lockSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(lockSwitch.hasAttribute("data-disabled") || (lockSwitch as HTMLButtonElement).disabled).toBe(true);
     expect(button(container, "设置 PIN")).toBeTruthy();
     expect(container.querySelector("input[placeholder='至少 4 个字符']")).toBeNull();
     await act(async () => button(container, "设置 PIN").click());
     const dialog = container.querySelector(".pin-change-dialog")!;
     const pinInput = dialog.querySelector("input[placeholder='至少 4 个字符']") as HTMLInputElement;
     expect(pinInput.minLength).toBe(4);
-    expect(pinInput.pattern).toBe("");
-    expect(pinInput.inputMode).toBe("");
-    expect(pinInput.getAttribute("enterkeyhint")).toBe("done");
-    const pinSubmit = [...dialog.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "设置 PIN")!;
-    const requestSubmit = vi.spyOn(pinInput.form!, "requestSubmit").mockImplementation(() => undefined);
-    await act(async () => pinInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(requestSubmit).toHaveBeenCalledWith(pinSubmit);
     await act(async () => (dialog.querySelector("button[aria-label='关闭']") as HTMLButtonElement).click());
     expect(container.querySelector(".pin-change-dialog")).toBeNull();
-    await chooseSelect(lockControl, "5 分钟");
-    expect(vi.mocked(setAutoLockMinutes)).not.toHaveBeenCalled();
-    expect(onNotify).toHaveBeenCalledWith("请先设置本机 PIN 或通行密钥解锁，再开启自动锁定。", "warning");
-    expect(container.querySelector(".notice")).toBeNull();
-    expect(container.textContent).not.toContain("本机 PIN 与自动锁定");
-    expect(container.textContent).not.toContain("保存自动锁定设置");
-    expect(container.textContent).toContain("设置本机 PIN 后，打开此设备上已记住的账户时需解锁。");
   });
 
   it("opens application connections on their own tab", async () => {
@@ -399,19 +348,27 @@ describe("SettingsPanel", () => {
     expect(container.querySelector(".profile-summary")).toBeNull();
   });
 
-  it("opens action-specific dialogs to set, change, and remove the device PIN", async () => {
+  it("opens action-specific dialogs to set, manage, and remove the device PIN", async () => {
     const setValue = (input: HTMLInputElement, value: string) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    vi.mocked(api).mockImplementation(async (path) => {
+    const mockPinApi = () => vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === "/api/account/totp") return { available: true, enabled: false, remainingCodes: 0, canRebind: false } as never;
+      if (path === "/api/account/passkeys") return { rpId: "localhost", passkeys: [] } as never;
+      if (path === "/api/account/recovery-key" && !init?.method) return { enabled: false, createdAt: null } as never;
       if (String(path).startsWith("/api/auth/parameters/")) return {
         kdfSalt: "salt",
         kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 64, version: 1 },
-        recoveryWrappedVaultKey: "recovery",
-        recoveryWrappedVaultNonce: "nonce",
         envelopeBinding: { version: 2, context: "abcdefghijklmnopqrstuv" }
       } as never;
+      if (path === "/api/account/reauth/password") return {
+        ticket: "p".repeat(43),
+        method: "password",
+        envelopeBinding: { version: 2, context: "abcdefghijklmnopqrstuv" }
+      } as never;
+      if (path === "/api/account/reauth/consume") return { ok: true } as never;
+      if (path === "/api/account/endpoints") return { canRevokeOthers: true, revokeEligibleAt: deletedAt, inactiveRetentionDays: 30, endpoints: [] } as never;
       return {} as never;
     });
     vi.mocked(cryptoClient.prepareLogin).mockResolvedValue({ authSecret: "auth-secret" });
@@ -419,45 +376,52 @@ describe("SettingsPanel", () => {
     vi.mocked(getDeviceUnlock).mockResolvedValue(undefined);
 
     const unconfigured = await renderSettings();
+    mockPinApi();
     await act(async () => button(unconfigured, "账户与安全").click());
     await act(async () => button(unconfigured, "设置 PIN").click());
     let dialog = unconfigured.querySelector(".pin-change-dialog")!;
     let inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(2);
-    await act(async () => { setValue(inputs[0]!, "master-password"); setValue(inputs[1]!, "new-pin"); });
+    await act(async () => { setValue(inputs[0]!, "new-pin"); setValue(inputs[1]!, "master-password"); });
     await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(setDevicePin).toHaveBeenCalledWith("admin-id", "endpoint", "new-pin", cryptoClient, undefined);
     expect(unconfigured.querySelector(".pin-change-dialog")).toBeNull();
 
     const configured = await renderSettings(admin, vi.fn(), vi.fn(), vi.fn(), vi.fn(), { version: 3, protection: "pin", autoLockMinutes: 5 } as never);
+    mockPinApi();
     await act(async () => button(configured, "账户与安全").click());
     expect(configured.querySelector("input[placeholder='至少 4 个字符']")).toBeNull();
-    await act(async () => button(configured, "更改 PIN").click());
+    await act(async () => button(configured, "管理 PIN").click());
     dialog = configured.querySelector(".pin-change-dialog")!;
-    expect(dialog.querySelectorAll("input")).toHaveLength(2);
-    await act(async () => (dialog.querySelector("button[aria-label='关闭']") as HTMLButtonElement).click());
-    await act(async () => button(configured, "移除 PIN").click());
+    await act(async () => button(dialog as HTMLElement, "移除 PIN").click());
     dialog = configured.querySelector(".pin-change-dialog")!;
     inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(1);
     await act(async () => setValue(inputs[0]!, "master-password"));
     await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(removeDevicePin).toHaveBeenCalledWith("admin-id", "endpoint", cryptoClient);
+    expect(removeDevicePin).toHaveBeenCalledWith("admin-id", "endpoint", cryptoClient, undefined);
   });
 
-  it("opens separate dialogs for master-password changes and recovery-key resets", async () => {
+  it("opens separate dialogs for master-password changes and opt-in recovery-key creation", async () => {
     const setValue = (input: HTMLInputElement, value: string) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     };
     const onClose = vi.fn();
     const container = await renderSettings(admin, vi.fn(), vi.fn(), vi.fn(), vi.fn(), null, vi.fn(), null, onClose);
-    vi.mocked(api).mockImplementation(async (path) => {
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === "/api/account/totp") return { available: true, enabled: false, remainingCodes: 0, canRebind: false } as never;
+      if (path === "/api/account/passkeys") return { rpId: "localhost", passkeys: [] } as never;
+      if (path === "/api/account/recovery-key" && !init?.method) return { enabled: false, createdAt: null } as never;
+      if (path === "/api/account/recovery-key" && init?.method === "POST") return { enabled: true, createdAt: deletedAt } as never;
       if (String(path).startsWith("/api/auth/parameters/")) return {
         kdfSalt: "salt",
         kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 64, version: 1 },
-        recoveryWrappedVaultKey: "recovery",
-        recoveryWrappedVaultNonce: "nonce",
+        envelopeBinding: { version: 2, context: "abcdefghijklmnopqrstuv" }
+      } as never;
+      if (path === "/api/account/reauth/password") return {
+        ticket: "r".repeat(43),
+        method: "password",
         envelopeBinding: { version: 2, context: "abcdefghijklmnopqrstuv" }
       } as never;
       if (path === "/api/account/endpoints") return { canRevokeOthers: true, revokeEligibleAt: deletedAt, inactiveRetentionDays: 30, endpoints: [] } as never;
@@ -472,10 +436,10 @@ describe("SettingsPanel", () => {
       wrappedVaultKey: "new-wrapped",
       wrappedVaultNonce: "new-nonce"
     });
-    vi.mocked(cryptoClient.rotateRecoveryKey).mockResolvedValue({
+    vi.mocked(cryptoClient.createRecoveryKey).mockResolvedValue({
       recoveryAuthSecret: "new-recovery-auth",
-      recoveryWrappedVaultKey: "new-recovery-wrapped",
-      recoveryWrappedVaultNonce: "new-recovery-nonce",
+      wrappedVaultKey: "new-recovery-wrapped",
+      wrappedVaultNonce: "new-recovery-nonce",
       recoveryCode: "new-recovery-code"
     });
 
@@ -496,20 +460,19 @@ describe("SettingsPanel", () => {
     expect(api).toHaveBeenCalledWith("/api/auth/password", expect.objectContaining({ method: "POST" }));
     expect(container.querySelector(".account-credential-dialog")).toBeNull();
 
-    await act(async () => button(container, "重置恢复密钥").click());
+    await act(async () => button(container, "添加恢复密钥").click());
     dialog = container.querySelector(".account-credential-dialog")!;
     inputs = [...dialog.querySelectorAll("input")] as HTMLInputElement[];
     expect(inputs).toHaveLength(1);
     await act(async () => setValue(inputs[0]!, "current-password"));
     await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await Promise.resolve(); });
-    expect(api).toHaveBeenCalledWith("/api/account/recovery-key", expect.objectContaining({ method: "POST" }));
+    // Recovery key must NOT be committed to the server until user confirms saving it!
+    expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/api/account/recovery-key" && init?.method === "POST")).toBe(false);
     expect(dialog.querySelector("textarea")?.textContent).toBe("new-recovery-code");
-    expect(dialog.querySelector("button[aria-label='关闭']")).toBeNull();
-    expect((button(container, "我已保存") as HTMLButtonElement).disabled).toBe(true);
-    await act(async () => (container.querySelector(".settings-backdrop") as HTMLDivElement).click());
-    expect(onClose).not.toHaveBeenCalled();
+    expect((button(container, "确认保存并启用") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => (dialog.querySelector(".recovery-confirm input") as HTMLInputElement).click());
-    await act(async () => button(container, "我已保存").click());
+    await act(async () => button(container, "确认保存并启用").click());
+    expect(api).toHaveBeenCalledWith("/api/account/recovery-key", expect.objectContaining({ method: "POST" }));
     expect(container.querySelector(".account-credential-dialog")).toBeNull();
   });
 

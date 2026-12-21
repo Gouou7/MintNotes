@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, apiFailureDiagnostic } from "../api";
 import type { CryptoClient, RegistrationCrypto } from "../crypto/client";
-import { authenticatePasskey, type PasskeyEnvelope } from "../crypto/passkey";
+import { authenticatePasskey, createPasskey, supportsPasskeys, type PasskeyEnvelope } from "../crypto/passkey";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { AuthParameters, BrowserSession } from "../types";
 import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
@@ -22,12 +22,22 @@ export type AuthConfigState =
   | { status: "error" };
 
 type PasswordSession = BrowserSession & { wrappedVaultKey: string; wrappedVaultNonce: string };
+type RegisteredSession = BrowserSession & { onboardingTicket?: string };
 type TotpChallenge = { status: "totp_required"; ticket: string; expiresIn: number };
 type PendingTotp = {
-  ticket: string; generation: string | null; worker: CryptoClient; authSecret: string;
-  binding: AuthParameters["envelopeBinding"]; timer: ReturnType<typeof setTimeout>;
+  ticket: string;
+  generation: string | null;
+  worker: CryptoClient;
+  authSecret: string;
+  binding: AuthParameters["envelopeBinding"];
+  timer: ReturnType<typeof setTimeout>;
 };
-type RegistrationTotp = "offer" | TotpSetup | { backupCodes: string[] };
+
+export type RegistrationOnboarding =
+  | { step: "totp-offer"; session: BrowserSession; onboardingTicket?: string }
+  | { step: "totp-setup"; session: BrowserSession; onboardingTicket?: string; setup: TotpSetup }
+  | { step: "totp-backup"; session: BrowserSession; onboardingTicket?: string; backupCodes: string[] }
+  | { step: "passkey-offer"; session: BrowserSession; onboardingTicket?: string };
 
 interface UseAuthFlowOptions {
   onUnlocked: (session: BrowserSession, worker: CryptoClient, authSecret?: string, source?: "passkey") => Promise<void>;
@@ -49,8 +59,7 @@ export function useAuthFlow({
   const [diagnostic, setDiagnostic] = useState<DiagnosticEvent>();
   const [configDiagnostic, setConfigDiagnostic] = useState<DiagnosticEvent>();
   const [notice, setNotice] = useState(false);
-  const [newRecovery, setNewRecovery] = useState<{ code: string; session: BrowserSession; authSecret: string } | null>(null);
-  const [registrationTotp, setRegistrationTotp] = useState<RegistrationTotp | null>(null);
+  const [onboarding, setOnboarding] = useState<RegistrationOnboarding | null>(null);
   const [totpPending, setTotpPending] = useState(false);
   const pendingTotp = useRef<PendingTotp | null>(null);
   const mounted = useRef(false);
@@ -114,6 +123,61 @@ export function useAuthFlow({
       setBusy(false);
     }
   }, [getWorker, runAuthentication, t]);
+
+  const canOfferPasskeyOnboarding = useCallback(() => (
+    authConfig.status === "ready" && Boolean(authConfig.value.passkeys) && supportsPasskeys()
+  ), [authConfig]);
+
+  const finishRegistration = useCallback(async (target?: { session: BrowserSession; onboardingTicket?: string }) => {
+    const active = target ?? onboarding;
+    if (!active || busy) return;
+    setBusy(true);
+    setError("");
+    setDiagnostic(undefined);
+    try {
+      if (active.onboardingTicket) {
+        void api("/api/account/reauth/onboarding/finish", {
+          method: "POST",
+          headers: { "X-WebMD-Session": active.session.sessionId },
+          body: JSON.stringify({ ticket: active.onboardingTicket })
+        }).catch(() => undefined);
+      }
+      await runAuthentication(() => open(active.session));
+      setOnboarding(null);
+    } catch (reason) {
+      setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
+      setError(translateError(reason, t, "auth.operationFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, onboarding, open, runAuthentication, t]);
+
+  const beginPostRegistration = useCallback(async (result: RegisteredSession) => {
+    const config = authConfig.status === "ready" ? authConfig.value : null;
+    if (config?.totp && result.onboardingTicket) {
+      setOnboarding({ step: "totp-offer", session: result, onboardingTicket: result.onboardingTicket });
+      return;
+    }
+    if (config?.passkeys && supportsPasskeys() && result.onboardingTicket) {
+      setOnboarding({ step: "passkey-offer", session: result, onboardingTicket: result.onboardingTicket });
+      return;
+    }
+    await open(result);
+  }, [authConfig, open]);
+
+  const advanceAfterTotpOnboarding = useCallback(async () => {
+    if (!onboarding) return;
+    if (canOfferPasskeyOnboarding() && onboarding.onboardingTicket) {
+      setError("");
+      setOnboarding({
+        step: "passkey-offer",
+        session: onboarding.session,
+        onboardingTicket: onboarding.onboardingTicket
+      });
+      return;
+    }
+    await finishRegistration(onboarding);
+  }, [canOfferPasskeyOnboarding, finishRegistration, onboarding]);
 
   const login = useCallback((username: string, password: string, rememberDevice: boolean) => runAction(async () => {
     const parameters = await api<AuthParameters>(`/api/auth/parameters/${encodeURIComponent(username.trim().toLowerCase())}`);
@@ -216,109 +280,105 @@ export function useAuthFlow({
     if (password !== confirmPassword) throw new UserFacingError("auth.passwordMismatch");
     const normalizedUsername = username.trim().toLowerCase();
     const encrypted: RegistrationCrypto = await getWorker().createRegistration(normalizedUsername, password);
-    const result = await api<BrowserSession>("/api/auth/register", {
+    const result = await api<RegisteredSession>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({
         username: normalizedUsername,
         displayName,
-        ...encrypted,
+        authSecret: encrypted.authSecret,
+        kdfSalt: encrypted.kdfSalt,
+        kdfParams: encrypted.kdfParams,
+        wrappedVaultKey: encrypted.wrappedVaultKey,
+        wrappedVaultNonce: encrypted.wrappedVaultNonce,
         envelopeVersion: encrypted.envelopeBinding.version,
-        envelopeContext: encrypted.envelopeBinding.context,
-        recoveryCode: undefined
+        envelopeContext: encrypted.envelopeBinding.context
       })
     });
-    setNewRecovery({ code: encrypted.recoveryCode, session: result, authSecret: encrypted.authSecret });
-  }), [getWorker, runAction]);
+    await beginPostRegistration(result);
+  }), [beginPostRegistration, getWorker, runAction]);
 
   const activate = useCallback((username: string, activationCode: string, password: string, confirmPassword: string) => runAction(async () => {
     if (password.length < 10) throw new UserFacingError("auth.passwordMin");
     if (password !== confirmPassword) throw new UserFacingError("auth.passwordMismatch");
     const normalizedUsername = username.trim().toLowerCase();
     const encrypted = await getWorker().createRegistration(normalizedUsername, password);
-    const result = await api<BrowserSession>("/api/auth/activate", {
+    const result = await api<RegisteredSession>("/api/auth/activate", {
       method: "POST",
       body: JSON.stringify({
         username: normalizedUsername,
         displayName: "activation",
         activationCode,
-        ...encrypted,
+        authSecret: encrypted.authSecret,
+        kdfSalt: encrypted.kdfSalt,
+        kdfParams: encrypted.kdfParams,
+        wrappedVaultKey: encrypted.wrappedVaultKey,
+        wrappedVaultNonce: encrypted.wrappedVaultNonce,
         envelopeVersion: encrypted.envelopeBinding.version,
-        envelopeContext: encrypted.envelopeBinding.context,
-        recoveryCode: undefined
+        envelopeContext: encrypted.envelopeBinding.context
       })
     });
-    setNewRecovery({ code: encrypted.recoveryCode, session: result, authSecret: encrypted.authSecret });
-  }), [getWorker, runAction]);
+    await beginPostRegistration(result);
+  }), [beginPostRegistration, getWorker, runAction]);
 
-  const recover = useCallback((username: string, recoveryCode: string, password: string, confirmPassword: string) => runAction(async () => {
-    if (password.length < 10) throw new UserFacingError("auth.newPasswordMin");
-    if (password !== confirmPassword) throw new UserFacingError("auth.newPasswordMismatch");
-    const normalizedUsername = username.trim().toLowerCase();
-    const parameters = await api<AuthParameters>(`/api/auth/parameters/${encodeURIComponent(normalizedUsername)}`);
-    const recovery = await getWorker().unlockRecovery(
-      parameters.envelopeBinding,
-      recoveryCode,
-      parameters.recoveryWrappedVaultKey,
-      parameters.recoveryWrappedVaultNonce
-    );
-    const next = await getWorker().rewrapPassword(parameters.envelopeBinding, password);
-    await api("/api/auth/recover", {
-      method: "POST",
-      body: JSON.stringify({
-        username: normalizedUsername,
-        recoveryAuthSecret: recovery.recoveryAuthSecret,
-        newAuthSecret: next.authSecret,
-        newKdfSalt: next.kdfSalt,
-        newKdfParams: next.kdfParams,
-        newWrappedVaultKey: next.wrappedVaultKey,
-        newWrappedVaultNonce: next.wrappedVaultNonce
-      })
-    });
-    await getWorker().lock();
-    setError(t("auth.passwordReset"));
-    setNotice(true);
-  }), [getWorker, runAction, t]);
-
-  const finishRegistration = useCallback(async () => {
-    if (!newRecovery || busy) return;
-    setBusy(true);
-    setError("");
-    setDiagnostic(undefined);
-    try { await runAuthentication(() => open(newRecovery.session)); }
-    catch (reason) {
-      setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
-      setError(translateError(reason, t, "auth.operationFailed"));
-    }
-    finally { setBusy(false); }
-  }, [busy, newRecovery, open, runAuthentication, t]);
-
-  const confirmRecovery = useCallback(async () => {
-    if (authConfig.status === "ready" && authConfig.value.totp) {
-      setRegistrationTotp("offer");
-      return;
-    }
-    await finishRegistration();
-  }, [authConfig, finishRegistration]);
-
-  const startRegistrationTotp = useCallback(() => runAction(async () => {
-    if (!newRecovery) return;
+  const startOnboardingTotp = useCallback(() => runAction(async () => {
+    if (!onboarding || !onboarding.onboardingTicket) return;
     const setup = await api<TotpSetup>("/api/account/totp/setup", {
       method: "POST",
-      headers: { "X-WebMD-Session": newRecovery.session.sessionId },
-      body: JSON.stringify({ authSecret: newRecovery.authSecret })
+      headers: { "X-WebMD-Session": onboarding.session.sessionId },
+      body: JSON.stringify({ onboardingTicket: onboarding.onboardingTicket })
     });
-    setRegistrationTotp(setup);
-  }, false, true), [newRecovery, runAction]);
+    setOnboarding({
+      step: "totp-setup",
+      session: onboarding.session,
+      onboardingTicket: onboarding.onboardingTicket,
+      setup
+    });
+  }, false, true), [onboarding, runAction]);
 
-  const confirmRegistrationTotp = useCallback((ticket: string, code: string) => runAction(async () => {
-    if (!newRecovery) return;
+  const confirmOnboardingTotp = useCallback((ticket: string, code: string) => runAction(async () => {
+    if (!onboarding) return;
     const result = await api<{ backupCodes: string[] }>("/api/account/totp/confirm", {
       method: "POST",
-      headers: { "X-WebMD-Session": newRecovery.session.sessionId },
+      headers: { "X-WebMD-Session": onboarding.session.sessionId },
       body: JSON.stringify({ ticket, code })
     });
-    setRegistrationTotp(result);
-  }, false, true), [newRecovery, runAction]);
+    setOnboarding({
+      step: "totp-backup",
+      session: onboarding.session,
+      onboardingTicket: onboarding.onboardingTicket,
+      backupCodes: result.backupCodes
+    });
+  }, false, true), [onboarding, runAction]);
+
+  const addOnboardingPasskey = useCallback((name: string) => runAction(async () => {
+    if (!onboarding || !onboarding.onboardingTicket) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+      "/api/account/passkeys/options",
+      {
+        method: "POST",
+        headers: { "X-WebMD-Session": onboarding.session.sessionId },
+        body: JSON.stringify({ name: trimmed, onboardingTicket: onboarding.onboardingTicket })
+      }
+    );
+    const { credential, prf, rpId } = await createPasskey(options);
+    try {
+      const envelope = await getWorker().wrapVaultForPasskey(
+        { userId: onboarding.session.user.id, credentialId: credential.id, rpId },
+        prf
+      );
+      await api("/api/account/passkeys", {
+        method: "POST",
+        headers: { "X-WebMD-Session": onboarding.session.sessionId },
+        body: JSON.stringify({ flow, credential, envelope })
+      });
+    } finally {
+      if (prf.byteLength) new Uint8Array(prf).fill(0);
+    }
+    await runAuthentication(() => open(onboarding.session));
+    setOnboarding(null);
+  }, false, true), [getWorker, onboarding, open, runAction, runAuthentication]);
 
   return {
     authConfig,
@@ -329,8 +389,6 @@ export function useAuthFlow({
     setError,
     notice,
     setNotice,
-    newRecovery,
-    setNewRecovery,
     loadAuthConfig,
     login,
     totpPending,
@@ -339,11 +397,11 @@ export function useAuthFlow({
     loginWithPasskey,
     register,
     activate,
-    recover,
-    confirmRecovery,
-    registrationTotp,
-    startRegistrationTotp,
-    confirmRegistrationTotp,
+    onboarding,
+    startOnboardingTotp,
+    confirmOnboardingTotp,
+    advanceAfterTotpOnboarding,
+    addOnboardingPasskey,
     finishRegistration
   };
 }

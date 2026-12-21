@@ -379,53 +379,56 @@ describe("createApp", () => {
       payload: { username: "alpha", authSecret: alpha.authSecret, rememberDevice: true }
     });
     const otherDeviceCookie = cookieHeader(otherDeviceLogin.headers["set-cookie"]);
+    const issueUsernameTicket = async (cookie: string, authSecret = alpha.authSecret) => {
+      const response = await browserInject(app, {
+        method: "POST",
+        url: "/api/account/reauth/password",
+        headers: { cookie, origin: config.appOrigin },
+        payload: { purpose: "username.change", authSecret }
+      });
+      return response;
+    };
     const changePayload = {
       username: "renamed-alpha",
-      currentAuthSecret: alpha.authSecret,
-      currentRecoveryAuthSecret: alpha.recoveryAuthSecret,
       envelopeVersion: 2,
       envelopeContext: "abcdefghijklmnopqrstuv",
       wrappedVaultKey: "x".repeat(32),
-      wrappedVaultNonce: "y".repeat(24),
-      recoveryWrappedVaultKey: "z".repeat(32),
-      recoveryWrappedVaultNonce: "r".repeat(24)
+      wrappedVaultNonce: "y".repeat(24)
     };
 
+    const conflictTicket = (await issueUsernameTicket(alphaCookie)).json<{ ticket: string }>().ticket;
     expect((await browserInject(app, {
       method: "PATCH",
       url: "/api/account/username",
       headers: { cookie: alphaCookie, origin: config.appOrigin },
-      payload: { ...changePayload, username: "bravo" }
+      payload: { ...changePayload, username: "bravo", ticket: conflictTicket }
     })).statusCode).toBe(409);
-    expect((await browserInject(app, {
-      method: "PATCH",
-      url: "/api/account/username",
-      headers: { cookie: alphaCookie, origin: config.appOrigin },
-      payload: { ...changePayload, currentRecoveryAuthSecret: "incorrect-recovery-secret-value" }
-    })).statusCode).toBe(401);
+    expect((await issueUsernameTicket(alphaCookie, "incorrect-password-secret-value")).statusCode).toBe(401);
 
+    const changeTicket = (await issueUsernameTicket(alphaCookie)).json<{ ticket: string }>().ticket;
     const changed = await browserInject(app, {
       method: "PATCH",
       url: "/api/account/username",
       headers: { cookie: alphaCookie, origin: config.appOrigin },
-      payload: changePayload
+      payload: { ...changePayload, ticket: changeTicket }
     });
     expect(changed.statusCode).toBe(200);
     expect(changed.json().user.username).toBe("renamed-alpha");
     expect((await browserInject(app, { method: "GET", url: "/api/auth/me", headers: { cookie: otherDeviceCookie } })).statusCode).toBe(401);
+    const badContextTicket = (await issueUsernameTicket(alphaCookie)).json<{ ticket: string }>().ticket;
     expect((await browserInject(app, {
       method: "PATCH",
       url: "/api/account/username",
       headers: { cookie: alphaCookie, origin: config.appOrigin },
-      payload: { ...changePayload, username: "another-alpha", envelopeContext: "different_context_12345" }
+      payload: { ...changePayload, username: "another-alpha", envelopeContext: "different_context_12345", ticket: badContextTicket }
     })).statusCode).toBe(400);
     expect((await browserInject(app, { method: "GET", url: "/api/auth/parameters/alpha" })).statusCode).toBe(404);
     const parameters = await browserInject(app, { method: "GET", url: "/api/auth/parameters/renamed-alpha" });
     expect(parameters.statusCode).toBe(200);
     expect(parameters.json()).toMatchObject({
-      envelopeBinding: { version: 2, context: changePayload.envelopeContext },
-      recoveryWrappedVaultKey: changePayload.recoveryWrappedVaultKey
+      envelopeBinding: { version: 2, context: changePayload.envelopeContext }
     });
+    expect(parameters.json()).not.toHaveProperty("recoveryWrappedVaultKey");
     expect((await browserInject(app, {
       method: "POST",
       url: "/api/auth/login",
@@ -448,7 +451,7 @@ describe("createApp", () => {
     db.close();
   });
 
-  it("can replace a missing recovery key atomically with the username change", async () => {
+  it("keeps an enabled recovery key valid across a username change", async () => {
     const directory = mkdtempSync(join(tmpdir(), "mint-notes-username-recovery-test-"));
     temporaryDirectories.push(directory);
     const db = openDatabase(directory);
@@ -467,40 +470,69 @@ describe("createApp", () => {
       payload: account
     });
     const cookie = cookieHeader(registration.headers["set-cookie"]);
-    const replacementRecoveryAuthSecret = "delta-replacement-recovery-secret-0001";
+    const recoverySecret = "delta-long-lived-recovery-secret-0001";
+    const setRecoveryTicket = (await browserInject(app, {
+      method: "POST",
+      url: "/api/account/reauth/password",
+      headers: { cookie, origin: config.appOrigin },
+      payload: { purpose: "recovery-key.set", authSecret: account.authSecret }
+    })).json<{ ticket: string }>().ticket;
+    expect((await browserInject(app, {
+      method: "POST",
+      url: "/api/account/recovery-key",
+      headers: { cookie, origin: config.appOrigin },
+      payload: {
+        ticket: setRecoveryTicket,
+        recoveryAuthSecret: recoverySecret,
+        wrappedVaultKey: "l".repeat(32),
+        wrappedVaultNonce: "m".repeat(24)
+      }
+    })).statusCode).toBe(200);
+
+    const renameTicket = (await browserInject(app, {
+      method: "POST",
+      url: "/api/account/reauth/password",
+      headers: { cookie, origin: config.appOrigin },
+      payload: { purpose: "username.change", authSecret: account.authSecret }
+    })).json<{ ticket: string }>().ticket;
     const changed = await browserInject(app, {
       method: "PATCH",
       url: "/api/account/username",
       headers: { cookie, origin: config.appOrigin },
       payload: {
         username: "renamed-delta",
-        currentAuthSecret: account.authSecret,
-        replacementRecoveryAuthSecret,
+        ticket: renameTicket,
         envelopeVersion: 2,
         envelopeContext: "replacement_context_1234",
         wrappedVaultKey: "j".repeat(32),
-        wrappedVaultNonce: "k".repeat(24),
-        recoveryWrappedVaultKey: "l".repeat(32),
-        recoveryWrappedVaultNonce: "m".repeat(24)
+        wrappedVaultNonce: "k".repeat(24)
       }
     });
     expect(changed.statusCode).toBe(200);
-    const recover = (recoveryAuthSecret: string) => browserInject(app, {
+
+    const verified = await browserInject(app, {
       method: "POST",
-      url: "/api/auth/recover",
+      url: "/api/auth/recovery/verify",
       headers: { origin: config.appOrigin },
+      payload: { username: "renamed-delta", recoveryAuthSecret: recoverySecret }
+    });
+    expect(verified.statusCode).toBe(200);
+    const recoveryCookie = cookieHeader(verified.headers["set-cookie"]);
+    const recovered = await browserInject(app, {
+      method: "POST",
+      url: "/api/auth/recovery/complete",
+      headers: { cookie: recoveryCookie, origin: config.appOrigin },
       payload: {
-        username: "renamed-delta",
-        recoveryAuthSecret,
+        ticket: verified.json<{ ticket: string }>().ticket,
         newAuthSecret: "delta-new-authentication-secret-0001",
         newKdfSalt: "s".repeat(24),
         newKdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 67_108_864, version: 1 },
         newWrappedVaultKey: "n".repeat(32),
-        newWrappedVaultNonce: "o".repeat(24)
+        newWrappedVaultNonce: "o".repeat(24),
+        totpMode: "disable"
       }
     });
-    expect((await recover(account.recoveryAuthSecret)).statusCode).toBe(401);
-    expect((await recover(replacementRecoveryAuthSecret)).statusCode).toBe(200);
+    expect(recovered.statusCode).toBe(200);
 
     await app.close();
     db.close();

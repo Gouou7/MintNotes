@@ -20,11 +20,14 @@ export interface RegistrationCrypto {
   kdfParams: KdfParams;
   wrappedVaultKey: string;
   wrappedVaultNonce: string;
-  recoveryAuthSecret: string;
-  recoveryWrappedVaultKey: string;
-  recoveryWrappedVaultNonce: string;
-  recoveryCode: string;
   envelopeBinding: VaultEnvelopeBinding;
+}
+
+export interface AccountRecoveryCrypto {
+  recoveryAuthSecret: string;
+  wrappedVaultKey: string;
+  wrappedVaultNonce: string;
+  recoveryCode: string;
 }
 
 export interface EncryptedProfileAvatar {
@@ -51,17 +54,11 @@ export interface CryptoClient {
   unlockVault(binding: VaultEnvelopeBinding, wrappedVaultKey: string, wrappedVaultNonce: string): Promise<unknown>;
   wrapVaultForPasskey(binding: PasskeyBinding, prf: ArrayBuffer): Promise<PasskeyEnvelope>;
   unlockVaultWithPasskey(binding: PasskeyBinding, prf: ArrayBuffer, envelope: PasskeyEnvelope): Promise<unknown>;
-  unlockRecovery(binding: VaultEnvelopeBinding, recoveryCode: string, wrappedVaultKey: string, wrappedVaultNonce: string): Promise<{ recoveryAuthSecret: string }>;
-  rewrapPassword(binding: VaultEnvelopeBinding, password: string): Promise<Omit<RegistrationCrypto, "recoveryAuthSecret" | "recoveryWrappedVaultKey" | "recoveryWrappedVaultNonce" | "recoveryCode" | "envelopeBinding">>;
-  rotateRecoveryKey(binding: VaultEnvelopeBinding): Promise<Pick<RegistrationCrypto, "recoveryAuthSecret" | "recoveryWrappedVaultKey" | "recoveryWrappedVaultNonce" | "recoveryCode">>;
+  deriveRecoveryAuthSecret(recoveryCode: string): Promise<{ recoveryAuthSecret: string }>;
+  unlockAccountRecovery(userId: string, recoveryCode: string, wrappedVaultKey: string, wrappedVaultNonce: string): Promise<unknown>;
+  rewrapPassword(binding: VaultEnvelopeBinding, password: string): Promise<Omit<RegistrationCrypto, "envelopeBinding">>;
+  createRecoveryKey(userId: string): Promise<AccountRecoveryCrypto>;
   rewrapPasswordEnvelope(binding: VaultEnvelopeBinding): Promise<{ wrappedVaultKey: string; wrappedVaultNonce: string }>;
-  rewrapVaultEnvelopes(binding: VaultEnvelopeBinding, recoveryCode: string): Promise<{
-    wrappedVaultKey: string;
-    wrappedVaultNonce: string;
-    recoveryAuthSecret: string;
-    recoveryWrappedVaultKey: string;
-    recoveryWrappedVaultNonce: string;
-  }>;
   encryptProfileAvatar(userId: string, mime: string, data: ArrayBuffer): Promise<EncryptedProfileAvatar>;
   decryptProfileAvatar(userId: string, avatar: EncryptedProfileAvatar): Promise<{ mime: string; data: ArrayBuffer }>;
   wrapVaultForDevice(userId: string, deviceKey: CryptoKey): Promise<{ ciphertext: string; nonce: string; version: 1 }>;
@@ -137,11 +134,11 @@ export function createCryptoClient(): CryptoClient {
     unlockVault: (binding, wrappedVaultKey, wrappedVaultNonce) => call("unlockVault", { envelopeBinding: binding, wrappedVaultKey, wrappedVaultNonce }),
     wrapVaultForPasskey: (binding, prf) => call("wrapVaultForPasskey", { binding, prf }, [prf]),
     unlockVaultWithPasskey: (binding, prf, envelope) => call("unlockVaultWithPasskey", { binding, prf, envelope }, [prf]),
-    unlockRecovery: (binding, recoveryCode, wrappedVaultKey, wrappedVaultNonce) => call("unlockRecovery", { envelopeBinding: binding, recoveryCode, wrappedVaultKey, wrappedVaultNonce }),
+    deriveRecoveryAuthSecret: (recoveryCode) => call("deriveRecoveryAuthSecret", { recoveryCode }),
+    unlockAccountRecovery: (userId, recoveryCode, wrappedVaultKey, wrappedVaultNonce) => call("unlockAccountRecovery", { userId, recoveryCode, wrappedVaultKey, wrappedVaultNonce }),
     rewrapPassword: (binding, password) => call("rewrapPassword", { envelopeBinding: binding, password }),
-    rotateRecoveryKey: (binding) => call("rotateRecoveryKey", { envelopeBinding: binding }),
+    createRecoveryKey: (userId) => call("createRecoveryKey", { userId }),
     rewrapPasswordEnvelope: (binding) => call("rewrapPasswordEnvelope", { envelopeBinding: binding }),
-    rewrapVaultEnvelopes: (binding, recoveryCode) => call("rewrapVaultEnvelopes", { envelopeBinding: binding, recoveryCode }),
     encryptProfileAvatar: (userId, mime, data) => call("encryptProfileAvatar", { userId, mime, data }, [data]),
     decryptProfileAvatar: (userId, avatar) => call("decryptProfileAvatar", { userId, ...avatar }),
     wrapVaultForDevice: (userId, deviceKey) => call("wrapVaultForDevice", { userId, deviceKey }),

@@ -25,22 +25,36 @@ async function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "mint-totp-test-"));
   const db = openDatabase(directory);
   const app = await createApp({
-    db, maintenance: false,
+    db,
+    maintenance: false,
     config: { ...loadServerConfig({ TOTP_ENCRYPTION_KEY: "ab".repeat(32) }), dataDirectory: directory, appOrigin: origin }
   });
   const post = (url: string, payload: object, cookie = "", supportsTotp = true) => browserInject(app, {
-    method: "POST", url, headers: { origin, cookie, ...(supportsTotp ? { "x-webmd-totp": "1" } : {}) }, payload
+    method: "POST",
+    url,
+    headers: { origin, cookie, ...(supportsTotp ? { "x-webmd-totp": "1" } : {}) },
+    payload
   });
   const getMe = (cookie: string) => browserInject(app, { url: "/api/auth/me", headers: { origin, cookie } });
   const registered = await post("/api/auth/register", {
-    username, displayName: "TOTP fixture", authSecret, recoveryAuthSecret, kdfParams,
-    kdfSalt: "s".repeat(24), wrappedVaultKey: "v".repeat(32), wrappedVaultNonce: "n".repeat(24),
-    recoveryWrappedVaultKey: "w".repeat(32), recoveryWrappedVaultNonce: "q".repeat(24)
+    username,
+    displayName: "TOTP fixture",
+    authSecret,
+    kdfParams,
+    kdfSalt: "s".repeat(24),
+    wrappedVaultKey: "v".repeat(32),
+    wrappedVaultNonce: "n".repeat(24)
   });
   expect(registered.statusCode).toBe(201);
   const mainCookie = cookies(registered.headers["set-cookie"]);
-  const setup = async (session = mainCookie) => {
-    const response = await post("/api/account/totp/setup", { authSecret }, session);
+  const reauthPassword = async (purpose: string, session = mainCookie, code?: string) => {
+    const response = await post("/api/account/reauth/password", { purpose, authSecret, ...(code ? { code } : {}) }, session);
+    expect(response.statusCode).toBe(200);
+    return response.json<{ ticket: string }>().ticket;
+  };
+  const setup = async (session = mainCookie, purpose: "totp.setup" | "totp.rebind" = "totp.setup", code?: string) => {
+    const ticket = await reauthPassword(purpose, session, code);
+    const response = await post("/api/account/totp/setup", { ticket }, session);
     expect(response.statusCode).toBe(200);
     return response.json<{ ticket: string; secret: string; uri: string }>();
   };
@@ -49,6 +63,16 @@ async function fixture() {
     const confirmed = await post("/api/account/totp/confirm", { ticket: pending.ticket, code: TOTP.generate({ secret: pending.secret }) }, mainCookie);
     expect(confirmed.statusCode).toBe(200);
     return { ...pending, ...confirmed.json<{ backupCodes: string[] }>() };
+  };
+  const addRecoveryKey = async (code?: string) => {
+    const ticket = await reauthPassword("recovery-key.set", mainCookie, code);
+    const response = await post("/api/account/recovery-key", {
+      ticket,
+      recoveryAuthSecret,
+      wrappedVaultKey: "w".repeat(32),
+      wrappedVaultNonce: "q".repeat(24)
+    }, mainCookie);
+    expect(response.statusCode).toBe(200);
   };
   const challenge = async (cookie?: string) => {
     const response = await post("/api/auth/login", login, cookie);
@@ -63,7 +87,7 @@ async function fixture() {
     db.close();
     rmSync(directory, { recursive: true, force: true });
   };
-  return { app, db, post, getMe, mainCookie, enable, setup, challenge, close, registered };
+  return { app, db, post, getMe, mainCookie, reauthPassword, enable, setup, addRecoveryKey, challenge, close, registered };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -122,8 +146,10 @@ it("allows a consumed backup code to authorize replacement in its own session", 
     const recoveryCookie = cookies(backupLogin.headers["set-cookie"]);
     const second = await f.challenge();
     expect((await f.post("/api/auth/totp", { ticket: second.ticket, code: backupCodes[0] }, second.cookie)).statusCode).toBe(401);
-    expect((await f.post("/api/account/totp/setup", { authSecret }, f.mainCookie)).statusCode).toBe(401);
-    const next = await f.setup(recoveryCookie);
+    // Main session without TOTP code cannot reauth for totp.rebind
+    expect((await f.post("/api/account/reauth/password", { purpose: "totp.rebind", authSecret }, f.mainCookie)).statusCode).toBe(401);
+    // Backup-code session can reauth for totp.rebind with password alone
+    const next = await f.setup(recoveryCookie, "totp.rebind");
     const confirmed = await f.post("/api/account/totp/confirm", { ticket: next.ticket, code: TOTP.generate({ secret: next.secret }) }, recoveryCookie);
     expect(confirmed.statusCode).toBe(200);
     expect(confirmed.json().backupCodes).not.toContain(backupCodes[0]);
@@ -133,25 +159,55 @@ it("allows a consumed backup code to authorize replacement in its own session", 
   }
 });
 
-it("invalidates pending login challenges when the password is recovered", async () => {
+it("invalidates pending login challenges and replaces or disables TOTP on account recovery while keeping the recovery key valid", async () => {
   const f = await fixture();
   try {
+    await f.addRecoveryKey();
     const { backupCodes } = await f.enable();
     const pending = await f.challenge();
-    const recovered = await f.post("/api/auth/recover", {
-      username, recoveryAuthSecret, newAuthSecret: authSecret + "-new", newKdfParams: kdfParams,
-      newKdfSalt: "t".repeat(24), newWrappedVaultKey: "v".repeat(32), newWrappedVaultNonce: "n".repeat(24)
-    });
+    const verified = await f.post("/api/auth/recovery/verify", { username, recoveryAuthSecret });
+    expect(verified.statusCode).toBe(200);
+    const recoveryCookie = cookies(verified.headers["set-cookie"]);
+    const recoveryTicket = verified.json<{ ticket: string }>().ticket;
+    const totpSetup = await f.post("/api/auth/recovery/totp/setup", { ticket: recoveryTicket }, recoveryCookie);
+    expect(totpSetup.statusCode).toBe(200);
+    const nextSecret = totpSetup.json<{ secret: string }>().secret;
+    const recovered = await f.post("/api/auth/recovery/complete", {
+      ticket: recoveryTicket,
+      newAuthSecret: authSecret + "-new",
+      newKdfParams: kdfParams,
+      newKdfSalt: "t".repeat(24),
+      newWrappedVaultKey: "v".repeat(32),
+      newWrappedVaultNonce: "n".repeat(24),
+      totpMode: "replace",
+      totpCode: TOTP.generate({ secret: nextSecret })
+    }, recoveryCookie);
     expect(recovered.statusCode).toBe(200);
+    expect(recovered.json().backupCodes).toHaveLength(8);
+    // Recovery ticket is strictly single-use
+    expect((await f.post("/api/auth/recovery/complete", {
+      ticket: recoveryTicket,
+      newAuthSecret: authSecret + "-new2",
+      newKdfParams: kdfParams,
+      newKdfSalt: "t".repeat(24),
+      newWrappedVaultKey: "v".repeat(32),
+      newWrappedVaultNonce: "n".repeat(24),
+      totpMode: "disable"
+    }, recoveryCookie)).statusCode).toBe(401);
+    // Old pending login challenge and old session are invalidated
     expect((await f.post("/api/auth/totp", { ticket: pending.ticket, code: backupCodes[0] }, pending.cookie)).statusCode).toBe(401);
+    expect((await f.getMe(f.mainCookie)).statusCode).toBe(401);
+    // New login requires new TOTP
     const next = await f.post("/api/auth/login", { ...login, authSecret: authSecret + "-new" });
     expect(next.json()).toMatchObject({ status: "totp_required" });
+    // Original recovery key remains valid for future recovery
+    expect((await f.post("/api/auth/recovery/verify", { username, recoveryAuthSecret })).statusCode).toBe(200);
   } finally {
     await f.close();
   }
 });
 
-it("applies a fresh passkey recovery proof only to its session and preserves passkey device access", async () => {
+it("applies a fresh passkey password-change ticket only to its session and preserves passkey device access", async () => {
   const f = await fixture();
   try {
     const { backupCodes } = await f.enable();
@@ -167,7 +223,7 @@ it("applies a fresh passkey recovery proof only to its session and preserves pas
     const userId = f.registered.json().user.id as string;
     const keyId = "fixture-passkey";
     const sessionId = f.registered.json().sessionId as string;
-    const browserToken = f.mainCookie.match(/webmd_endpoint=([^;]+)/)![1];
+    const endpointId = f.registered.json().endpoint.id as string;
     const state = f.db.prepare(`
       SELECT u.auth_hash, t.credential_id FROM users u JOIN auth_totp t ON t.user_id = u.id WHERE u.id = ?
     `).get(userId) as { auth_hash: string; credential_id: string };
@@ -184,15 +240,27 @@ it("applies a fresh passkey recovery proof only to its session and preserves pas
     const ticket = createSessionToken();
     const version = hashToken(JSON.stringify([state.auth_hash, { version: 1, context: username }, state.credential_id]));
     f.db.prepare(`
-      INSERT INTO passkey_flows (id_hash, purpose, origin, browser_hash, user_id, passkey_id, context, expires_at)
-      VALUES (?, 'replace-password', ?, ?, ?, ?, ?, ?)
-    `).run(hashToken(ticket), origin, hashToken(browserToken!), userId, keyId, JSON.stringify({ sessionId, version, totp: null }),
-      new Date(Date.now() + 60_000).toISOString());
+      INSERT INTO account_reauth_tickets (id_hash, user_id, session_id, endpoint_id, purpose, method, auth_version, context, expires_at)
+      VALUES (?, ?, ?, ?, 'password.change', 'passkey', ?, ?, ?)
+    `).run(
+      hashToken(ticket),
+      userId,
+      sessionId,
+      endpointId,
+      version,
+      JSON.stringify({ passkeyId: keyId, pendingTotp: null }),
+      new Date(Date.now() + 60_000).toISOString()
+    );
     const replacement = {
-      ticket, newAuthSecret: authSecret + "-replaced", newKdfSalt: "t".repeat(24), newKdfParams: kdfParams,
-      newWrappedVaultKey: "x".repeat(32), newWrappedVaultNonce: "y".repeat(24)
+      ticket,
+      newAuthSecret: authSecret + "-replaced",
+      newKdfSalt: "t".repeat(24),
+      newKdfParams: kdfParams,
+      newWrappedVaultKey: "x".repeat(32),
+      newWrappedVaultNonce: "y".repeat(24),
+      totpMode: "disable" as const
     };
-    const complete = (cookie: string) => f.post("/api/account/passkeys/password-recovery/complete", replacement, cookie);
+    const complete = (cookie: string) => f.post("/api/auth/password", replacement, cookie);
     expect((await complete(passkeySession.cookie)).statusCode).toBe(401);
     expect((await complete(f.mainCookie)).statusCode).toBe(200);
     expect((await complete(f.mainCookie)).statusCode).toBe(401);

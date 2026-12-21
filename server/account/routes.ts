@@ -2,67 +2,35 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppDatabase } from "../database.js";
 import { logEvent, type LogReferenceFactory } from "../logging.js";
-import { hashOpaqueSecret, hashToken, verifyOpaqueSecret } from "../security.js";
+import { hashToken } from "../security.js";
 import type { SyncEventHub } from "../syncEvents.js";
 import type { SessionUser } from "../types.js";
-import { envelopeContextField, envelopeField, secretField, usernameField } from "../auth/routes.js";
+import { reauthTicketField, type ReauthService } from "../auth/reauthRoutes.js";
+import { envelopeContextField, envelopeField, usernameField } from "../auth/routes.js";
 import type { SessionService } from "../auth/sessionService.js";
-
-const recoveryKeyResetSchema = z.object({
-  currentAuthSecret: secretField,
-  recoveryAuthSecret: secretField,
-  recoveryWrappedVaultKey: envelopeField,
-  recoveryWrappedVaultNonce: z.string().min(16).max(200)
-});
 
 const usernameChangeSchema = z.object({
   username: usernameField,
-  currentAuthSecret: secretField,
-  currentRecoveryAuthSecret: secretField.optional(),
-  replacementRecoveryAuthSecret: secretField.optional(),
-  envelopeVersion: z.literal(2),
-  envelopeContext: envelopeContextField,
-  wrappedVaultKey: envelopeField,
-  wrappedVaultNonce: z.string().min(16).max(200),
-  recoveryWrappedVaultKey: envelopeField,
-  recoveryWrappedVaultNonce: z.string().min(16).max(200)
+  ticket: reauthTicketField,
+  envelopeVersion: z.literal(2).optional(),
+  envelopeContext: envelopeContextField.optional(),
+  wrappedVaultKey: envelopeField.optional(),
+  wrappedVaultNonce: z.string().min(16).max(200).optional()
 });
 
 export interface AccountRoutesDeps {
   db: AppDatabase;
   syncEvents: SyncEventHub;
   sessionService: SessionService;
+  reauthService: ReauthService;
   logRefs: LogReferenceFactory;
 }
 
-export function registerAccountRoutes(app: FastifyInstance, { db, syncEvents, sessionService, logRefs }: AccountRoutesDeps) {
+export function registerAccountRoutes(
+  app: FastifyInstance,
+  { db, syncEvents, sessionService, reauthService, logRefs }: AccountRoutesDeps
+) {
   const { authenticate, sessionCookie } = sessionService;
-
-  app.post("/api/account/recovery-key", { preHandler: authenticate }, async (request, reply) => {
-    const parsed = recoveryKeyResetSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid recovery key reset" });
-    const user = request.sessionUser as SessionUser;
-    const row = db.prepare("SELECT auth_salt, auth_hash FROM users WHERE id = ?").get(user.id) as { auth_salt: string; auth_hash: string } | undefined;
-    if (!row || !verifyOpaqueSecret(parsed.data.currentAuthSecret, row.auth_salt, row.auth_hash)) {
-      return reply.code(401).send({ error: "Current password is incorrect" });
-    }
-    const recovery = hashOpaqueSecret(parsed.data.recoveryAuthSecret);
-    db.prepare(`
-      UPDATE users SET recovery_auth_salt = ?, recovery_auth_hash = ?,
-        recovery_wrapped_vault_key = ?, recovery_wrapped_vault_nonce = ?
-      WHERE id = ?
-    `).run(
-      recovery.salt,
-      recovery.hash,
-      parsed.data.recoveryWrappedVaultKey,
-      parsed.data.recoveryWrappedVaultNonce,
-      user.id
-    );
-    logEvent(request.log, "info", "auth.recovery_key_rotated", {
-      actorRef: logRefs.create("user", user.id)
-    });
-    return { ok: true };
-  });
 
   app.patch(
     "/api/account/username",
@@ -72,53 +40,56 @@ export function registerAccountRoutes(app: FastifyInstance, { db, syncEvents, se
       if (!parsed.success) return reply.code(400).send({ error: "Invalid username change" });
       const user = request.sessionUser as SessionUser;
       const body = parsed.data;
-      if (Boolean(body.currentRecoveryAuthSecret) === Boolean(body.replacementRecoveryAuthSecret)) {
-        return reply.code(400).send({ error: "Invalid username change" });
-      }
-      const row = db.prepare(`
-        SELECT auth_salt, auth_hash, recovery_auth_salt, recovery_auth_hash,
-          envelope_version, envelope_context
-        FROM users WHERE id = ? AND disabled = 0
-      `).get(user.id) as { auth_salt: string; auth_hash: string; recovery_auth_salt: string; recovery_auth_hash: string; envelope_version: 1 | 2; envelope_context: string | null } | undefined;
-      if (!row || !verifyOpaqueSecret(body.currentAuthSecret, row.auth_salt, row.auth_hash)) {
-        return reply.code(401).send({ error: "Current password is incorrect" });
-      }
-      if (body.currentRecoveryAuthSecret && !verifyOpaqueSecret(body.currentRecoveryAuthSecret, row.recovery_auth_salt, row.recovery_auth_hash)) {
-        return reply.code(401).send({ error: "Recovery key is incorrect" });
-      }
-      if (row.envelope_version === 2 && row.envelope_context !== body.envelopeContext) {
-        return reply.code(400).send({ error: "Invalid username change" });
-      }
       if (body.username === user.username) return reply.code(409).send({ error: "Username is unchanged" });
+
+      const found = reauthService.readTicket(request, body.ticket, "username.change");
+      if (!found) return reply.code(401).send(reauthService.ticketExpired);
+      const { state } = found;
+      const hasEnvelopeUpgrade = Boolean(
+        body.envelopeVersion === 2 && body.envelopeContext && body.wrappedVaultKey && body.wrappedVaultNonce
+      );
+      if (state.envelopeVersion === 1 && !hasEnvelopeUpgrade) {
+        return reply.code(400).send({ error: "Invalid username change" });
+      }
+      if (state.envelopeVersion === 2 && body.envelopeContext && body.envelopeContext !== state.envelopeContext) {
+        return reply.code(400).send({ error: "Invalid username change" });
+      }
 
       const rawToken = request.cookies[sessionCookie];
       const currentTokenHash = rawToken ? hashToken(rawToken) : "";
-      const replacementRecovery = body.replacementRecoveryAuthSecret
-        ? hashOpaqueSecret(body.replacementRecoveryAuthSecret)
-        : { salt: row.recovery_auth_salt, hash: row.recovery_auth_hash };
       try {
-        db.transaction(() => {
+        const committed = db.transaction(() => {
+          const consumed = reauthService.consumeTicket(request, body.ticket, "username.change");
+          if (!consumed) return false;
           if (
             db.prepare("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND id <> ?").get(body.username, user.id)
             || db.prepare("SELECT 1 FROM account_setups WHERE username = ? COLLATE NOCASE").get(body.username)
           ) throw new Error("USERNAME_UNAVAILABLE");
-          db.prepare(`
-            UPDATE users SET username = ?, envelope_version = ?, envelope_context = ?,
-              wrapped_vault_key = ?, wrapped_vault_nonce = ?, recovery_wrapped_vault_key = ?,
-              recovery_wrapped_vault_nonce = ?, recovery_auth_salt = ?, recovery_auth_hash = ?
-            WHERE id = ?
-          `).run(
-            body.username, body.envelopeVersion, body.envelopeContext,
-            body.wrappedVaultKey, body.wrappedVaultNonce,
-            body.recoveryWrappedVaultKey, body.recoveryWrappedVaultNonce,
-            replacementRecovery.salt, replacementRecovery.hash, user.id
-          );
+
+          if (hasEnvelopeUpgrade) {
+            db.prepare(`
+              UPDATE users SET username = ?, envelope_version = 2, envelope_context = ?,
+                wrapped_vault_key = ?, wrapped_vault_nonce = ?
+              WHERE id = ?
+            `).run(
+              body.username,
+              body.envelopeContext!,
+              body.wrappedVaultKey!,
+              body.wrappedVaultNonce!,
+              user.id
+            );
+          } else {
+            db.prepare("UPDATE users SET username = ? WHERE id = ?").run(body.username, user.id);
+          }
           const now = new Date().toISOString();
+          db.prepare("DELETE FROM account_reauth_tickets WHERE user_id = ?").run(user.id);
           db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL")
             .run(now, user.id, currentTokenHash);
           db.prepare("UPDATE trusted_endpoints SET remembered = 0, revoked_at = ? WHERE user_id = ? AND endpoint_id <> ? AND revoked_at IS NULL")
             .run(now, user.id, request.sessionContext!.endpointId);
-        })();
+          return true;
+        }).immediate();
+        if (!committed) return reply.code(401).send(reauthService.ticketExpired);
       } catch (error) {
         if (error instanceof Error && (error.message === "USERNAME_UNAVAILABLE" || error.message.includes("UNIQUE constraint failed: users.username"))) {
           return reply.code(409).send({ error: "Username is unavailable" });
@@ -127,8 +98,7 @@ export function registerAccountRoutes(app: FastifyInstance, { db, syncEvents, se
       }
       syncEvents.closeUser(user.id, request.sessionContext!.id);
       logEvent(request.log, "info", "account.username_changed", {
-        actorRef: logRefs.create("user", user.id),
-        recoveryKeyReplaced: Boolean(body.replacementRecoveryAuthSecret)
+        actorRef: logRefs.create("user", user.id)
       });
       return { user: { ...user, username: body.username } };
     }

@@ -1,16 +1,19 @@
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { revokeApplicationConnections } from "../applications/service.js";
 import type { ServerConfig } from "../config.js";
 import { runRegistrationTransaction, type AppDatabase } from "../database.js";
 import { logEvent, type LogReferenceFactory } from "../logging.js";
 import { hashOpaqueSecret, hashToken, verifyOpaqueSecret } from "../security.js";
 import type { SyncEventHub } from "../syncEvents.js";
-import type { SessionUser } from "../types.js";
-import { revokeUserCredentials } from "./credentialRevocation.js";
+import { revokePasswordDevices, revokeUserCredentials } from "./credentialRevocation.js";
+import { passkeyOrigin } from "./passkeyOrigin.js";
+import { passwordKdf, passwordReplacement, replacePasswordCredentials } from "./passwordCredentials.js";
+import { reauthTicketField, type ReauthService } from "./reauthRoutes.js";
 import type { SessionService } from "./sessionService.js";
 import { registerTotpRoutes, type PasswordAccount } from "./totpRoutes.js";
-import { passwordKdf, passwordReplacement, replacePasswordCredentials } from "./passwordCredentials.js";
+import { totpErrors, type PendingTotpCredential, type TotpService } from "./totpService.js";
 
 export const secretField = z.string().min(20).max(1024);
 export const envelopeField = z.string().min(16).max(2_000_000);
@@ -29,9 +32,6 @@ const registerSchema = z.object({
   kdfParams: passwordKdf,
   wrappedVaultKey: envelopeField,
   wrappedVaultNonce: z.string().min(16).max(200),
-  recoveryAuthSecret: secretField,
-  recoveryWrappedVaultKey: envelopeField,
-  recoveryWrappedVaultNonce: z.string().min(16).max(200),
   ...envelopeBindingFields
 });
 
@@ -41,13 +41,10 @@ const loginSchema = z.object({
   rememberDevice: z.boolean().default(false)
 });
 
-const recoverySchema = passwordReplacement.extend({
-  username: usernameField,
-  recoveryAuthSecret: secretField
-});
-
-const passwordSchema = passwordReplacement.extend({
-  currentAuthSecret: secretField
+const passwordChangeSchema = passwordReplacement.extend({
+  ticket: reauthTicketField,
+  totpMode: z.enum(["keep", "replace", "disable"]).optional(),
+  totpCode: z.string().regex(/^\d{6}$/).optional()
 });
 
 function hasValidEnvelopeBinding(value: { envelopeVersion: 1 | 2; envelopeContext?: string }): boolean {
@@ -59,18 +56,32 @@ export interface AuthRoutesDeps {
   config: ServerConfig;
   syncEvents: SyncEventHub;
   sessionService: SessionService;
+  totpService: TotpService;
+  reauthService: ReauthService;
   logRefs: LogReferenceFactory;
 }
 
-export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvents, sessionService, logRefs }: AuthRoutesDeps) {
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  { db, config, syncEvents, sessionService, totpService, reauthService, logRefs }: AuthRoutesDeps
+) {
   const { authenticate, setSession, sessionCookie } = sessionService;
   const totp = registerTotpRoutes(app, {
-    db, config, syncEvents, sessionService,
+    db,
+    sessionService,
+    syncEvents,
+    totpService,
+    reauthService,
     finishPasswordLogin
   });
 
-  function finishPasswordLogin(request: Parameters<typeof setSession>[0], reply: Parameters<typeof setSession>[1],
-    row: PasswordAccount, rememberDevice: boolean, totpId?: string) {
+  function finishPasswordLogin(
+    request: Parameters<typeof setSession>[0],
+    reply: Parameters<typeof setSession>[1],
+    row: PasswordAccount,
+    rememberDevice: boolean,
+    totpId?: string
+  ) {
     const { endpoint, sessionId } = setSession(request, reply, row.id, rememberDevice, { totpId });
     logEvent(request.log, "info", "auth.login_succeeded", {
       actorRef: logRefs.create("user", row.id),
@@ -92,27 +103,38 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
     }
     const id = randomUUID();
     const auth = hashOpaqueSecret(body.authSecret);
-    const recovery = hashOpaqueSecret(body.recoveryAuthSecret);
     const now = new Date().toISOString();
     db.prepare(`
       INSERT INTO users (
         id, username, display_name, role, auth_salt, auth_hash, kdf_salt, kdf_params,
-        wrapped_vault_key, wrapped_vault_nonce, recovery_auth_salt, recovery_auth_hash,
-        recovery_wrapped_vault_key, recovery_wrapped_vault_nonce, envelope_version,
-        envelope_context, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        wrapped_vault_key, wrapped_vault_nonce, envelope_version, envelope_context, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      id, body.username, body.displayName, role, auth.salt, auth.hash,
-      body.kdfSalt, JSON.stringify(body.kdfParams), body.wrappedVaultKey, body.wrappedVaultNonce,
-      recovery.salt, recovery.hash, body.recoveryWrappedVaultKey, body.recoveryWrappedVaultNonce,
-      body.envelopeVersion, body.envelopeVersion === 2 ? body.envelopeContext : null, now
+      id,
+      body.username,
+      body.displayName,
+      role,
+      auth.salt,
+      auth.hash,
+      body.kdfSalt,
+      JSON.stringify(body.kdfParams),
+      body.wrappedVaultKey,
+      body.wrappedVaultNonce,
+      body.envelopeVersion,
+      body.envelopeVersion === 2 ? body.envelopeContext : null,
+      now
     );
     return { id, now };
   }
 
   app.get("/api/auth/config", async (request) => {
     const count = (db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
-    return { allowRegistration: config.allowRegistration, bootstrapAllowed: count === 0, passkeys: Boolean(passkeyOrigin(config, request)), totp: totp.available };
+    return {
+      allowRegistration: config.allowRegistration,
+      bootstrapAllowed: count === 0,
+      passkeys: Boolean(passkeyOrigin(config, request)),
+      totp: totp.available
+    };
   });
 
   app.post(
@@ -140,11 +162,17 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
         throw error;
       }
       const { endpoint, sessionId } = setSession(request, reply, registration.id, false);
+      const onboardingTicket = reauthService.issueOnboarding(registration.id, sessionId, endpoint.id);
       logEvent(request.log, "info", "auth.registered", {
         actorRef: logRefs.create("user", registration.id),
         role: registration.role
       });
-      return reply.code(201).send({ user: { id: registration.id, username: body.username, displayName: body.displayName, role: registration.role }, endpoint, sessionId });
+      return reply.code(201).send({
+        user: { id: registration.id, username: body.username, displayName: body.displayName, role: registration.role },
+        endpoint,
+        sessionId,
+        onboardingTicket
+      });
     }
   );
 
@@ -159,7 +187,9 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
       const setup = db.prepare(`
         SELECT id, username, display_name, storage_quota_mode, storage_quota_bytes FROM account_setups
         WHERE username = ? COLLATE NOCASE AND code_hash = ? AND expires_at > ?
-      `).get(body.username, hashToken(body.activationCode), new Date().toISOString()) as { id: string; username: string; display_name: string; storage_quota_mode: string; storage_quota_bytes: number | null } | undefined;
+      `).get(body.username, hashToken(body.activationCode), new Date().toISOString()) as {
+        id: string; username: string; display_name: string; storage_quota_mode: string; storage_quota_bytes: number | null;
+      } | undefined;
       if (!setup) return reply.code(403).send({ error: "Activation code is invalid or expired" });
       let id = "";
       try {
@@ -174,10 +204,16 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
         throw error;
       }
       const { endpoint, sessionId } = setSession(request, reply, id, false);
+      const onboardingTicket = reauthService.issueOnboarding(id, sessionId, endpoint.id);
       logEvent(request.log, "info", "auth.activated", {
         actorRef: logRefs.create("user", id)
       });
-      return reply.code(201).send({ user: { id, username: setup.username, displayName: setup.display_name, role: "user" }, endpoint, sessionId });
+      return reply.code(201).send({
+        user: { id, username: setup.username, displayName: setup.display_name, role: "user" },
+        endpoint,
+        sessionId,
+        onboardingTicket
+      });
     }
   );
 
@@ -185,16 +221,15 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
     const parsed = usernameField.safeParse((request.params as { username: string }).username);
     if (!parsed.success) return reply.code(404).send({ error: "Account not found" });
     const row = db.prepare(`
-      SELECT username, kdf_salt, kdf_params, recovery_wrapped_vault_key, recovery_wrapped_vault_nonce,
-        envelope_version, envelope_context
+      SELECT username, kdf_salt, kdf_params, envelope_version, envelope_context
       FROM users WHERE username = ? COLLATE NOCASE AND disabled = 0
-    `).get(parsed.data) as { username: string; kdf_salt: string; kdf_params: string; recovery_wrapped_vault_key: string; recovery_wrapped_vault_nonce: string; envelope_version: 1 | 2; envelope_context: string | null } | undefined;
+    `).get(parsed.data) as {
+      username: string; kdf_salt: string; kdf_params: string; envelope_version: 1 | 2; envelope_context: string | null;
+    } | undefined;
     if (!row) return reply.code(404).send({ error: "Account not found" });
     return {
       kdfSalt: row.kdf_salt,
       kdfParams: JSON.parse(row.kdf_params),
-      recoveryWrappedVaultKey: row.recovery_wrapped_vault_key,
-      recoveryWrappedVaultNonce: row.recovery_wrapped_vault_nonce,
       envelopeBinding: {
         version: row.envelope_version,
         context: row.envelope_version === 2 && row.envelope_context ? row.envelope_context : row.username
@@ -225,68 +260,88 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
   );
 
   app.post(
-    "/api/auth/reauth",
-    { preHandler: authenticate, config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } },
+    "/api/auth/password/totp-setup",
+    { preHandler: authenticate, config: { rateLimit: { max: 20, timeWindow: "5 minutes" } } },
     async (request, reply) => {
-      const parsed = z.object({ authSecret: secretField }).safeParse(request.body);
-      if (!parsed.success) return reply.code(400).send({ error: "Invalid credentials" });
-      const user = request.sessionUser as SessionUser;
-      const row = db.prepare(`
-        SELECT auth_salt, auth_hash, wrapped_vault_key, wrapped_vault_nonce
-        FROM users WHERE id = ? AND disabled = 0
-      `).get(user.id) as { auth_salt: string; auth_hash: string; wrapped_vault_key: string; wrapped_vault_nonce: string } | undefined;
-      if (!row || !verifyOpaqueSecret(parsed.data.authSecret, row.auth_salt, row.auth_hash)) {
-        return reply.code(401).send({ error: "Invalid credentials" });
-      }
-      return { wrappedVaultKey: row.wrapped_vault_key, wrappedVaultNonce: row.wrapped_vault_nonce };
+      reply.header("Cache-Control", "no-store");
+      if (!totpService.available) return reply.code(503).send(totpErrors.unavailable);
+      const parsed = z.object({ ticket: reauthTicketField }).safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send(reauthService.ticketExpired);
+      const found = reauthService.readTicket(request, parsed.data.ticket, "password.change");
+      if (!found || found.record.method !== "passkey") return reply.code(401).send(reauthService.ticketExpired);
+      const next = await totpService.provision({ id: found.state.id, username: found.state.username });
+      const updated = reauthService.updateContext(parsed.data.ticket, {
+        ...found.record.context,
+        pendingTotp: next.encrypted
+      });
+      if (!updated) return reply.code(401).send(reauthService.ticketExpired);
+      return { secret: next.secret, uri: next.uri };
     }
   );
 
   app.post(
-    "/api/auth/recover",
-    { config: { rateLimit: { max: 5, timeWindow: "30 minutes" } } },
+    "/api/auth/password",
+    { preHandler: authenticate, config: { rateLimit: { max: 20, timeWindow: "5 minutes" } } },
     async (request, reply) => {
-      const parsed = recoverySchema.safeParse(request.body);
-      if (!parsed.success) return reply.code(400).send({ error: "Invalid recovery request" });
+      reply.header("Cache-Control", "no-store");
+      const parsed = passwordChangeSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid password change" });
       const body = parsed.data;
-      const row = db.prepare("SELECT id, recovery_auth_salt, recovery_auth_hash FROM users WHERE username = ? COLLATE NOCASE").get(body.username) as any;
-      if (!row || !verifyOpaqueSecret(body.recoveryAuthSecret, row.recovery_auth_salt, row.recovery_auth_hash)) {
-        return reply.code(401).send({ error: "Recovery failed" });
+      const found = reauthService.readTicket(request, body.ticket, "password.change");
+      if (!found) return reply.code(401).send(reauthService.ticketExpired);
+      const { record, state } = found;
+      const totpMode = record.method === "passkey" ? (body.totpMode ?? "keep") : "keep";
+
+      let pendingTotp: PendingTotpCredential | null = null;
+      let totpCounter: number | null = null;
+      if (totpMode === "replace") {
+        if (!totpService.available) return reply.code(503).send(totpErrors.unavailable);
+        pendingTotp = record.context.pendingTotp ?? null;
+        if (!pendingTotp || !body.totpCode) return reply.code(401).send(totpErrors.rejected);
+        totpCounter = await totpService.verifyProvisionedCode(state.id, pendingTotp, body.totpCode);
+        if (totpCounter === null) return reply.code(401).send(totpErrors.rejected);
       }
+
       const nextAuth = hashOpaqueSecret(body.newAuthSecret);
-      db.transaction(() => {
-        replacePasswordCredentials(db, row.id, body, nextAuth);
-        revokeUserCredentials(db, row.id);
-      })();
-      syncEvents.closeUser(row.id);
-      logEvent(request.log, "info", "auth.recovery_succeeded", {
-        actorRef: logRefs.create("user", row.id)
+      const rawToken = request.cookies[sessionCookie];
+      const currentTokenHash = rawToken ? hashToken(rawToken) : "";
+      const sessionId = request.sessionContext!.id;
+
+      const committed = db.transaction(() => {
+        const consumed = reauthService.consumeTicket(request, body.ticket, "password.change");
+        if (!consumed) return undefined;
+        replacePasswordCredentials(db, state.id, body, nextAuth);
+        let backupCodes: string[] | undefined;
+        let revokedPasskeyPathSessions: Array<{ session_id: string }> | undefined;
+        if (record.method === "passkey") {
+          db.prepare("DELETE FROM auth_totp_flows WHERE user_id = ?").run(state.id);
+          db.prepare("DELETE FROM passkey_flows WHERE user_id = ? AND purpose IN ('register', 'reauth')").run(state.id);
+          reauthService.clearUserTickets(state.id);
+          if (totpMode === "replace" && pendingTotp && totpCounter !== null) {
+            backupCodes = totpService.bindCredential(state.id, pendingTotp, totpCounter);
+          } else if (totpMode === "disable") {
+            totpService.removeCredential(state.id);
+          }
+          revokeApplicationConnections(db, state.id);
+          revokedPasskeyPathSessions = revokePasswordDevices(db, state.id, sessionId);
+        } else {
+          revokeUserCredentials(db, state.id, { tokenHash: currentTokenHash, endpointId: request.sessionContext!.endpointId });
+        }
+        return { backupCodes, revokedPasskeyPathSessions };
+      }).immediate();
+
+      if (!committed) return reply.code(401).send(reauthService.ticketExpired);
+      if (committed.revokedPasskeyPathSessions) {
+        for (const { session_id } of committed.revokedPasskeyPathSessions) syncEvents.closeSession(session_id);
+      } else {
+        syncEvents.closeUser(state.id, sessionId);
+      }
+      logEvent(request.log, "info", "auth.password_changed", {
+        actorRef: logRefs.create("user", state.id)
       });
-      return { ok: true };
+      return { ok: true, ...(committed.backupCodes ? { backupCodes: committed.backupCodes } : {}) };
     }
   );
 
-  app.post("/api/auth/password", { preHandler: authenticate }, async (request, reply) => {
-    const parsed = passwordSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid password change" });
-    const user = request.sessionUser as SessionUser;
-    const row = db.prepare("SELECT auth_salt, auth_hash FROM users WHERE id = ?").get(user.id) as { auth_salt: string; auth_hash: string };
-    if (!verifyOpaqueSecret(parsed.data.currentAuthSecret, row.auth_salt, row.auth_hash)) {
-      return reply.code(401).send({ error: "Current password is incorrect" });
-    }
-    const nextAuth = hashOpaqueSecret(parsed.data.newAuthSecret);
-    const rawToken = request.cookies[sessionCookie];
-    const currentTokenHash = rawToken ? hashToken(rawToken) : "";
-    db.transaction(() => {
-      replacePasswordCredentials(db, user.id, parsed.data, nextAuth);
-      revokeUserCredentials(db, user.id, { tokenHash: currentTokenHash, endpointId: request.sessionContext!.endpointId });
-    })();
-    syncEvents.closeUser(user.id, request.sessionContext!.id);
-    logEvent(request.log, "info", "auth.password_changed", {
-      actorRef: logRefs.create("user", user.id)
-    });
-    return { ok: true };
-  });
   return totp;
 }
-import { passkeyOrigin } from "./passkeyOrigin.js";

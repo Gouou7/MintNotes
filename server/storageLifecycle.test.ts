@@ -28,8 +28,8 @@ function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "mint-lifecycle-"));
   const db = openDatabase(directory); resources.push({ directory, db });
   db.prepare(`INSERT INTO users (id, username, display_name, role, auth_salt, auth_hash, kdf_salt, kdf_params,
-    wrapped_vault_key, wrapped_vault_nonce, recovery_auth_salt, recovery_auth_hash, recovery_wrapped_vault_key, recovery_wrapped_vault_nonce, created_at)
-    VALUES ('user', 'alpha', 'Alpha', 'admin', 'a', 'b', 'c', '{}', 'd', 'e', 'f', 'g', 'h', 'i', ?)`).run(new Date().toISOString());
+    wrapped_vault_key, wrapped_vault_nonce, created_at)
+    VALUES ('user', 'alpha', 'Alpha', 'admin', 'a', 'b', 'c', '{}', 'd', 'e', ?)`).run(new Date().toISOString());
   return { db, directory };
 }
 const scope = { userId: "user" };
@@ -159,13 +159,13 @@ describe("storage lifecycle v3", () => {
     const receipts = db.prepare("SELECT * FROM sync_receipts").all();
     db.exec(`PRAGMA user_version = ${version}`); db.close();
     const migrated = openDatabase(directory); resources.find((r) => r.directory === directory)!.db = migrated;
-    expect(migrated.pragma("user_version", { simple: true })).toBe(9);
+    expect(migrated.pragma("user_version", { simple: true })).toBe(10);
     expect(migrated.prepare("SELECT * FROM objects").all()).toEqual(before.map((row) => ({ ...row, body_block_ids: "[]" })));
     expect(migrated.prepare("SELECT * FROM users").all()).toEqual(users);
     expect(migrated.prepare("SELECT * FROM sync_receipts").all()).toEqual(receipts);
     expect(migrated.prepare("SELECT COUNT(*) AS count FROM object_revisions").get()).toEqual({ count: 1 });
     expect(migrated.prepare("SELECT is_protected FROM note_history").get()).toEqual({ is_protected: 1 });
-    expect(readdirSync(join(directory, "backups"))).toContain("pre-schema9.sqlite");
+    expect(readdirSync(join(directory, "backups"))).toContain("pre-schema10.sqlite");
     migrated.close();
   });
   it("does not publish a manifest with missing or cross-note body blocks and retains unreferenced blocks", () => {

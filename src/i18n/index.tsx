@@ -342,16 +342,86 @@ const messages = {
   "lock.unlockWithPasskey": { en: "Unlock with a passkey", "zh-CN": "使用通行密钥解锁", "zh-TW": "使用通行密鑰解鎖" },
   "passkeyRecovery.title": { en: "Reset password with a passkey", "zh-CN": "用通行密钥重设主密码", "zh-TW": "用通行密鑰重設主密碼" },
   "passkeyRecovery.description": { en: "Verify your passkey to set a new master password for this vault. Other password sign-ins will end.", "zh-CN": "重新验证通行密钥后，可为原保险库设置新主密码。其他密码登录会话将退出。", "zh-TW": "重新驗證通行密鑰後，可為原保險庫設定新主密碼。其他密碼登入工作階段將登出。" },
+  "passkeyRecovery.keepTotp": { en: "Keep current two-step verification", "zh-CN": "保留当前两步验证", "zh-TW": "保留目前兩步驗證" },
   "passkeyRecovery.replaceTotp": { en: "Bind a new authenticator", "zh-CN": "重新绑定验证器", "zh-TW": "重新綁定驗證器" },
   "passkeyRecovery.enableTotp": { en: "Set up an authenticator", "zh-CN": "绑定验证器", "zh-TW": "綁定驗證器" },
-  "passkeyRecovery.passwordOnly": { en: "Use the master password alone", "zh-CN": "仅使用主密码", "zh-TW": "僅使用主密碼" },
-  "passkeyRecovery.verify": { en: "Verify with passkey", "zh-CN": "验证通行密钥", "zh-TW": "驗證通行密鑰" },
+  "passkeyRecovery.passwordOnly": { en: "Do not enable two-step verification", "zh-CN": "暂不开启两步验证", "zh-TW": "暫不開啟兩步驗證" },
+  "passkeyRecovery.verify": { en: "Verify with passkey", "zh-CN": "使用通行密钥验证", "zh-TW": "使用通行密鑰驗證" },
   "passkeyRecovery.saveAndEnable": { en: "Save password and enable verification", "zh-CN": "保存主密码并启用两步验证", "zh-TW": "保存主密碼並啟用兩步驗證" },
   "passkeyRecovery.completed": { en: "Master password reset. Other password sign-ins have ended.", "zh-CN": "主密码已重设。其他密码登录会话已退出。", "zh-TW": "主密碼已重設。其他密碼登入工作階段已登出。" },
   "passkeyRecovery.signInHelp": { en: "You can also sign in with a passkey and reset your master password in Account & security.", "zh-CN": "也可以先用通行密钥登录，再在「账户与安全」中重设主密码。", "zh-TW": "也可以先用通行密鑰登入，再於「帳戶與安全」中重設主密碼。" },
   "totp.title": { en: "Two-step verification", "zh-CN": "两步验证", "zh-TW": "兩步驗證" },
   "totp.description": { en: "Add a verification code to new password sign-ins.", "zh-CN": "为新的主密码登录添加验证码。", "zh-TW": "為新的主密碼登入新增驗證碼。" },
   "totp.enabledDescription": { en: "Enabled for new password sign-ins.", "zh-CN": "已开启。新的主密码登录需要输入验证码。", "zh-TW": "已開啟。新的主密碼登入需要輸入驗證碼。" },
+  "totp.enabledWithCodes": { en: "Enabled · {count} backup codes remaining", "zh-CN": "已开启 · 剩余 {count} 枚备用码", "zh-TW": "已開啟 · 剩餘 {count} 枚備用碼" },
+  "totp.disableHelp": { en: "Verify your identity to turn off two-step verification for password sign-ins.", "zh-CN": "验证身份后将关闭主密码登录的两步验证。", "zh-TW": "驗證身分後將關閉主密碼登入的兩步驗證。" },
+  "reauth.chooseMethod": { en: "Verification method", "zh-CN": "验证方式", "zh-TW": "驗證方式" },
+  "reauth.methodPassword": { en: "Master password", "zh-CN": "主密码验证", "zh-TW": "主密碼驗證" },
+  "reauth.methodPasskey": { en: "Passkey", "zh-CN": "通行密钥验证", "zh-TW": "通行密鑰驗證" },
+  "reauth.passkeyPrompt": { en: "Verify with any passkey registered for this site.", "zh-CN": "使用已绑定的任意通行密钥验证身份。", "zh-TW": "使用已綁定的任意通行密鑰驗證身分。" },
+  "reauth.verifyPasskey": { en: "Verify with passkey", "zh-CN": "使用通行密钥验证", "zh-TW": "使用通行密鑰驗證" },
+  "reauth.continue": { en: "Continue", "zh-CN": "继续", "zh-TW": "繼續" },
+  "onboarding.totpDescription": { en: "Add a verification code to protect future password sign-ins. You can skip this and set it up later in settings.", "zh-CN": "为主密码登录开启两步验证，进一步保护账户安全。可暂时跳过，日后在设置中随时开启。", "zh-TW": "為主密碼登入開啟兩步驗證，進一步保護帳戶安全。可暫時略過，日後在設定中隨時開啟。" },
+  "onboarding.passkeyTitle": { en: "Set up a passkey", "zh-CN": "添加通行密钥", "zh-TW": "新增通行密鑰" },
+  "onboarding.passkeyDescription": { en: "Add a passkey for faster sign-in and account recovery alongside your master password. You can skip this for now.", "zh-CN": "添加通行密钥作为与主密码同权的日常登录方式，也可用于日后互助恢复。可暂时跳过。", "zh-TW": "新增通行密鑰作為與主密碼同權的日常登入方式，也可用於日後互助復原。可暫時略過。" },
+  "recoveryKey.add": { en: "Add recovery key", "zh-CN": "添加恢复密钥", "zh-TW": "新增復原金鑰" },
+  "recoveryKey.manage": { en: "Manage", "zh-CN": "管理", "zh-TW": "管理" },
+  "recoveryKey.rotate": { en: "Rotate recovery key", "zh-CN": "换发恢复密钥", "zh-TW": "換發復原金鑰" },
+  "recoveryKey.revoke": { en: "Revoke recovery key", "zh-CN": "撤销恢复密钥", "zh-TW": "撤銷復原金鑰" },
+  "recoveryKey.disabledStatus": { en: "Not enabled. Add a recovery key to recover your account if you lose all sign-in methods.", "zh-CN": "未启用。添加后可在丢失全部日常登录方式时恢复账户。", "zh-TW": "未啟用。新增後可在遺失全部日常登入方式時復原帳戶。" },
+  "recoveryKey.enabledStatus": { en: "Enabled · Created {date}", "zh-CN": "已启用 · 创建于 {date}", "zh-TW": "已啟用 · 建立於 {date}" },
+  "recoveryKey.securityWarning": { en: "Anyone with a valid recovery key can recover this account and bypass two-step verification. Store it offline in a safe place.", "zh-CN": "持有有效恢复密钥即可完整恢复账户（即使已开启两步验证）。请务必离线妥善保管。", "zh-TW": "持有有效復原金鑰即可完整復原帳戶（即使已開啟兩步驗證）。請務必離線妥善保管。" },
+  "recoveryKey.addVerifyHelp": { en: "Verify your identity to generate an account recovery key.", "zh-CN": "验证身份后将生成账户恢复密钥。", "zh-TW": "驗證身分後將產生帳戶復原金鑰。" },
+  "recoveryKey.rotateVerifyHelp": { en: "Verify your identity to generate a new recovery key. The current key stays valid until you confirm saving the new one.", "zh-CN": "验证身份后将生成新的恢复密钥。在确认保存新密钥前，原密钥继续有效。", "zh-TW": "驗證身分後將產生新的復原金鑰。在確認儲存新金鑰前，原金鑰繼續有效。" },
+  "recoveryKey.rotateDeferredNote": { en: "The previous recovery key will be invalidated only after you confirm saving this new key.", "zh-CN": "仅在您确认保存新密钥并提交后，旧密钥才会失效。", "zh-TW": "僅在您確認儲存新金鑰並提交後，舊金鑰才會失效。" },
+  "recoveryKey.confirmAdd": { en: "Confirm and enable", "zh-CN": "确认保存并启用", "zh-TW": "確認儲存並啟用" },
+  "recoveryKey.confirmRotate": { en: "Confirm and replace", "zh-CN": "确认保存并换发", "zh-TW": "確認儲存並換發" },
+  "recoveryKey.revokeHelp": { en: "Revoking removes the recovery key from this account. You will no longer be able to recover the account with it.", "zh-CN": "撤销后将删除此账户的恢复密钥，原密钥立即失效且无法用于恢复账户。", "zh-TW": "撤銷後將刪除此帳戶的復原金鑰，原金鑰立即失效且無法用於復原帳戶。" },
+  "recoveryKey.addedNotice": { en: "Recovery key enabled.", "zh-CN": "恢复密钥已启用。", "zh-TW": "復原金鑰已啟用。" },
+  "recoveryKey.rotatedNotice": { en: "Recovery key rotated. The previous key is no longer valid.", "zh-CN": "恢复密钥已换发，旧密钥已失效。", "zh-TW": "復原金鑰已換發，舊金鑰已失效。" },
+  "recoveryKey.revokedNotice": { en: "Recovery key revoked.", "zh-CN": "恢复密钥已撤销。", "zh-TW": "復原金鑰已撤銷。" },
+  "accountRecovery.entry": { en: "Recover account", "zh-CN": "恢复账户", "zh-TW": "復原帳戶" },
+  "accountRecovery.title": { en: "Recover account", "zh-CN": "恢复账户", "zh-TW": "復原帳戶" },
+  "accountRecovery.verifyGuidance": { en: "Enter your username and account recovery key to unlock your vault and reset your sign-in credentials.", "zh-CN": "输入用户名和账户恢复密钥，验证通过后可重设主密码和两步验证，原笔记保持完整。", "zh-TW": "輸入使用者名稱與帳戶復原金鑰，驗證通過後可重設主密碼與兩步驗證，原筆記保持完整。" },
+  "accountRecovery.verify": { en: "Verify recovery key", "zh-CN": "验证恢复密钥", "zh-TW": "驗證復原金鑰" },
+  "accountRecovery.resetTitle": { en: "Set new credentials", "zh-CN": "重设登录凭据", "zh-TW": "重設登入憑證" },
+  "accountRecovery.revocationWarning": { en: "Submitting will invalidate all existing passkeys, previous two-step verification and backup codes, active sessions, remembered devices, and application connections. Your recovery key stays valid.", "zh-CN": "提交后，旧通行密钥、旧两步验证及备用码、所有登录会话、已记住设备授权和应用连接将一并作废；原恢复密钥继续有效。", "zh-TW": "提交後，舊通行密鑰、舊兩步驗證及備用碼、所有登入工作階段、已記住裝置授權與應用程式連線將一併作廢；原復原金鑰繼續有效。" },
+  "accountRecovery.bindNewTotp": { en: "Bind a new authenticator", "zh-CN": "绑定新的验证器", "zh-TW": "綁定新的驗證器" },
+  "accountRecovery.disableTotpTemporarily": { en: "Turn off two-step verification for now", "zh-CN": "暂时关闭两步验证", "zh-TW": "暫時關閉兩步驗證" },
+  "accountRecovery.bindTotpTitle": { en: "Bind new authenticator", "zh-CN": "绑定新验证器", "zh-TW": "綁定新驗證器" },
+  "accountRecovery.commit": { en: "Complete account recovery", "zh-CN": "提交恢复变更", "zh-TW": "提交復原變更" },
+  "accountRecovery.commitWithTotp": { en: "Confirm and complete recovery", "zh-CN": "确认并完成恢复", "zh-TW": "確認並完成復原" },
+  "accountRecovery.completedTitle": { en: "Account recovered", "zh-CN": "账户已恢复", "zh-TW": "帳戶已復原" },
+  "accountRecovery.completedLead": { en: "Your vault key and notes remain intact. The following changes have been applied:", "zh-CN": "原保险库和笔记可继续使用，本次已完成以下变更：", "zh-TW": "原保險庫與筆記可繼續使用，本次已完成以下變更：" },
+  "accountRecovery.summaryPassword": { en: "A new master password has been set.", "zh-CN": "已重设新的主密码。", "zh-TW": "已重設新的主密碼。" },
+  "accountRecovery.summaryTotpBound": { en: "A new authenticator and fresh backup codes are active.", "zh-CN": "已绑定新的两步验证器并生成新备用码。", "zh-TW": "已綁定新的兩步驗證器並產生新備用碼。" },
+  "accountRecovery.summaryTotpDisabled": { en: "Two-step verification has been turned off.", "zh-CN": "已暂时关闭两步验证。", "zh-TW": "已暫時關閉兩步驗證。" },
+  "accountRecovery.summaryRevoked": { en: "Old passkeys, previous two-step verification, sessions, remembered devices, and application connections have been invalidated.", "zh-CN": "旧通行密钥、旧两步验证及备用码、全部登录会话、记住设备授权和应用连接均已作废。", "zh-TW": "舊通行密鑰、舊兩步驗證及備用碼、全部登入工作階段、記住裝置授權與應用程式連線均已作廢。" },
+  "accountRecovery.summaryRecoveryStillValid": { en: "Your existing recovery key remains valid unless you rotate or revoke it.", "zh-CN": "原恢复密钥继续有效；如需更换，可随时主动换发。", "zh-TW": "原復原金鑰繼續有效；如需更換，可隨時主動換發。" },
+  "accountRecovery.addPasskeyAfterLogin": { en: "Sign in with your new credentials, then add passkeys again as needed.", "zh-CN": "请使用新凭据登录，登录后可按需重新添加通行密钥。", "zh-TW": "請使用新憑證登入，登入後可按需重新新增通行密鑰。" },
+  "accountRecovery.goToLogin": { en: "Go to sign in", "zh-CN": "前往登录", "zh-TW": "前往登入" },
+  "accountRecovery.loginNotice": { en: "Account recovered. Sign in with your new credentials.", "zh-CN": "账户已恢复，请使用新凭据登录。", "zh-TW": "帳戶已復原，請使用新憑證登入。" },
+  "accountRecovery.rotateAfterLoginNotice": { en: "Sign in with your new credentials to rotate your recovery key.", "zh-CN": "请先使用新凭据登录，登录后将为您打开恢复密钥换发窗口。", "zh-TW": "請先使用新憑證登入，登入後將為您開啟復原金鑰換發視窗。" },
+  "accountRecovery.failed": { en: "Username or recovery key is invalid.", "zh-CN": "账户标识或恢复密钥无效。", "zh-TW": "帳戶識別或復原金鑰無效。" },
+  "localLock.title": { en: "Local lock", "zh-CN": "本机锁定", "zh-TW": "本機鎖定" },
+  "localLock.switchTitle": { en: "Local lock", "zh-CN": "本机锁定", "zh-TW": "本機鎖定" },
+  "localLock.noMethodHelp": { en: "Disabled. Add a passkey or set a PIN to enable local lock on this device.", "zh-CN": "关闭 - 不启用本机锁定。添加通行密钥或设置 PIN 后可开启。", "zh-TW": "關閉 - 不啟用本機鎖定。新增通行密鑰或設定 PIN 後可開啟。" },
+  "localLock.enabledDescription": { en: "On — lock on startup. Any available passkey for this account can unlock this device by default.", "zh-CN": "开启 - 启动时锁定。默认支持使用任何可用的通行密钥解锁。", "zh-TW": "開啟 - 啟動時鎖定。預設支援使用任何可用的通行密鑰解鎖。" },
+  "localLock.disabledDescription": { en: "Off — local lock disabled. When enabled, any available passkey can unlock this device by default.", "zh-CN": "关闭 - 不启用本机锁定。开启后默认支持使用任何可用的通行密钥解锁。", "zh-TW": "關閉 - 不啟用本機鎖定。開啟後預設支援使用任何可用的通行密鑰解鎖。" },
+  "localLock.disableTitle": { en: "Turn off local lock", "zh-CN": "关闭本机锁定", "zh-TW": "關閉本機鎖定" },
+  "localLock.disableConfirmHelp": { en: "Verify your identity to turn off local lock on this device. Idle lock will also be disabled.", "zh-CN": "验证身份后将关闭本机锁定，同时停用闲置锁定。", "zh-TW": "驗證身分後將關閉本機鎖定，同時停用閒置鎖定。" },
+  "localLock.disableAction": { en: "Turn off local lock", "zh-CN": "关闭本机锁定", "zh-TW": "關閉本機鎖定" },
+  "localLock.enabledNotice": { en: "Local lock enabled.", "zh-CN": "已开启本机锁定。", "zh-TW": "已開啟本機鎖定。" },
+  "localLock.disabledNotice": { en: "Local lock turned off.", "zh-CN": "已关闭本机锁定。", "zh-TW": "已關閉本機鎖定。" },
+  "localLock.toggleFailed": { en: "Could not update local lock settings.", "zh-CN": "无法更新本机锁定设置。", "zh-TW": "無法更新本機鎖定設定。" },
+  "localLock.enableFirst": { en: "Enable local lock before setting idle lock.", "zh-CN": "请先开启本机锁定，再设置闲置锁定。", "zh-TW": "請先開啟本機鎖定，再設定閒置鎖定。" },
+  "localLock.idleLockTitle": { en: "Idle lock", "zh-CN": "闲置锁定", "zh-TW": "閒置鎖定" },
+  "localLock.idleLockHelp": { en: "Lock automatically after a period of inactivity while local lock is enabled.", "zh-CN": "开启本机锁定后，闲置超过指定时间自动锁定。", "zh-TW": "開啟本機鎖定後，閒置超過指定時間自動鎖定。" },
+  "localLock.pinTitle": { en: "PIN unlock", "zh-CN": "PIN 解锁", "zh-TW": "PIN 解鎖" },
+  "localLock.pinHelp": { en: "Optional local PIN in addition to passkeys.", "zh-CN": "可选。除通行密钥外，也可设置本机 PIN 解锁。", "zh-TW": "可選。除通行密鑰外，也可設定本機 PIN 解鎖。" },
+  "localLock.pinConfiguredHelp": { en: "A local PIN is set on this device.", "zh-CN": "已在此设备设置本机 PIN。", "zh-TW": "已在此裝置設定本機 PIN。" },
+  "localLock.managePin": { en: "Manage PIN", "zh-CN": "管理 PIN", "zh-TW": "管理 PIN" },
+  "localLock.pinManageHelp": { en: "Change or remove the local PIN on this device.", "zh-CN": "修改或移除此设备的本机 PIN。", "zh-TW": "變更或移除此裝置的本機 PIN。" },
   "totp.code": { en: "Verification code", "zh-CN": "验证码", "zh-TW": "驗證碼" },
   "totp.codeOrBackup": { en: "Verification code or backup code", "zh-CN": "验证码或备用码", "zh-TW": "驗證碼或備用碼" },
   "totp.backupCode": { en: "Backup code", "zh-CN": "备用码", "zh-TW": "備用碼" },
@@ -542,9 +612,9 @@ const messages = {
   },
   "settings.verifyUsernameChange": { en: "Verify username change", "zh-CN": "验证用户名修改", "zh-TW": "驗證使用者名稱變更" },
   "settings.usernameVerificationHelp": {
-    en: "Enter your current master password and recovery key. If you no longer have the key, you can reset it to continue.",
-    "zh-CN": "请输入当前主密码和恢复密钥。如果无法取得恢复密钥，可重置后继续。",
-    "zh-TW": "請輸入目前的主密碼與復原金鑰。如果無法取得復原金鑰，可重設後繼續。"
+    en: "Verify your identity to confirm the username change. Your recovery key stays valid if enabled.",
+    "zh-CN": "请验证身份以确认修改用户名。如已启用恢复密钥，修改后仍继续有效。",
+    "zh-TW": "請驗證身分以確認變更使用者名稱。如已啟用復原金鑰，變更後仍繼續有效。"
   },
   "settings.resetRecoveryAndContinue": { en: "Reset recovery key and continue", "zh-CN": "重置恢复密钥并继续", "zh-TW": "重設復原金鑰並繼續" },
   "settings.confirmUsernameChange": { en: "Confirm change", "zh-CN": "确认修改", "zh-TW": "確認變更" },
@@ -626,14 +696,14 @@ const messages = {
     "zh-TW": "此裝置可使用本機 PIN 解鎖。"
   },
   "settings.pinVerificationHelp": {
-    en: "Enter your master password and the new PIN.",
-    "zh-CN": "请输入当前主密码和新 PIN。",
-    "zh-TW": "請輸入目前的主密碼與新 PIN。"
+    en: "Enter a new PIN and verify your identity.",
+    "zh-CN": "请输入新 PIN 并验证身份。",
+    "zh-TW": "請輸入新 PIN 並驗證身分。"
   },
   "settings.removePinHelp": {
-    en: "Enter your current master password. Automatic lock remains available when local passkey unlock is enabled.",
-    "zh-CN": "请输入当前主密码。若已启用通行密钥解锁，移除 PIN 后仍可自动锁定。",
-    "zh-TW": "請輸入目前的主密碼。若已啟用通行密鑰解鎖，移除 PIN 後仍可自動鎖定。"
+    en: "Verify your identity to remove the local PIN on this device.",
+    "zh-CN": "验证身份后将移除此设备的本机 PIN。",
+    "zh-TW": "驗證身分後將移除此裝置的本機 PIN。"
   },
   "settings.newPin": { en: "New PIN", "zh-CN": "新 PIN", "zh-TW": "新 PIN" },
   "settings.pinMin": { en: "At least 4 characters", "zh-CN": "至少 4 个字符", "zh-TW": "至少 4 個字元" },
@@ -682,9 +752,9 @@ const messages = {
   },
   "settings.changePassword": { en: "Change master password", "zh-CN": "修改主密码", "zh-TW": "變更主密碼" },
   "settings.changePasswordHelp": {
-    en: "Changing the master password requires other devices to log in again. The recovery key remains valid.",
-    "zh-CN": "修改主密码后其他设备需重新登录。恢复密钥仍然有效。",
-    "zh-TW": "變更主密碼後其他裝置需重新登入。復原金鑰仍然有效。"
+    en: "Other devices will need to sign in again after changing your master password.",
+    "zh-CN": "修改主密码后，其他设备需重新登录。",
+    "zh-TW": "變更主密碼後，其他裝置需重新登入。"
   },
   "settings.recoveryHelp": {
     en: "Use your recovery key to reset a forgotten master password. Resetting the key makes the old one invalid. Save the new key securely.",
@@ -1320,7 +1390,9 @@ export function translateError(error: unknown, t: Translate, fallback: MessageKe
   if (code === "OPERATION_EXPIRED") return t("notice.operationExpired");
   if (code === "OWNERSHIP_INCOMPLETE") return t("notice.ownershipIncomplete");
   if (code === "TOTP_INVALID") return t("totp.invalid");
-  if (code === "TOTP_EXPIRED") return t("totp.expired");
+  if (code === "TOTP_EXPIRED" || code === "REAUTH_EXPIRED" || code === "RECOVERY_EXPIRED") return t("totp.expired");
+  if (code === "RECOVERY_FAILED") return t("accountRecovery.failed");
+  if (code === "CURRENT_PASSWORD_INCORRECT") return t("api.currentPasswordIncorrect");
   if (code === "TOTP_UNAVAILABLE") return t("totp.unavailable");
   if (code === "TOTP_RATE_LIMITED") return t("totp.rateLimited");
   if (code === "PASSKEY_VERIFICATION_FAILED") return t("auth.passkeyFailed");

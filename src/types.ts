@@ -58,8 +58,6 @@ export interface VaultEnvelopeBinding {
 export interface AuthParameters {
   kdfSalt: string;
   kdfParams: KdfParams;
-  recoveryWrappedVaultKey: string;
-  recoveryWrappedVaultNonce: string;
   envelopeBinding: VaultEnvelopeBinding;
 }
 

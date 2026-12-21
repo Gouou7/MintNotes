@@ -28,8 +28,8 @@ function registration(username: string) {
 }
 function addUser(db: AppDatabase) {
   const id = randomUUID();
-  db.prepare(`INSERT INTO users(id,username,display_name,role,auth_salt,auth_hash,kdf_salt,kdf_params,wrapped_vault_key,wrapped_vault_nonce,recovery_auth_salt,recovery_auth_hash,recovery_wrapped_vault_key,recovery_wrapped_vault_nonce,created_at)
-    VALUES (?,?,'User','user','a','b','c','{}','d','e','f','g','h','i',?)`).run(id, id, new Date().toISOString()); return id;
+  db.prepare(`INSERT INTO users(id,username,display_name,role,auth_salt,auth_hash,kdf_salt,kdf_params,wrapped_vault_key,wrapped_vault_nonce,created_at)
+    VALUES (?,?,'User','user','a','b','c','{}','d','e',?)`).run(id, id, new Date().toISOString()); return id;
 }
 function put(db: AppDatabase, id: string, noteId = randomUUID(), bytes = 32, baseRevision = 0, deleted = false) {
   return writeObject(db, { userId: id }, noteId, { objectType: "note", ciphertext: "a".repeat(bytes), nonce: "n".repeat(24), encryptionVersion: 1,
@@ -107,8 +107,8 @@ describe("unified user storage quota", () => {
     db.pragma("user_version=3"); db.close();
     const upgraded = openDatabase(directory);
     try {
-      expect(upgraded.pragma("user_version", { simple: true })).toBe(9);
-      expect(existsSync(join(directory, "backups", "pre-schema9.sqlite.sha256"))).toBe(true);
+      expect(upgraded.pragma("user_version", { simple: true })).toBe(10);
+      expect(existsSync(join(directory, "backups", "pre-schema10.sqlite.sha256"))).toBe(true);
       expect(storageUsage(upgraded, user).totalBytes).toBe(56);
       expect(upgraded.prepare("SELECT COUNT(*) AS count FROM note_trash_periods").get()).toEqual({ count: 1 });
       expect(userQuotas(upgraded, user, loadServerConfig({})).quotaMode).toBe("inherit");
@@ -132,7 +132,7 @@ describe("unified user storage quota", () => {
     const own = await browserInject(app, { method: "PATCH", url: `/api/admin/users/${admin.user.id}/storage-quota`, headers: { cookie: admin.cookie }, payload: { mode: "unlimited" } }); expect(own.statusCode).toBe(200);
     const budget = await browserInject(app, { method: "PATCH", url: "/api/account/note-history-settings", headers: { cookie: user.cookie }, payload: { quotaBytes: null } }); expect(budget.json().quotaBytes).toBeNull();
     expect((await browserInject(app, { method: "GET", url: "/api/admin/storage", headers: { cookie: user.cookie } })).statusCode).toBe(403);
-    expect((await browserInject(app, { method: "GET", url: "/api/admin/storage", headers: { cookie: admin.cookie } })).json()).toMatchObject({ schemaVersion: 9, available: true, userCount: 2, journalMode: "wal" });
+    expect((await browserInject(app, { method: "GET", url: "/api/admin/storage", headers: { cookie: admin.cookie } })).json()).toMatchObject({ schemaVersion: 10, available: true, userCount: 2, journalMode: "wal" });
     const setup = await browserInject(app, { method: "POST", url: "/api/admin/account-setups", headers: { cookie: admin.cookie }, payload: { username: "invited", displayName: "Invited", storageQuota: { mode: "limited", bytes: 1048576 } } }); expect(setup.statusCode).toBe(201);
     const activation = await browserInject(app, { method: "POST", url: "/api/auth/activate", payload: { ...registration("invited"), activationCode: setup.json().activationCode } }); expect(activation.statusCode).toBe(201);
     expect(userQuotas(db, activation.json().user.id, config).quotaBytes).toBe(1048576);

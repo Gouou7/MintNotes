@@ -85,7 +85,16 @@ interface DeviceUnlockCredentialBase {
   verifiedSession?: VerifiedDeviceSession;
   failedPinAttempts: number;
   autoLockMinutes: number;
+  localLockUserOptOut?: boolean;
+  passkeys?: LocalPasskeyEnvelope[];
   updatedAt: string;
+}
+
+export interface SavedLocalPin {
+  pinKdfVersion: 1;
+  pinSalt: string;
+  pinCiphertext: string;
+  pinNonce: string;
 }
 
 export interface LegacyDeviceUnlockCredential extends DeviceUnlockCredentialBase {
@@ -103,6 +112,7 @@ export interface DirectDeviceUnlockCredential extends DeviceUnlockCredentialBase
   protection: "device";
   ciphertext: string;
   nonce: string;
+  savedPin?: SavedLocalPin;
 }
 
 export interface PinProtectedDeviceUnlockCredential extends DeviceUnlockCredentialBase {
@@ -121,12 +131,14 @@ export interface LocalPasskeyEnvelope {
   rpId: string;
   ciphertext: string;
   nonce: string;
+  scope?: "account" | "device";
 }
 
 export interface PasskeyDeviceUnlockCredential extends DeviceUnlockCredentialBase {
   version: 4;
   protection: "passkey";
-  passkey: LocalPasskeyEnvelope;
+  deviceKey?: CryptoKey;
+  passkey?: LocalPasskeyEnvelope;
 }
 
 export type DeviceUnlockCredential =

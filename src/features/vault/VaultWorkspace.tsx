@@ -3,12 +3,13 @@ import { DialogPresence } from "@/components/ui/dialog-presence";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Sidebar, SidebarContent } from "@/components/ui/sidebar";
 import { Calendar, CheckCircle2, ClipboardList, Clock, CloudUpload, Copy, History as HistoryIcon, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "../../components/AppIcon";
 import { DialogContainer } from "../../components/AppDialog";
 import { Confirmation } from "../../components/Confirmation";
 import { HistoryPanel } from "../../components/HistoryPanel";
 import { PaneResizer } from "../../components/PaneResizer";
+import { consumePendingRecoveryRotate } from "../recoveryKey";
 import { requiresDeviceUnlock } from "../../crypto/deviceUnlock";
 import { MarkdownEditor } from "../../editor/product/MarkdownEditor";
 import { ReadingEditor } from "../../editor/product/ReadingEditor";
@@ -64,6 +65,7 @@ export function VaultWorkspace(props: VaultAppProps) {
   const [shortcutDialog, setShortcutDialog] = useState<"switcher" | "help" | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [diagnosticFocusId, setDiagnosticFocusId] = useState<string>();
+  const [pendingRecoveryRotate, setPendingRecoveryRotate] = useState(false);
 
   const mobileEvents = useRef<MobileWorkspaceEvents>(null);
   const controllers = useWorkspaceControllers(props, {
@@ -184,6 +186,15 @@ export function VaultWorkspace(props: VaultAppProps) {
 
   useLayoutEffect(() => onLoadingChange(showLoading), [onLoadingChange, showLoading]);
 
+  useEffect(() => {
+    if (!visible || closingWorkspace || loading || !serverSessionVerified) return;
+    if (consumePendingRecoveryRotate(user.username)) {
+      setPendingRecoveryRotate(true);
+      if (compactTree) mobile.open({ kind: "settings" });
+      else openSettings("account");
+    }
+  }, [closingWorkspace, compactTree, loading, mobile, openSettings, serverSessionVerified, user.username, visible]);
+
   if (showLoading) return null;
   if (loadFailure) {
     return <main className="loading-shell"><p role="alert">{loadFailure}</p>
@@ -219,7 +230,9 @@ export function VaultWorkspace(props: VaultAppProps) {
     pagePosition?: "front" | "previous" | "offscreen",
     focusDiagnostic?: string
   ) => <SettingsPanelDialog
-        initialTab={initialTab}
+        initialTab={pendingRecoveryRotate && initialTab === "general" ? "account" : initialTab}
+        initialRecoveryRotate={pendingRecoveryRotate}
+        onRecoveryRotateHandled={() => setPendingRecoveryRotate(false)}
         diagnosticFocusId={focusDiagnostic}
         confirmationDialog={(pagePosition ? pagePosition === "front" : settingsOpen) ? confirmDialog : null}
         pagePosition={pagePosition}

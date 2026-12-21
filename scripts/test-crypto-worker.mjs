@@ -127,10 +127,7 @@ const renamedEnvelopeBinding = { version: 2, context: "rename_context_1234567890
 const renamedPasswordEnvelope = await loginWorker.call("rewrapPasswordEnvelope", {
   envelopeBinding: renamedEnvelopeBinding
 });
-const renamedEnvelopes = await loginWorker.call("rewrapVaultEnvelopes", {
-  envelopeBinding: renamedEnvelopeBinding,
-  recoveryCode: registration.recoveryCode
-});
+const createdRecovery = await loginWorker.call("createRecoveryKey", { userId });
 await loginWorker.worker.terminate();
 
 const deviceWorker = createCryptoWorker();
@@ -262,26 +259,25 @@ const renamedPasswordDocument = await renamedPasswordWorker.call("decryptObject"
 await renamedPasswordWorker.worker.terminate();
 if (JSON.stringify(renamedPasswordDocument) !== JSON.stringify(document)) throw new Error("Username migration changed password-unlocked data");
 
-const renamedRecoveryWorker = createCryptoWorker();
-const renamedRecovery = await renamedRecoveryWorker.call("unlockRecovery", {
-  envelopeBinding: renamedEnvelopeBinding,
-  recoveryCode: registration.recoveryCode,
-  wrappedVaultKey: renamedEnvelopes.recoveryWrappedVaultKey,
-  wrappedVaultNonce: renamedEnvelopes.recoveryWrappedVaultNonce
-});
-await renamedRecoveryWorker.worker.terminate();
-if (renamedRecovery.recoveryAuthSecret !== registration.recoveryAuthSecret) throw new Error("Username migration changed the recovery key");
-
 const recoveryWorker = createCryptoWorker();
-const recovery = await recoveryWorker.call("unlockRecovery", {
-  envelopeBinding: registration.envelopeBinding,
-  recoveryCode: registration.recoveryCode,
-  wrappedVaultKey: registration.recoveryWrappedVaultKey,
-  wrappedVaultNonce: registration.recoveryWrappedVaultNonce
+const derivedRecovery = await recoveryWorker.call("deriveRecoveryAuthSecret", {
+  recoveryCode: createdRecovery.recoveryCode
 });
-if (recovery.recoveryAuthSecret !== registration.recoveryAuthSecret) {
-  throw new Error("Recovery derivation changed across fresh workers");
+if (derivedRecovery.recoveryAuthSecret !== createdRecovery.recoveryAuthSecret) {
+  throw new Error("Recovery auth derivation changed across fresh workers");
 }
+await recoveryWorker.call("unlockAccountRecovery", {
+  userId,
+  recoveryCode: createdRecovery.recoveryCode,
+  wrappedVaultKey: createdRecovery.wrappedVaultKey,
+  wrappedVaultNonce: createdRecovery.wrappedVaultNonce
+});
+await assert.rejects(recoveryWorker.call("unlockAccountRecovery", {
+  userId: "99999999-9999-4999-8999-999999999999",
+  recoveryCode: createdRecovery.recoveryCode,
+  wrappedVaultKey: createdRecovery.wrappedVaultKey,
+  wrappedVaultNonce: createdRecovery.wrappedVaultNonce
+}));
 const decrypted = await recoveryWorker.call("decryptObject", {
   userId,
   objectId,
@@ -464,7 +460,7 @@ for (const field of ["userId", "endpointId", "id"]) {
   if (!rejected) throw new Error(`Device recovery credential accepted mismatched ${field}`);
 }
 
-const rotatedRecovery = await recoveryWorker.call("rotateRecoveryKey", { envelopeBinding: registration.envelopeBinding });
+const rotatedRecovery = await recoveryWorker.call("createRecoveryKey", { userId });
 const accountPasskey = { userId, credentialId: "test-passkey", rpId: "localhost" };
 const localPasskey = { ...accountPasskey, endpointId: deviceGrant.endpointId };
 const prf = crypto.getRandomValues(new Uint8Array(32)).buffer;
@@ -484,23 +480,26 @@ new Uint8Array(prf).fill(0);
 await recoveryWorker.worker.terminate();
 
 const rotatedRecoveryWorker = createCryptoWorker();
-const rotatedUnlock = await rotatedRecoveryWorker.call("unlockRecovery", {
-  envelopeBinding: registration.envelopeBinding,
-  recoveryCode: rotatedRecovery.recoveryCode,
-  wrappedVaultKey: rotatedRecovery.recoveryWrappedVaultKey,
-  wrappedVaultNonce: rotatedRecovery.recoveryWrappedVaultNonce
+const rotatedDerived = await rotatedRecoveryWorker.call("deriveRecoveryAuthSecret", {
+  recoveryCode: rotatedRecovery.recoveryCode
 });
-if (rotatedUnlock.recoveryAuthSecret !== rotatedRecovery.recoveryAuthSecret) throw new Error("Rotated recovery key is invalid");
+await rotatedRecoveryWorker.call("unlockAccountRecovery", {
+  userId,
+  recoveryCode: rotatedRecovery.recoveryCode,
+  wrappedVaultKey: rotatedRecovery.wrappedVaultKey,
+  wrappedVaultNonce: rotatedRecovery.wrappedVaultNonce
+});
+if (rotatedDerived.recoveryAuthSecret !== rotatedRecovery.recoveryAuthSecret) throw new Error("Rotated recovery key is invalid");
 await rotatedRecoveryWorker.worker.terminate();
 
 const oldRecoveryWorker = createCryptoWorker();
 let oldRecoveryRejected = false;
 try {
-  await oldRecoveryWorker.call("unlockRecovery", {
-    envelopeBinding: registration.envelopeBinding,
-    recoveryCode: registration.recoveryCode,
-    wrappedVaultKey: rotatedRecovery.recoveryWrappedVaultKey,
-    wrappedVaultNonce: rotatedRecovery.recoveryWrappedVaultNonce
+  await oldRecoveryWorker.call("unlockAccountRecovery", {
+    userId,
+    recoveryCode: createdRecovery.recoveryCode,
+    wrappedVaultKey: rotatedRecovery.wrappedVaultKey,
+    wrappedVaultNonce: rotatedRecovery.wrappedVaultNonce
   });
 } catch {
   oldRecoveryRejected = true;

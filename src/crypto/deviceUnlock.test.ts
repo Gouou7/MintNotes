@@ -2,14 +2,21 @@ import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testCryptoClient } from "../features/session/workspaceServices.testSupport";
 import {
+  canEnableLocalLock,
   clearPinRefreshGrant,
   devicePasskey,
+  devicePasskeys,
   dropRevokedDevicePasskey,
   getRememberedOfflineDevice,
+  hasConfiguredPin,
   hasDevicePin,
   isValidDevicePin,
+  requiresDeviceUnlock,
   restoreDeviceUnlock,
   setDevicePin,
+  setLocalLockEnabled,
+  syncDevicePasskeys,
+  unlockDeviceWithPasskey,
   unlockDeviceWithPin,
   updateVerifiedDeviceSession,
   verifiedSessionForCredential
@@ -30,6 +37,7 @@ vi.mock("./client", () => ({
     lock: vi.fn(),
     unlockVaultFromDevice: vi.fn(),
     unlockVaultFromDeviceWithPin: vi.fn(),
+    unlockVaultWithPasskey: vi.fn(),
     wrapVaultForDevice: vi.fn(),
     wrapVaultForDeviceWithPin: vi.fn()
   }
@@ -369,5 +377,98 @@ describe("PIN-protected device unlock", () => {
 
     expect(cryptoClient.lock).toHaveBeenCalled();
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ failedPinAttempts: 1 }));
+  });
+});
+
+describe("local lock switch and multi-passkey sync", () => {
+  const directory = {
+    rpId: "notes.example.test",
+    passkeys: [
+      {
+        id: "pk-1",
+        name: "MacBook",
+        rpId: "notes.example.test",
+        createdAt: "2026-12-21T00:00:00.000Z",
+        lastUsedAt: null,
+        envelope: { ciphertext: "env-1", nonce: "nonce-1" }
+      },
+      {
+        id: "pk-2",
+        name: "iPhone",
+        rpId: "notes.example.test",
+        createdAt: "2026-12-21T01:00:00.000Z",
+        lastUsedAt: null,
+        envelope: { ciphertext: "env-2", nonce: "nonce-2" }
+      }
+    ]
+  };
+
+  it("auto-enables local lock on passkey sync, respects manual disable opt-out, and re-enables when a new PIN is set", async () => {
+    const { userId, endpointId } = directCredential;
+    await localDb.deviceCredentials.put(directCredential);
+    vi.mocked(cryptoClient.wrapVaultForDevice).mockResolvedValue({ ciphertext: "direct-new", nonce: "nonce-new", version: 1 });
+    vi.mocked(cryptoClient.wrapVaultForDeviceWithPin).mockResolvedValue({ ciphertext: "pin-new", nonce: "pin-nonce-new", version: 1 });
+    vi.mocked(cryptoClient.unlockVaultWithPasskey).mockResolvedValue({ unlocked: true });
+
+    try {
+      // 1. Syncing passkeys auto-enables local lock and removes direct unlock envelope
+      const enabled = await syncDevicePasskeys(userId, endpointId, directory, cryptoClient, "gen-1", true);
+      expect(requiresDeviceUnlock(enabled)).toBe(true);
+      expect(canEnableLocalLock(enabled, true)).toBe(true);
+      expect(devicePasskeys(enabled)).toHaveLength(2);
+      expect(enabled).not.toHaveProperty("ciphertext");
+
+      // Any cached passkey can unlock the vault
+      const prf = new Uint8Array(32).buffer;
+      await expect(unlockDeviceWithPasskey(enabled!, "pk-2", "notes.example.test", prf, cryptoClient, "gen-1")).resolves.toBe(true);
+      expect(cryptoClient.unlockVaultWithPasskey).toHaveBeenCalledWith(
+        { userId, credentialId: "pk-2", rpId: "notes.example.test" },
+        expect.any(ArrayBuffer),
+        { ciphertext: "env-2", nonce: "nonce-2" }
+      );
+
+      // 2. Manual disable sets opt-out, clears idle lock, and restores direct envelope
+      const disabled = await setLocalLockEnabled(userId, endpointId, false, cryptoClient, "gen-1", true);
+      expect(requiresDeviceUnlock(disabled)).toBe(false);
+      expect(disabled.localLockUserOptOut).toBe(true);
+      expect(disabled.autoLockMinutes).toBe(0);
+
+      // 3. Subsequent passkey sync MUST NOT auto-re-enable after manual disable
+      const afterSync = await syncDevicePasskeys(userId, endpointId, directory, cryptoClient, "gen-1", true);
+      expect(requiresDeviceUnlock(afterSync)).toBe(false);
+      expect(afterSync?.localLockUserOptOut).toBe(true);
+
+      // 4. Setting a new PIN on this device automatically re-enables local lock and clears opt-out
+      await setDevicePin(userId, endpointId, "9876", cryptoClient, "gen-1");
+      const withPin = await localDb.deviceCredentials.get(userId);
+      expect(requiresDeviceUnlock(withPin)).toBe(true);
+      expect(hasConfiguredPin(withPin)).toBe(true);
+      expect(withPin?.localLockUserOptOut).toBe(false);
+
+      // 5. Disabling local lock preserves saved PIN so turning it back ON restores PIN protection
+      const disabledWithPin = await setLocalLockEnabled(userId, endpointId, false, cryptoClient, "gen-1", true);
+      expect(requiresDeviceUnlock(disabledWithPin)).toBe(false);
+      expect(hasConfiguredPin(disabledWithPin)).toBe(true);
+      const reenabled = await setLocalLockEnabled(userId, endpointId, true, cryptoClient, "gen-1", true);
+      expect(requiresDeviceUnlock(reenabled)).toBe(true);
+      expect(hasDevicePin(reenabled)).toBe(true);
+    } finally {
+      await localDb.deviceCredentials.delete(userId);
+    }
+  });
+
+  it("auto-disables local lock if the last passkey is revoked and no PIN is configured", async () => {
+    const { userId, endpointId } = directCredential;
+    await localDb.deviceCredentials.put(directCredential);
+    vi.mocked(cryptoClient.wrapVaultForDevice).mockResolvedValue({ ciphertext: "direct-fallback", nonce: "nonce-fallback", version: 1 });
+    try {
+      await syncDevicePasskeys(userId, endpointId, directory, cryptoClient, "gen-1", true);
+      const degraded = await syncDevicePasskeys(userId, endpointId, { rpId: "notes.example.test", passkeys: [] }, cryptoClient, "gen-1", true);
+      expect(requiresDeviceUnlock(degraded)).toBe(false);
+      expect(canEnableLocalLock(degraded, true)).toBe(false);
+      expect(degraded?.autoLockMinutes).toBe(0);
+    } finally {
+      await localDb.deviceCredentials.delete(userId);
+    }
   });
 });

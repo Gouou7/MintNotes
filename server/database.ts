@@ -10,7 +10,7 @@ import type { ReportStartup } from "./logging.js";
 export type AppDatabase = Database.Database;
 export type RegistrationRole = "admin" | "user";
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 export const supportedStorageSchema = (version: number) => Number.isInteger(version) && version >= 2 && version <= SCHEMA_VERSION;
 
 export function runRegistrationTransaction<T>(
@@ -77,10 +77,6 @@ function initializeDatabase(db: AppDatabase, dataDirectory: string, reportStartu
       kdf_params TEXT NOT NULL,
       wrapped_vault_key TEXT NOT NULL,
       wrapped_vault_nonce TEXT NOT NULL,
-      recovery_auth_salt TEXT NOT NULL,
-      recovery_auth_hash TEXT NOT NULL,
-      recovery_wrapped_vault_key TEXT NOT NULL,
-      recovery_wrapped_vault_nonce TEXT NOT NULL,
       envelope_version INTEGER NOT NULL DEFAULT 1 CHECK (envelope_version IN (1, 2)),
       envelope_context TEXT,
       trash_retention_days INTEGER DEFAULT 30 CHECK (trash_retention_days IS NULL OR trash_retention_days BETWEEN 1 AND 3650),
@@ -411,7 +407,54 @@ function initializeDatabase(db: AppDatabase, dataDirectory: string, reportStartu
     );
     CREATE INDEX IF NOT EXISTS auth_totp_flows_user ON auth_totp_flows(user_id);
     CREATE INDEX IF NOT EXISTS auth_totp_flows_expiry ON auth_totp_flows(expires_at);
+    CREATE TABLE IF NOT EXISTS account_recovery_keys (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      key_id TEXT NOT NULL UNIQUE,
+      auth_salt TEXT NOT NULL,
+      auth_hash TEXT NOT NULL,
+      wrapped_vault_key TEXT NOT NULL,
+      wrapped_vault_nonce TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS account_recovery_flows (
+      id_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      origin TEXT NOT NULL,
+      browser_hash TEXT NOT NULL,
+      auth_version TEXT NOT NULL,
+      pending_totp TEXT,
+      expires_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS account_recovery_flows_user ON account_recovery_flows(user_id);
+    CREATE INDEX IF NOT EXISTS account_recovery_flows_expiry ON account_recovery_flows(expires_at);
+    CREATE TABLE IF NOT EXISTS account_reauth_tickets (
+      id_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL,
+      endpoint_id TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      method TEXT NOT NULL CHECK (method IN ('password', 'passkey', 'onboarding')),
+      auth_version TEXT NOT NULL,
+      context TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS account_reauth_tickets_user ON account_reauth_tickets(user_id);
+    CREATE INDEX IF NOT EXISTS account_reauth_tickets_expiry ON account_reauth_tickets(expires_at);
   `);
+  // Schema v10 abolishes legacy mandatory recovery keys on users.
+  const currentUserColumns = new Set(
+    (db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>).map((column) => column.name)
+  );
+  for (const legacyColumn of [
+    "recovery_auth_salt",
+    "recovery_auth_hash",
+    "recovery_wrapped_vault_key",
+    "recovery_wrapped_vault_nonce"
+  ]) {
+    if (currentUserColumns.has(legacyColumn)) {
+      db.exec(`ALTER TABLE users DROP COLUMN ${legacyColumn}`);
+    }
+  }
   for (const table of ["sessions", "device_grants"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "passkey_id")) {

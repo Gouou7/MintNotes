@@ -1,7 +1,6 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemContent, ItemMedia } from "@/components/ui/item";
@@ -9,19 +8,15 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select } from "@/components/ui/select";
 import { Sidebar, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowLeftRight,
   ArrowUpRight,
   ClipboardList,
   Database,
   ExternalLink,
-  Check,
-  Copy,
   Download,
   History as HistoryIcon,
   Info,
-  KeyRound,
   Keyboard,
   Laptop,
   LogOut,
@@ -39,7 +34,7 @@ import {
   UserRoundCog,
   X
 } from "lucide-react";
-import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppDialog } from "../components/AppDialog";
 import { DialogPresence } from "../components/ui/dialog-presence";
 import { AppIcon } from "../components/AppIcon";
@@ -48,9 +43,7 @@ import { SettingsButton } from "../components/SettingsButton";
 import { SettingsItem } from "../components/SettingsItem";
 import { SettingsSection } from "../components/SettingsSection";
 import type { ToastTone } from "../components/Toast";
-import { DialogCloseButton, DialogTitle } from "../components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { devicePasskey, hasDevicePin } from "../crypto/deviceUnlock";
 import { LANGUAGE_OPTIONS, translateError, useI18n } from "../i18n";
 import type { DeviceUnlockCredential } from "../storage/database";
 import type { AuthEndpoint, HistorySettings, NoteDownloadMode, OpenDocument, TrustedEndpointsResponse, UiPreferences, User } from "../types";
@@ -58,9 +51,7 @@ import { APP_VERSION } from "../version";
 import { AdminPanel } from "./AdminPanel";
 import { DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFontSize } from "./appearance";
 import { ApplicationConnectionsSection } from "./applications/ApplicationConnectionsSection";
-import { submitFormOnEnter } from "./formKeyboard";
 import { normalizeNoteDownloadMode } from "./noteSyncPreferences";
-import { downloadRecoveryKey } from "./recoveryKey";
 import { useWorkspaceServices } from "./session/workspaceServices";
 import { ShortcutsHelpDialog } from "./WorkspaceShortcutList";
 import { HistoryStorageSection } from "./storage/HistoryStorageSection";
@@ -70,12 +61,12 @@ import { SettingsBackButton, SettingsHeading } from "./SettingsPage";
 import { TrashManagerContent, TrashManagerDialog } from "./storage/TrashStorageSection";
 import type { StorageStatus } from "./storage/useStorageStatus";
 import { LocalStorageSettings, PendingStorage, StorageUsage, SyncStatusSection } from "./storageUsage";
-import { type PendingUsernameRecoveryReset, useAccountCredentials } from "./useAccountCredentials";
+import { type ReauthProof, useAccountCredentials } from "./useAccountCredentials";
 import { useMediaQuery } from "./useMediaQuery";
 import { DiagnosticSection } from "./diagnostics/DiagnosticSection";
-import { PasskeySettings } from "./PasskeySettings";
-import { PasskeyPasswordRecovery } from "./PasskeyPasswordRecovery";
-import { TotpSettings } from "./TotpSettings";
+import { LocalLockSettingsCard } from "./LocalLockSettingsCard";
+import { SecurityReauth } from "./SecurityReauth";
+import { SecuritySettingsCard, type SecurityContextSnapshot } from "./SecuritySettingsCard";
 
 const settingsGroups = [
   { label: "settings.navPreferences", tabs: [
@@ -99,8 +90,6 @@ type SettingsPage = (typeof settingsGroups)[number]["tabs"][number];
 const settingsTabs = settingsGroups.flatMap<SettingsPage>((group) => group.tabs);
 export type SettingsTab = SettingsPage["id"];
 export type SettingsEntry = SettingsTab | "trash";
-type PinDialogMode = "save" | "remove";
-type AccountCredentialDialogMode = "password" | "recovery";
 
 function restoreSettingsActionFocus(action: HTMLButtonElement | null) {
   // The parent dialog restores focus to its popup on the first frame after a child closes.
@@ -115,6 +104,8 @@ function restoreSettingsActionFocus(action: HTMLButtonElement | null) {
 
 export interface SettingsPanelProps {
   initialTab?: SettingsEntry;
+  initialRecoveryRotate?: boolean;
+  onRecoveryRotateHandled?: () => void;
   diagnosticFocusId?: string;
   onOpenTrashPage?: () => void;
   confirmationDialog?: ReactNode;
@@ -148,6 +139,8 @@ export interface SettingsPanelProps {
 
 export function SettingsPanel({
   initialTab = "general",
+  initialRecoveryRotate = false,
+  onRecoveryRotateHandled,
   diagnosticFocusId,
   onOpenTrashPage,
   confirmationDialog,
@@ -190,34 +183,33 @@ export function SettingsPanel({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const trashTrigger = useRef<HTMLButtonElement>(null);
   const shortcutsTrigger = useRef<HTMLButtonElement>(null);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [displayName, setDisplayName] = useState(user.displayName);
   const [username, setUsername] = useState(user.username);
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
-  const [usernamePassword, setUsernamePassword] = useState("");
-  const [usernameRecoveryKey, setUsernameRecoveryKey] = useState("");
   const [usernameDialogOpen, setUsernameDialogOpen] = useState(false);
-  const [pendingUsernameRecoveryReset, setPendingUsernameRecoveryReset] = useState<PendingUsernameRecoveryReset | null>(null);
-  const [usernameRecoveryConfirmed, setUsernameRecoveryConfirmed] = useState(false);
   const [deviceEndpoints, setDeviceEndpoints] = useState<TrustedEndpointsResponse | null>(null);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState("");
   const [trashRetentionDays, setTrashRetentionDays] = useState<number | null>(30);
-  const [pinPassword, setPinPassword] = useState("");
-  const [newPin, setNewPin] = useState("");
-  const [pinDialogMode, setPinDialogMode] = useState<PinDialogMode | null>(null);
-  const [autoLock, setAutoLock] = useState(credential?.autoLockMinutes ?? 0);
-  const [recoveryPassword, setRecoveryPassword] = useState("");
-  const [newRecoveryKey, setNewRecoveryKey] = useState("");
+  const [securityDismissible, setSecurityDismissible] = useState(true);
+  const [securityContext, setSecurityContext] = useState<SecurityContextSnapshot>({
+    totpEnabled: false,
+    totpCanRebind: false,
+    canUsePasskey: false
+  });
   useLayoutEffect(() => {
-    onDismissibleChange(initialTab === "trash" || !newRecoveryKey);
-  }, [initialTab, newRecoveryKey, onDismissibleChange]);
-  const [newRecoveryConfirmed, setNewRecoveryConfirmed] = useState(false);
-  const [accountCredentialDialogMode, setAccountCredentialDialogMode] = useState<AccountCredentialDialogMode | null>(null);
+    onDismissibleChange(initialTab === "trash" || securityDismissible);
+  }, [initialTab, onDismissibleChange, securityDismissible]);
   const [logoutConfirming, setLogoutConfirming] = useState(false);
-  const [totpRevision, setTotpRevision] = useState(0);
+  const handleSecurityContextChange = useCallback((next: SecurityContextSnapshot) => {
+    setSecurityContext((previous) => (
+      previous.totpEnabled === next.totpEnabled
+      && previous.totpCanRebind === next.totpCanRebind
+      && previous.canUsePasskey === next.canUsePasskey
+        ? previous
+        : next
+    ));
+  }, []);
   const currentDevices = useRef({ serverSessionVerified, deviceEndpoints, revokingSessionId });
   currentDevices.current = { serverSessionVerified, deviceEndpoints, revokingSessionId };
   const avatarInput = useRef<HTMLInputElement>(null);
@@ -318,43 +310,16 @@ export function SettingsPanel({
     if (!requireServerSession()) return;
     if (normalizedUsername() === user.username) return;
     setProfileDialogOpen(false);
-    setUsernamePassword("");
-    setUsernameRecoveryKey("");
-    setPendingUsernameRecoveryReset(null);
-    setUsernameRecoveryConfirmed(false);
     setUsernameDialogOpen(true);
   };
 
   const closeUsernameDialog = () => {
     setUsernameDialogOpen(false);
-    setUsernamePassword("");
-    setUsernameRecoveryKey("");
-    setPendingUsernameRecoveryReset(null);
-    setUsernameRecoveryConfirmed(false);
     credentials.discardPending();
   };
 
-  const saveUsername = async (event: FormEvent) => {
-    event.preventDefault();
-    const updated = await credentials.saveUsername(normalizedUsername(), usernamePassword, usernameRecoveryKey);
-    if (updated) {
-      setUsername(updated);
-      closeUsernameDialog();
-    }
-  };
-
-  const prepareUsernameRecoveryReset = async () => {
-    const pending = await credentials.prepareUsernameRecoveryReset(usernamePassword);
-    if (pending) {
-      setPendingUsernameRecoveryReset(pending);
-      setUsernameRecoveryConfirmed(false);
-    }
-  };
-
-  const saveUsernameWithRecoveryReset = async () => {
-    const pending = pendingUsernameRecoveryReset;
-    if (!pending || !usernameRecoveryConfirmed) return;
-    const updated = await credentials.saveUsernameWithRecoveryReset(normalizedUsername(), usernamePassword, pending);
+  const saveUsername = async (proof: ReauthProof) => {
+    const updated = await credentials.saveUsername(normalizedUsername(), proof);
     if (updated) {
       setUsername(updated);
       closeUsernameDialog();
@@ -393,78 +358,6 @@ export function SettingsPanel({
     finally { setRevokingSessionId(""); }
   };
 
-  const openPinDialog = (mode: PinDialogMode) => {
-    if (!requireServerSession()) return;
-    setPinPassword("");
-    setNewPin("");
-    setPinDialogMode(mode);
-  };
-
-  const closePinDialog = () => {
-    setPinDialogMode(null);
-    setPinPassword("");
-    setNewPin("");
-    credentials.discardPending();
-  };
-
-  const savePin = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await credentials.savePin(pinPassword, newPin)) closePinDialog();
-  };
-
-  const removePin = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await credentials.removePin(pinPassword)) {
-      setAutoLock(0);
-      closePinDialog();
-    }
-  };
-
-  const updateAutoLock = async (minutes: number) => {
-    const previous = autoLock;
-    setAutoLock(minutes);
-    const ok = await credentials.updateAutoLock(minutes);
-    if (!ok) setAutoLock(previous);
-  };
-
-  const openAccountCredentialDialog = (mode: AccountCredentialDialogMode) => {
-    if (!requireServerSession()) return;
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    setRecoveryPassword("");
-    setNewRecoveryKey("");
-    setNewRecoveryConfirmed(false);
-    setAccountCredentialDialogMode(mode);
-  };
-
-  const closeAccountCredentialDialog = () => {
-    setAccountCredentialDialogMode(null);
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    setRecoveryPassword("");
-    setNewRecoveryKey("");
-    credentials.discardPending();
-  };
-
-  const changePassword = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await credentials.changePassword(currentPassword, newPassword, confirmPassword)) {
-      closeAccountCredentialDialog();
-    }
-  };
-
-  const resetRecoveryKey = async (event: FormEvent) => {
-    event.preventDefault();
-    const code = await credentials.resetRecoveryKey(recoveryPassword);
-    if (code) {
-      setRecoveryPassword("");
-      setNewRecoveryKey(code);
-      setNewRecoveryConfirmed(false);
-    }
-  };
-
   const contentRef = useRef<HTMLDivElement>(null);
   const changeTab = (next: SettingsTab) => {
     setTab(next);
@@ -476,9 +369,7 @@ export function SettingsPanel({
   const trashProps = { trashItems, purging, onRestoreTrash, onPurgeTrash, onClearTrash, onNotify };
   if (initialTab === "trash") return <TrashManagerContent {...trashProps} confirmationDialog={confirmationDialog} />;
 
-  const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
-  const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
-  const backButton = <SettingsBackButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} />;
+  const backButton = <SettingsBackButton label={t("settings.close")} disabled={!securityDismissible} />;
   const logoutButton = <SettingsButton icon={LogOut} variant={compactTabs ? "destructive" : "ghost"} className="settings-sign-out"
     onClick={() => setLogoutConfirming(true)}>{t(compactTabs ? "settings.logoutThisDevice" : "app.logout")}</SettingsButton>;
 
@@ -592,35 +483,21 @@ export function SettingsPanel({
             <span className="profile-identity"><strong>{user.displayName}</strong><small>@{user.username}</small></span>
             <SettingsButton icon={Pencil} disabled={busy || !serverSessionVerified} onClick={openProfileDialog}>{t("settings.editProfile")}</SettingsButton>
           </div>
-          <PasskeySettings actions={credentials} online={serverSessionVerified} remembered={credential?.mode === "remembered"}
-            localCredentialId={devicePasskey(credential)?.credentialId}>{({ login, localUnlock, canRecoverPassword }) => <>
-              <SettingsSection title={t("totp.signInSecurity")}>
-                <SettingsItem title={t("auth.masterPassword")} description={t("settings.changePasswordHelp")}>
-                  <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("password")}>{t("settings.changePassword")}</SettingsButton>
-                  {canRecoverPassword && <PasskeyPasswordRecovery actions={credentials} disabled={busy || !serverSessionVerified}
-                    onCommitted={() => setTotpRevision((revision) => revision + 1)} />}
-                </SettingsItem>
-                <TotpSettings key={totpRevision} actions={credentials} online={serverSessionVerified} />
-                {login}
-              </SettingsSection>
-              <SettingsSection title={t("totp.accountRecovery")}>
-                <SettingsItem title={t("settings.recoveryKey")} description={t("settings.recoveryHelp")}>
-                  <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("recovery")}>{t("settings.resetRecovery")}</SettingsButton>
-                </SettingsItem>
-              </SettingsSection>
-              <SettingsSection title={t("totp.localUnlock")}>
-                <SettingsItem title={t("settings.devicePin")} description={t(hasDevicePin(credential) ? "settings.pinConfiguredHelp" : "settings.pinHelp")}>
-                  <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("save")}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>
-                  {hasDevicePin(credential) && <SettingsButton icon={Trash2} type="button" variant="destructive" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("remove")}>{t("settings.removePin")}</SettingsButton>}
-                </SettingsItem>
-                {localUnlock}
-                <SettingsItem title={t("settings.autoLockAfter")} description={t("settings.autoLockHelp")}>{(control) => <Select {...control} disabled={busy} value={autoLock}
-                  items={[{ value: 0, label: t("settings.offDefault") }, ...[1, 2, 5, 10, 15, 30, 60].map((minutes) => ({
-                    value: minutes, label: t(minutes === 1 ? "settings.minute" : "settings.minutes", { count: minutes })
-                  }))]} onValueChange={(minutes) => void updateAutoLock(minutes)} />}</SettingsItem>
-              </SettingsSection>
-            </>}
-          </PasskeySettings>
+          <SecuritySettingsCard
+            username={user.username}
+            actions={credentials}
+            online={serverSessionVerified}
+            initialRecoveryRotate={initialRecoveryRotate}
+            onRecoveryRotateHandled={onRecoveryRotateHandled}
+            onSecurityContextChange={handleSecurityContextChange}
+            onDismissibleChange={setSecurityDismissible}
+          />
+          <LocalLockSettingsCard
+            credential={credential}
+            actions={credentials}
+            online={serverSessionVerified}
+            securityContext={securityContext}
+          />
           <SettingsSection title={t("settings.loginDevices")}>
             <p className="settings-help">{t("settings.loginDevicesHelp")}</p>
             {sessionsLoading && !deviceEndpoints && <p className="settings-help">{t("settings.loadingDevices")}</p>}
@@ -759,104 +636,19 @@ export function SettingsPanel({
       </div>
     </AppDialog>}</DialogPresence>
 
-    <DialogPresence value={usernameDialogOpen}>{() => <AppDialog className="danger-confirm username-change-dialog settings-section" title={pendingUsernameRecoveryReset ? t("settings.saveReplacementRecovery") : t("settings.verifyUsernameChange")} onClose={closeUsernameDialog} dismissible={!busy}>
-      {!pendingUsernameRecoveryReset ? <>
-        <p>{t("settings.usernameVerificationHelp")}</p>
-        <form className="compact-form" onSubmit={saveUsername}>
-          <Field><FieldLabel>{t("auth.currentPassword")}<Input type="password" value={usernamePassword} onChange={(event) => setUsernamePassword(event.target.value)} autoComplete="current-password" autoFocus required /></FieldLabel></Field>
-          <Field><FieldLabel>{t("auth.recoveryKey")}<Input type="password" value={usernameRecoveryKey} onChange={(event) => setUsernameRecoveryKey(event.target.value)} autoComplete="off" required /></FieldLabel></Field>
-          <div className="settings-actions">
-            <SettingsButton icon={KeyRound} type="button" disabled={busy || !usernamePassword} onClick={() => void prepareUsernameRecoveryReset()}>{t("settings.resetRecoveryAndContinue")}</SettingsButton>
-            <SettingsButton type="submit" icon={Check} variant="default" disabled={busy}>{t("settings.confirmUsernameChange")}</SettingsButton>
-          </div>
-        </form>
-      </> : <>
-        <p>{t("settings.replacementRecoveryHelp")}</p>
-        <div className="recovery-result">
-          <Textarea readOnly rows={3} value={pendingUsernameRecoveryReset.recoveryCode} />
-          <div className="settings-actions">
-            <SettingsButton icon={Copy} type="button" onClick={() => void navigator.clipboard.writeText(pendingUsernameRecoveryReset.recoveryCode)}>{t("common.copy")}</SettingsButton>
-            <SettingsButton icon={Download} type="button" onClick={() => downloadRecoveryKey(normalizedUsername(), pendingUsernameRecoveryReset.recoveryCode)}>{t("common.download")}</SettingsButton>
-          </div>
-          <label className="recovery-confirm">
-            <Checkbox checked={usernameRecoveryConfirmed} onCheckedChange={(checked) => setUsernameRecoveryConfirmed(checked)} />
-            <span>{t("auth.recovery.confirm")}</span>
-          </label>
-        </div>
-        <div className="settings-actions">
-          <SettingsButton icon={X} type="button" disabled={busy} onClick={closeUsernameDialog}>{t("common.cancel")}</SettingsButton>
-          <SettingsButton icon={Check} type="button" variant="default" disabled={busy || !usernameRecoveryConfirmed} onClick={() => void saveUsernameWithRecoveryReset()}>{t("settings.finishUsernameChange")}</SettingsButton>
-        </div>
-      </>}
-    </AppDialog>}</DialogPresence>
-
-    <DialogPresence value={pinDialogMode}>{(mode) => <AppDialog className="danger-confirm pin-change-dialog settings-section" title={t(mode === "save" ? (hasDevicePin(credential) ? "settings.changePin" : "settings.setPin") : "settings.removePin")} onClose={closePinDialog} dismissible={!busy}>
-      <p>{t(mode === "save" ? "settings.pinVerificationHelp" : "settings.removePinHelp")}</p>
-      {mode === "save" ? (
-        <form className="compact-form" onSubmit={savePin}>
-          <Field><FieldLabel>{t("auth.masterPassword")}<Input type="password" autoComplete="current-password" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="next" autoFocus required /></FieldLabel></Field>
-          <Field><FieldLabel>{t("settings.newPin")}<Input type="password" minLength={4} value={newPin} onChange={(event) => setNewPin(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" placeholder={t("settings.pinMin")} required /></FieldLabel></Field>
-          <div className="settings-actions">
-            <SettingsButton icon={X} type="button" disabled={busy} onClick={closePinDialog}>{t("common.cancel")}</SettingsButton>
-            <SettingsButton icon={KeyRound} type="submit" variant="default" disabled={busy}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>
-          </div>
-        </form>
-      ) : (
-        <form className="compact-form" onSubmit={removePin}>
-          <Field><FieldLabel>{t("auth.masterPassword")}<Input type="password" autoComplete="current-password" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} autoFocus required /></FieldLabel></Field>
-          <div className="settings-actions">
-            <SettingsButton icon={X} type="button" disabled={busy} onClick={closePinDialog}>{t("common.cancel")}</SettingsButton>
-            <SettingsButton icon={KeyRound} type="submit" variant="destructive" disabled={busy}>{t("settings.removePin")}</SettingsButton>
-          </div>
-        </form>
-      )}
-    </AppDialog>}</DialogPresence>
-
-    <DialogPresence value={accountCredentialDialogMode}>{(mode) => <AppDialog className="danger-confirm account-credential-dialog settings-section" title={t(mode === "password" ? "settings.changePassword" : "settings.resetRecovery")} onClose={closeAccountCredentialDialog} dismissible={!busy && !newRecoveryKey}>
-      {mode === "password" ? <>
-        <p>{t("settings.changePasswordHelp")}</p>
-        <form className="compact-form" onSubmit={changePassword}>
-          <Field><FieldLabel>{t("auth.currentPassword")}<Input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="next" autoFocus required /></FieldLabel></Field>
-          <Field>
-            <FieldLabel>{t("auth.newMasterPassword")}<Input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="next" required /></FieldLabel>
-            {showNewPasswordMin && <p className="settings-help" role="status">{t("auth.newPasswordMin")}</p>}
-          </Field>
-          <Field>
-            <FieldLabel>{t("auth.confirmNewPassword")}<Input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" required /></FieldLabel>
-            {showNewPasswordMismatch && <p className="settings-help" role="status">{t("auth.newPasswordMismatch")}</p>}
-          </Field>
-          <div className="settings-actions">
-            <SettingsButton icon={X} type="button" disabled={busy} onClick={closeAccountCredentialDialog}>{t("common.cancel")}</SettingsButton>
-            <SettingsButton icon={KeyRound} type="submit" variant="default" disabled={busy}>{t("settings.changePassword")}</SettingsButton>
-          </div>
-        </form>
-      </> : !newRecoveryKey ? <>
-        <p>{t("settings.recoveryHelp")}</p>
-        <form className="compact-form" onSubmit={resetRecoveryKey}>
-          <Field><FieldLabel>{t("auth.currentPassword")}<Input type="password" autoComplete="current-password" value={recoveryPassword} onChange={(event) => setRecoveryPassword(event.target.value)} autoFocus required /></FieldLabel></Field>
-          <div className="settings-actions">
-            <SettingsButton icon={X} type="button" disabled={busy} onClick={closeAccountCredentialDialog}>{t("common.cancel")}</SettingsButton>
-            <SettingsButton icon={KeyRound} type="submit" variant="default" disabled={busy}>{t("settings.resetRecovery")}</SettingsButton>
-          </div>
-        </form>
-      </> : <>
-        <p>{t("settings.recoveryHelp")}</p>
-        <div className="recovery-result">
-          <strong>{t("settings.recoveryShownOnce")}</strong>
-          <Textarea readOnly rows={3} value={newRecoveryKey} />
-          <div className="settings-actions">
-            <SettingsButton icon={Copy} type="button" onClick={() => void navigator.clipboard.writeText(newRecoveryKey)}>{t("common.copy")}</SettingsButton>
-            <SettingsButton icon={Download} type="button" onClick={() => downloadRecoveryKey(user.username, newRecoveryKey)}>{t("common.download")}</SettingsButton>
-          </div>
-          <label className="recovery-confirm">
-            <Checkbox checked={newRecoveryConfirmed} onCheckedChange={(checked) => setNewRecoveryConfirmed(checked)} />
-            <span>{t("auth.recovery.confirm")}</span>
-          </label>
-          <div className="settings-actions">
-            <SettingsButton icon={Check} type="button" variant="default" disabled={!newRecoveryConfirmed} onClick={closeAccountCredentialDialog}>{t("settings.savedRecovery")}</SettingsButton>
-          </div>
-        </div>
-      </>}
+    <DialogPresence value={usernameDialogOpen}>{() => <AppDialog className="danger-confirm username-change-dialog settings-section" title={t("settings.verifyUsernameChange")} onClose={closeUsernameDialog} dismissible={!busy}>
+      <SecurityReauth
+        purpose="username.change"
+        actions={credentials}
+        totpEnabled={securityContext.totpEnabled}
+        canUsePasskey={securityContext.canUsePasskey}
+        keepPendingWrapKey
+        description={t("settings.usernameVerificationHelp")}
+        submitLabel={t("settings.confirmUsernameChange")}
+        disabled={busy || !serverSessionVerified}
+        onCancel={closeUsernameDialog}
+        onVerified={saveUsername}
+      />
     </AppDialog>}</DialogPresence>
 
     <DialogPresence value={logoutConfirming}>{() => <ConfirmationDialog className="logout-confirm" title={t("settings.logoutTitle")}

@@ -17,7 +17,8 @@ vi.mock("../crypto/client", () => ({
     prepareLogin: vi.fn(),
     unlockVault: vi.fn(),
     createRegistration: vi.fn(),
-    unlockRecovery: vi.fn(),
+    deriveRecoveryAuthSecret: vi.fn(),
+    unlockAccountRecovery: vi.fn(),
     rewrapPassword: vi.fn()
   }
 }));
@@ -77,7 +78,8 @@ describe("AuthScreen account entry points", () => {
     expect(container.textContent).not.toContain("笔记在浏览器中解密");
     expect(button(container, "登录")).toBeTruthy();
     expect(button(container, "注册")).toBeTruthy();
-    expect(button(container, "忘记密码")).toBeTruthy();
+    expect(button(container, "恢复账户")).toBeTruthy();
+    expect(container.textContent).not.toContain("忘记密码");
     expect(container.textContent).not.toContain("返回");
   });
 
@@ -93,10 +95,10 @@ describe("AuthScreen account entry points", () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
-  it("returns from password recovery to login before leaving the screen", async () => {
+  it("returns from account recovery to login before leaving the screen", async () => {
     const onBack = vi.fn();
     const container = await renderAuth({ allowRegistration: true, bootstrapAllowed: false }, { onBack });
-    await click(button(container, "忘记密码"));
+    await click(button(container, "恢复账户"));
 
     const back = button(container, "返回");
     expect(container.querySelectorAll(".auth-entry > button")).toHaveLength(1);
@@ -129,7 +131,7 @@ describe("AuthScreen account entry points", () => {
     expect(language.textContent).toBe("English");
     expect(language.getAttribute("aria-expanded")).toBe("false");
     expect(button(container, "Log in")).toBeTruthy();
-    expect(button(container, "Forgot password")).toBeTruthy();
+    expect(button(container, "Recover account")).toBeTruthy();
     expect(document.documentElement.lang).toBe("en");
     expect(localStorage.getItem("webmd-notes-language")).toBe("en");
   });
@@ -162,10 +164,8 @@ describe("AuthScreen account entry points", () => {
     expect(container.textContent).not.toContain("使用激活码注册");
   });
 
-  it("requires explicit recovery-key confirmation and reports a successful copy", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    const container = await renderAuth({ allowRegistration: false, bootstrapAllowed: true });
+  it("skips mandatory recovery key on registration and offers optional TOTP onboarding", async () => {
+    const container = await renderAuth({ allowRegistration: false, bootstrapAllowed: true, totp: true } as never);
     await click(button(container, "注册"));
     const form = container.querySelector("form")!;
     const textInputs = [...form.querySelectorAll<HTMLInputElement>("input:not([type='password'])")];
@@ -179,38 +179,30 @@ describe("AuthScreen account entry points", () => {
       kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 64, version: 1 },
       wrappedVaultKey: "wrapped",
       wrappedVaultNonce: "nonce",
-      recoveryAuthSecret: "recovery-auth",
-      recoveryWrappedVaultKey: "recovery-wrapped",
-      recoveryWrappedVaultNonce: "recovery-nonce",
-      recoveryCode: "recovery-code",
       envelopeBinding: { version: 2, context: "abcdefghijklmnopqrstuv" }
     });
     vi.mocked(api).mockResolvedValueOnce({
       user: { id: "user-id", username: "audit-user", displayName: "Audit user", role: "admin" },
-      endpoint: { id: "endpoint-id", remembered: false }
+      endpoint: { id: "endpoint-id", remembered: false },
+      sessionId: "session-id",
+      onboardingTicket: "a".repeat(43)
     });
     vi.mocked(cryptoClient.lock).mockResolvedValue(undefined);
 
     await click(button(container, "创建账户"));
     await act(async () => { await Promise.resolve(); });
 
-    expect(container.querySelector("h1")?.textContent).toBe("保存恢复密钥");
-    expect(button(container, "已保存恢复密钥").disabled).toBe(true);
-    expect(button(container, "下载恢复密钥")).toBeTruthy();
-    await click(button(container, "复制恢复密钥"));
-    expect(writeText).toHaveBeenCalledWith("recovery-code");
-    expect(button(container, "恢复密钥已复制")).toBeTruthy();
-
-    const confirmation = container.querySelector(".recovery-confirm input") as HTMLInputElement;
-    await act(async () => confirmation.click());
-    expect(button(container, "已保存恢复密钥").disabled).toBe(false);
+    expect(container.querySelector("h1")?.textContent).toBe("两步验证");
+    expect(container.textContent).not.toContain("保存恢复密钥");
+    expect(button(container, "设置两步验证")).toBeTruthy();
+    expect(button(container, "暂时跳过")).toBeTruthy();
   });
 
-  it("explains recovery-key password reset", async () => {
+  it("explains recovery-key account recovery", async () => {
     const container = await renderAuth({ allowRegistration: true, bootstrapAllowed: false });
-    await click(button(container, "忘记密码"));
-    expect(container.querySelector("h1")?.textContent).toBe("重置主密码");
-    expect(container.textContent).toContain("可用恢复密钥重置主密码。如果两者均丢失，笔记将无法恢复。");
+    await click(button(container, "恢复账户"));
+    expect(container.querySelector("h1")?.textContent).toBe("恢复账户");
+    expect(container.textContent).toContain("输入用户名和账户恢复密钥");
     const recoveryInput = [...container.querySelectorAll("input")].find((input) => input.labels?.[0]?.textContent === "恢复密钥");
     expect(recoveryInput).toMatchObject({ type: "text", required: true });
   });

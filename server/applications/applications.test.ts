@@ -381,17 +381,72 @@ describe("application grants and encrypted adapters", () => {
 
   it.each(["password", "recover"])("revokes applications through the actual %s endpoint", async (action) => {
     const account = registration("alpha");
-    const payload = { newAuthSecret: "next-derived-auth-secret-000001", newKdfSalt: "x".repeat(24), newKdfParams: account.kdfParams,
-      newWrappedVaultKey: "z".repeat(32), newWrappedVaultNonce: "y".repeat(24),
-      ...(action === "password" ? { currentAuthSecret: account.authSecret } : { username: account.username, recoveryAuthSecret: account.recoveryAuthSecret }) };
-    expect((await browserInject(app, { method: "POST", url: `/api/auth/${action}`, headers: browser(), payload })).statusCode).toBe(200);
+    const replacement = {
+      newAuthSecret: "next-derived-auth-secret-000001",
+      newKdfSalt: "x".repeat(24),
+      newKdfParams: account.kdfParams,
+      newWrappedVaultKey: "z".repeat(32),
+      newWrappedVaultNonce: "y".repeat(24)
+    };
+    if (action === "password") {
+      const reauth = await browserInject(app, {
+        method: "POST",
+        url: "/api/account/reauth/password",
+        headers: browser(),
+        payload: { purpose: "password.change", authSecret: account.authSecret }
+      });
+      expect(reauth.statusCode).toBe(200);
+      expect((await browserInject(app, {
+        method: "POST",
+        url: "/api/auth/password",
+        headers: browser(),
+        payload: { ...replacement, ticket: reauth.json<{ ticket: string }>().ticket }
+      })).statusCode).toBe(200);
+    } else {
+      const setTicket = (await browserInject(app, {
+        method: "POST",
+        url: "/api/account/reauth/password",
+        headers: browser(),
+        payload: { purpose: "recovery-key.set", authSecret: account.authSecret }
+      })).json<{ ticket: string }>().ticket;
+      expect((await browserInject(app, {
+        method: "POST",
+        url: "/api/account/recovery-key",
+        headers: browser(),
+        payload: {
+          ticket: setTicket,
+          recoveryAuthSecret: account.recoveryAuthSecret,
+          wrappedVaultKey: "z".repeat(32),
+          wrappedVaultNonce: "y".repeat(24)
+        }
+      })).statusCode).toBe(200);
+      const verified = await browserInject(app, {
+        method: "POST",
+        url: "/api/auth/recovery/verify",
+        headers: browser(),
+        payload: { username: account.username, recoveryAuthSecret: account.recoveryAuthSecret }
+      });
+      expect(verified.statusCode).toBe(200);
+      expect((await browserInject(app, {
+        method: "POST",
+        url: "/api/auth/recovery/complete",
+        headers: browser(),
+        payload: { ...replacement, ticket: verified.json<{ ticket: string }>().ticket, totpMode: "disable" }
+      })).statusCode).toBe(200);
+    }
     expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).json().code).toBe("APPLICATION_REVOKED");
   });
 
   it("keeps application authorization independent of recovery-key rotation and browser logout", async () => {
     const account = registration("alpha");
+    const ticket = (await browserInject(app, {
+      method: "POST",
+      url: "/api/account/reauth/password",
+      headers: browser(),
+      payload: { purpose: "recovery-key.set", authSecret: account.authSecret }
+    })).json<{ ticket: string }>().ticket;
     expect((await browserInject(app, { method: "POST", url: "/api/account/recovery-key", headers: browser(), payload: {
-      currentAuthSecret: account.authSecret, recoveryAuthSecret: "rotated-recovery-secret-000001", recoveryWrappedVaultKey: "z".repeat(32), recoveryWrappedVaultNonce: "y".repeat(24)
+      ticket, recoveryAuthSecret: "rotated-recovery-secret-000001", wrappedVaultKey: "z".repeat(32), wrappedVaultNonce: "y".repeat(24)
     } })).statusCode).toBe(200);
     expect((await browserInject(app, { method: "POST", url: "/api/auth/logout", headers: browser() })).statusCode).toBe(200);
     expect((await appInject({ method: "GET", url: "/api/apps/v3/connection", headers: { authorization: bearer } })).statusCode).toBe(200);

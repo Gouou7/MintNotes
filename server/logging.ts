@@ -285,8 +285,10 @@ export interface ServerLogEventFields {
   "auth.logged_out": { actorRef: LogReference; endpointRef: LogReference };
   "auth.recovery_succeeded": { actorRef: LogReference };
   "auth.password_changed": { actorRef: LogReference };
+  "auth.recovery_key_added": { actorRef: LogReference };
   "auth.recovery_key_rotated": { actorRef: LogReference };
-  "account.username_changed": { actorRef: LogReference; recoveryKeyReplaced: boolean };
+  "auth.recovery_key_revoked": { actorRef: LogReference };
+  "account.username_changed": { actorRef: LogReference };
   "account.endpoint_changed": { actorRef: LogReference; endpointRef: LogReference; action: "removed" | "signed_out" };
   "admin.account_setup_created": { actorRef: LogReference; setupRef: LogReference; expiresInHours: number };
   "admin.account_setup_deleted": { actorRef: LogReference; setupRef: LogReference };
@@ -313,7 +315,9 @@ const EVENT_MESSAGES: Record<keyof ServerLogEventFields, string> = {
   "auth.logged_out": "endpoint logged out",
   "auth.recovery_succeeded": "account recovery succeeded",
   "auth.password_changed": "password changed",
+  "auth.recovery_key_added": "recovery key added",
   "auth.recovery_key_rotated": "recovery key rotated",
+  "auth.recovery_key_revoked": "recovery key revoked",
   "account.username_changed": "username changed",
   "account.endpoint_changed": "trusted endpoint changed",
   "admin.account_setup_created": "account setup created",

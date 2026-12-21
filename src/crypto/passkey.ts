@@ -16,6 +16,7 @@ export interface AccountPasskey {
   rpId: string;
   createdAt: string;
   lastUsedAt: string | null;
+  envelope?: PasskeyEnvelope;
 }
 
 export interface PasskeyDirectory {
@@ -125,4 +126,24 @@ export async function requestLocalPasskey(credentialId: string, rpId: string) {
     throw new Error("PASSKEY_VERIFICATION_FAILED");
   }
   return result;
+}
+
+export async function requestAnyLocalPasskey(credentials: Array<{ credentialId: string; rpId: string }>) {
+  const first = credentials[0];
+  if (!first) throw new Error("PASSKEY_VERIFICATION_FAILED");
+  const rpId = first.rpId;
+  const matching = credentials.filter((entry) => entry.rpId === rpId);
+  const result = await requestPasskey({
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    rpId,
+    allowCredentials: matching.map((entry) => ({ id: credentialIdBytes(entry.credentialId), type: "public-key" as const })),
+    userVerification: "required",
+    timeout: 90_000
+  });
+  const selected = matching.find((entry) => entry.credentialId === result.credential.id);
+  if (!selected) {
+    new Uint8Array(result.prf).fill(0);
+    throw new Error("PASSKEY_VERIFICATION_FAILED");
+  }
+  return { credentialId: selected.credentialId, rpId: selected.rpId, prf: result.prf };
 }

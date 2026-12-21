@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, createApiClient } from "../../api";
 import { createCryptoClient, type CryptoClient } from "../../crypto/client";
 import {
-  clearPinRefreshGrant, clearPendingEndpointRevocation, flushPendingEndpointRevocations,
-  getDeviceUnlock, getRememberedOfflineDevice, grantPinRefresh, hasDevicePin,
-  rememberDeviceUnlock, restoreDeviceUnlock, unlockDeviceWithPin, updateVerifiedDeviceSession, verifiedSessionForCredential,
-  devicePasskey, dropRevokedDevicePasskey, requiresDeviceUnlock, unlockDeviceWithPasskey
+  clearPinRefreshGrant, clearPendingEndpointRevocation, devicePasskeys, dropRevokedDevicePasskeys,
+  flushPendingEndpointRevocations, getDeviceUnlock, getRememberedOfflineDevice, grantPinRefresh,
+  rememberDeviceUnlock, requiresDeviceUnlock, restoreDeviceUnlock, syncDevicePasskeys,
+  unlockDeviceWithPasskey, unlockDeviceWithPin, updateVerifiedDeviceSession, verifiedSessionForCredential
 } from "../../crypto/deviceUnlock";
-import { requestLocalPasskey } from "../../crypto/passkey";
+import { requestAnyLocalPasskey, type PasskeyDirectory } from "../../crypto/passkey";
 import { deleteLocalUserData, localDb, type DeviceUnlockCredential } from "../../storage/database";
 import { createDiagnosticStorage } from "../../storage/diagnostics";
 import type { AuthEndpoint, BrowserSession, User } from "../../types";
@@ -69,6 +69,7 @@ export function useSessionController() {
   const authWorker = useRef<CryptoClient | null>(null);
   const verifyFlight = useRef(false);
   const changing = useRef(false);
+  const lastPasskeyUnlockId = useRef<string | undefined>(undefined);
   const workspaceVisible = useRef(false);
   workspaceVisible.current = !chooser && !login && !restoring;
 
@@ -179,7 +180,7 @@ export function useSessionController() {
     };
     instance.transport.bindSession(session?.sessionId);
     if (session) storeSessionLink(instance, session);
-    if (allowPinRefresh && account.credential && hasDevicePin(account.credential)) {
+    if (allowPinRefresh && account.credential && requiresDeviceUnlock(account.credential)) {
       await grantPinRefresh(account.credential, worker, selection.generation);
     }
     instance.diagnostics = new DiagnosticLog(createDiagnosticStorage(account.user.id, worker));
@@ -213,25 +214,49 @@ export function useSessionController() {
     }
   }
 
-  async function checkDeviceTrust(account: Account, session: BrowserSession) {
-    const passkey = devicePasskey(account.credential);
+  async function checkDeviceTrust(account: Account, session: BrowserSession, usedPasskeyId?: string) {
+    const passkeys = devicePasskeys(account.credential);
+    const passkeyIds = passkeys.map((entry) => entry.credentialId);
     const grant = session.endpoint.remembered ? await localDb.deviceGrants.get(account.user.id) : undefined;
     const grantId = grant?.passkeyId && grant.endpointId === account.endpoint.id ? grant.id : undefined;
-    if (!passkey && !grantId) return false;
+    if (!usedPasskeyId && !passkeyIds.length && !grantId) return { usedRevoked: false, revokedIds: [] as string[] };
     const transport = createApiClient({ requireSession: true });
     transport.bindSession(session.sessionId);
-    const result = await transport.api<{ passkeyValid: boolean; grantValid: boolean }>("/api/auth/device/status", {
-      method: "POST", body: JSON.stringify({ passkeyId: passkey?.credentialId, grantId })
+    const result = await transport.api<{ passkeyValid: boolean; grantValid: boolean; validPasskeyIds?: string[] }>("/api/auth/device/status", {
+      method: "POST",
+      body: JSON.stringify({
+        passkeyId: usedPasskeyId,
+        passkeyIds: passkeyIds.length ? passkeyIds : undefined,
+        grantId
+      })
     });
     if (!result.grantValid) throw new ApiError("Device verification required", 401, { code: "DEVICE_REAUTH_REQUIRED" });
-    return !result.passkeyValid;
+    const validSet = result.validPasskeyIds ? new Set(result.validPasskeyIds) : null;
+    const revokedIds = validSet ? passkeyIds.filter((id) => !validSet.has(id)) : [];
+    const usedRevoked = Boolean(usedPasskeyId && !result.passkeyValid);
+    if (usedRevoked && !revokedIds.includes(usedPasskeyId!)) revokedIds.push(usedPasskeyId!);
+    return { usedRevoked, revokedIds };
   }
 
-  async function removeRevokedLocalMethod(account: Account) {
-    const passkey = devicePasskey(account.credential);
-    return passkey
-      ? await dropRevokedDevicePasskey(account.user.id, account.endpoint.id, passkey.credentialId) ?? null
-      : account.credential;
+  async function syncAccountPasskeys(
+    account: Account,
+    session: BrowserSession,
+    worker: CryptoClient,
+    generation?: string
+  ): Promise<DeviceUnlockCredential | null> {
+    try {
+      const transport = createApiClient({ requireSession: true });
+      transport.bindSession(session.sessionId);
+      const directory = await transport.api<PasskeyDirectory>("/api/account/passkeys");
+      return await syncDevicePasskeys(account.user.id, account.endpoint.id, directory, worker, generation) ?? account.credential;
+    } catch {
+      return account.credential;
+    }
+  }
+
+  async function removeRevokedLocalMethods(account: Account, revokedIds: string[]) {
+    if (!revokedIds.length) return account.credential;
+    return await dropRevokedDevicePasskeys(account.user.id, account.endpoint.id, revokedIds) ?? null;
   }
 
   async function reverify() {
@@ -261,17 +286,38 @@ export function useSessionController() {
             }
             return;
           }
-          if (await checkDeviceTrust(instance.account, session)) {
-            const credential = await removeRevokedLocalMethod(instance.account);
+          const trust = await checkDeviceTrust(instance.account, session, lastPasskeyUnlockId.current);
+          if (trust.usedRevoked) {
+            const credential = await removeRevokedLocalMethods(instance.account, trust.revokedIds);
+            lastPasskeyUnlockId.current = undefined;
             instance.account = { ...instance.account, credential };
             instance.online = null;
             instance.transport.bindSession(undefined);
             setOnline(false);
             if (!await leaveWorkspace()) return;
-            if (credential) setLocked(instance.account);
+            if (credential && requiresDeviceUnlock(credential)) setLocked(instance.account);
             else setLogin(true);
             setError("reauth");
             return;
+          }
+          if (trust.revokedIds.length) {
+            const credential = await removeRevokedLocalMethods(instance.account, trust.revokedIds);
+            instance.account = { ...instance.account, credential };
+            if (!credential) {
+              instance.online = null;
+              instance.transport.bindSession(undefined);
+              setOnline(false);
+              if (!await leaveWorkspace()) return;
+              setLogin(true);
+              setError("reauth");
+              return;
+            }
+          }
+          const syncedCredential = await syncAccountPasskeys(instance.account, session, instance.cryptoClient, instance.generation);
+          if (current.current !== instance || instance.abort.signal.aborted) return;
+          if (syncedCredential !== instance.account.credential) {
+            instance.account = { ...instance.account, credential: syncedCredential };
+            setWorkspace({ ...instance });
           }
           instance.online = session;
           if (JSON.stringify(instance.account.user) !== JSON.stringify(session.user)) {
@@ -320,14 +366,27 @@ export function useSessionController() {
     setChooser((await refreshAccounts()).length > 0);
   }
 
-  async function openAccount(account: Account, pin?: string, allowReload = false, passkeyPrf?: ArrayBuffer) {
+  async function openAccount(
+    account: Account,
+    pin?: string,
+    allowReload = false,
+    passkeyUnlock?: { credentialId: string; rpId: string; prf: ArrayBuffer }
+  ) {
     const credential = account.credential;
     if (!credential) return;
     const worker = createCryptoClient();
     try {
       const selection = await readSelection();
-      if (passkeyPrf) {
-        if (!await unlockDeviceWithPasskey(credential, passkeyPrf, worker)) return "invalid";
+      if (passkeyUnlock) {
+        if (!await unlockDeviceWithPasskey(
+          credential,
+          passkeyUnlock.credentialId,
+          passkeyUnlock.rpId,
+          passkeyUnlock.prf,
+          worker,
+          selection?.generation
+        )) return "invalid";
+        lastPasskeyUnlockId.current = passkeyUnlock.credentialId;
       } else if (pin !== undefined) {
         const link = linkFor(account, selection?.generation);
         const result = await unlockDeviceWithPin(account.user.id, account.endpoint.id, pin, worker, link?.sessionId);
@@ -337,6 +396,7 @@ export function useSessionController() {
           await invalidateTrust(account);
           return "exhausted";
         }
+        lastPasskeyUnlockId.current = undefined;
       } else if (!await restoreDeviceUnlock(account.user.id, account.endpoint.id, allowReload, worker, selection?.generation)) {
         if (requiresDeviceUnlock(credential)) setLocked(account);
         else { setLogin(true); setError("reauth"); }
@@ -345,15 +405,29 @@ export function useSessionController() {
       let session: BrowserSession | null;
       try {
         session = await connect(account, worker);
-        if (session && await checkDeviceTrust(account, session)) {
-          const updated = await removeRevokedLocalMethod(account);
-          account = { ...account, credential: updated };
-          if (passkeyPrf || !updated) {
-            setLocked(updated ? account : null);
-            if (!updated) setLogin(true);
+        if (session) {
+          const trust = await checkDeviceTrust(account, session, passkeyUnlock?.credentialId);
+          if (trust.usedRevoked) {
+            const updated = await removeRevokedLocalMethods(account, trust.revokedIds);
+            lastPasskeyUnlockId.current = undefined;
+            account = { ...account, credential: updated };
+            setLocked(updated && requiresDeviceUnlock(updated) ? account : null);
+            if (!updated || !requiresDeviceUnlock(updated)) setLogin(true);
             setError("reauth");
             return;
           }
+          if (trust.revokedIds.length) {
+            const updated = await removeRevokedLocalMethods(account, trust.revokedIds);
+            account = { ...account, credential: updated };
+            if (!updated) {
+              setLocked(null);
+              setLogin(true);
+              setError("reauth");
+              return;
+            }
+          }
+          const synced = await syncAccountPasskeys(account, session, worker, selection?.generation);
+          account = { ...account, credential: synced };
         }
       } catch (reason) {
         if (!(reason instanceof ApiError) || reason.data.code !== "DEVICE_REAUTH_REQUIRED") throw reason;
@@ -364,7 +438,7 @@ export function useSessionController() {
         setLogin(true);
         return;
       }
-      await mountWorkspace(account, worker, session, !passkeyPrf);
+      await mountWorkspace(account, worker, session, true);
       if (navigator.onLine && !session && !await localDb.deviceGrants.get(account.user.id)) setError("reauth");
       return "ok";
     } finally {
@@ -494,15 +568,21 @@ export function useSessionController() {
     if (!session.sessionId) throw new Error("Browser session unavailable");
     const verified = await requestSession(session, worker, session.sessionId);
     if (!verified) throw new Error("Browser session unavailable");
+    lastPasskeyUnlockId.current = undefined;
     let credential: DeviceUnlockCredential | null = await rememberDeviceUnlock(
-      session.user, session.endpoint, session.endpoint.remembered ? "remembered" : "session", worker, source !== "passkey"
+      session.user, session.endpoint, session.endpoint.remembered ? "remembered" : "session", worker, true
     );
     await clearPendingEndpointRevocation(session.endpoint.id);
     if (session.endpoint.remembered && authSecret) await enrollDevice(session, worker, authSecret);
     if (!session.endpoint.remembered) await localDb.deviceGrants.delete(session.user.id);
-    const account = { user: session.user, endpoint: session.endpoint, credential };
-    if (await checkDeviceTrust(account, verified)) credential = await removeRevokedLocalMethod(account);
-    await mountWorkspace({ ...account, credential }, worker, verified, source !== "passkey");
+    let account: Account = { user: session.user, endpoint: session.endpoint, credential };
+    const trust = await checkDeviceTrust(account, verified);
+    if (trust.revokedIds.length) {
+      credential = await removeRevokedLocalMethods(account, trust.revokedIds);
+      account = { ...account, credential };
+    }
+    credential = await syncAccountPasskeys(account, verified, worker);
+    await mountWorkspace({ ...account, credential }, worker, verified, true);
     authWorker.current = null;
     await refreshAccounts();
   }
@@ -548,18 +628,18 @@ export function useSessionController() {
 
   const unlockWithPasskey = async () => {
     const account = locked;
-    const passkey = devicePasskey(account?.credential);
-    if (!account || !passkey) return;
+    const passkeys = devicePasskeys(account?.credential);
+    if (!account || !passkeys.length) return;
     const selection = await readSelection();
-    const { prf } = await requestLocalPasskey(passkey.credentialId, passkey.rpId);
+    const result = await requestAnyLocalPasskey(passkeys);
     try {
       return await action(async () => {
         const selected = await readSelection();
         if (current.current || selected?.closing || selected?.generation !== selection?.generation) return;
-        return openAccount(account, undefined, false, prf);
+        return openAccount(account, undefined, false, result);
       });
     } finally {
-      if (prf.byteLength) new Uint8Array(prf).fill(0);
+      if (result.prf.byteLength) new Uint8Array(result.prf).fill(0);
     }
   };
 

@@ -18,9 +18,8 @@ function insertUser(db: ReturnType<typeof openDatabase>, id: string, username: s
   db.prepare(`
     INSERT INTO users (
       id, username, display_name, role, auth_salt, auth_hash, kdf_salt, kdf_params,
-      wrapped_vault_key, wrapped_vault_nonce, recovery_auth_salt, recovery_auth_hash,
-      recovery_wrapped_vault_key, recovery_wrapped_vault_nonce, created_at
-    ) VALUES (?, ?, ?, ?, 'a', 'b', 'c', '{}', 'd', 'e', 'f', 'g', 'h', 'i', ?)
+      wrapped_vault_key, wrapped_vault_nonce, created_at
+    ) VALUES (?, ?, ?, ?, 'a', 'b', 'c', '{}', 'd', 'e', ?)
   `).run(id, username, username, role, new Date().toISOString());
 }
 

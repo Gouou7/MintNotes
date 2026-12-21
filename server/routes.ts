@@ -4,6 +4,7 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import { registerEndpointRoutes } from "./account/endpoints.js";
 import { registerProfileAssetRoutes } from "./account/profileAssets.js";
+import { registerRecoveryKeyRoutes } from "./account/recoveryKeyRoutes.js";
 import { registerAccountRoutes } from "./account/routes.js";
 import { registerAdminRoutes } from "./admin/routes.js";
 import { registerApplicationRoutes } from "./applications/routes.js";
@@ -11,8 +12,11 @@ import { registerAttachmentRoutes } from "./attachments/routes.js";
 import { registerBrowserSessionRoutes } from "./auth/browserRoutes.js";
 import { registerOriginProtection } from "./auth/originProtection.js";
 import { registerPasskeyRoutes } from "./auth/passkeyRoutes.js";
+import { registerReauthRoutes } from "./auth/reauthRoutes.js";
+import { registerRecoveryRoutes } from "./auth/recoveryRoutes.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import { createSessionService } from "./auth/sessionService.js";
+import { createTotpService } from "./auth/totpService.js";
 import { loadServerConfig, type ServerConfig } from "./config.js";
 import { openDatabase, type AppDatabase } from "./database.js";
 import { registerHistoryRoutes } from "./history/routes.js";
@@ -104,7 +108,9 @@ async function configureRoutes(
     const path = request.url.split("?")[0];
     if (request.method === "POST"
       && (["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume", "/api/auth/totp"].includes(path)
-        || path.startsWith("/api/auth/passkey/") || path === "/api/auth/totp/cancel")
+        || path.startsWith("/api/auth/passkey/")
+        || path.startsWith("/api/auth/recovery/")
+        || path === "/api/auth/totp/cancel")
       && request.headers["x-webmd-browser"] !== "1") {
       return reply.code(426).send({ error: "Client upgrade required", code: "BROWSER_UPGRADE_REQUIRED" });
     }
@@ -112,10 +118,14 @@ async function configureRoutes(
 
   app.get("/api/health", async () => ({ ok: true }));
 
-  const totp = registerAuthRoutes(app, { db, config, syncEvents, sessionService, logRefs });
+  const totpService = createTotpService({ db, config });
+  const reauthService = registerReauthRoutes(app, { db, config, sessionService, totpService });
+  registerAuthRoutes(app, { db, config, syncEvents, sessionService, totpService, reauthService, logRefs });
   registerBrowserSessionRoutes(app, sessionService, logRefs);
-  registerPasskeyRoutes(app, { db, config, sessionService, syncEvents, logRefs, totp });
-  registerAccountRoutes(app, { db, syncEvents, sessionService, logRefs });
+  registerPasskeyRoutes(app, { db, config, sessionService, syncEvents, reauthService });
+  registerRecoveryRoutes(app, { db, sessionService, totpService, syncEvents, logRefs });
+  registerRecoveryKeyRoutes(app, { db, sessionService, reauthService, logRefs });
+  registerAccountRoutes(app, { db, syncEvents, sessionService, reauthService, logRefs });
   registerProfileAssetRoutes(app, { db, config, authenticate });
   registerApplicationRoutes(app, { db, syncEvents, authenticate, config, logRefs });
   registerEndpointRoutes(app, { db, syncEvents, authenticate, logRefs });

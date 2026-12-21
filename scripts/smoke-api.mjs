@@ -109,10 +109,7 @@ async function register(username, authSecret, userAgent = "Mint Notes smoke brow
       kdfSalt: "s".repeat(24),
       kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 67108864, version: 1 },
       wrappedVaultKey: "v".repeat(32),
-      wrappedVaultNonce: "n".repeat(24),
-      recoveryAuthSecret: `r-${authSecret}`,
-      recoveryWrappedVaultKey: "w".repeat(32),
-      recoveryWrappedVaultNonce: "q".repeat(24)
+      wrappedVaultNonce: "n".repeat(24)
     })
   });
   if (!response.ok) throw new Error(`Registration failed: ${await response.text()}`);
@@ -435,10 +432,7 @@ try {
       kdfSalt: "s".repeat(24),
       kdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 67108864, version: 1 },
       wrappedVaultKey: "v".repeat(32),
-      wrappedVaultNonce: "n".repeat(24),
-      recoveryAuthSecret: "charlie-recovery-secret-000000003",
-      recoveryWrappedVaultKey: "w".repeat(32),
-      recoveryWrappedVaultNonce: "q".repeat(24)
+      wrappedVaultNonce: "n".repeat(24)
     })
   });
   const activatedCharlie = activationResponse.ok ? await activationResponse.json() : null;
@@ -454,24 +448,28 @@ try {
     request(`${baseUrl}/api/account/avatar`, { headers: { Cookie: bravo.cookie } })
   ]);
   const [alphaAvatar, bravoAvatar] = await Promise.all([alphaAvatarResponse.json(), bravoAvatarResponse.json()]);
+  const reauthForRecovery = await request(`${baseUrl}/api/account/reauth/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
+    body: JSON.stringify({ purpose: "recovery-key.set", authSecret: "alpha-client-derived-secret-000001" })
+  });
+  const recoveryTicket = reauthForRecovery.ok ? (await reauthForRecovery.json()).ticket : "";
   const recoveryKeyReset = await request(`${baseUrl}/api/account/recovery-key`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
     body: JSON.stringify({
-      currentAuthSecret: "alpha-client-derived-secret-000001",
+      ticket: recoveryTicket,
       recoveryAuthSecret: "alpha-rotated-recovery-secret-0001",
-      recoveryWrappedVaultKey: "R".repeat(32),
-      recoveryWrappedVaultNonce: "N".repeat(24)
+      wrappedVaultKey: "R".repeat(32),
+      wrappedVaultNonce: "N".repeat(24)
     })
   });
-  const wrongRecoveryKeyReset = await request(`${baseUrl}/api/account/recovery-key`, {
+  const wrongRecoveryKeyReset = await request(`${baseUrl}/api/account/reauth/password`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
     body: JSON.stringify({
-      currentAuthSecret: "wrong-alpha-client-secret-0000001",
-      recoveryAuthSecret: "unused-recovery-secret-000000001",
-      recoveryWrappedVaultKey: "R".repeat(32),
-      recoveryWrappedVaultNonce: "N".repeat(24)
+      purpose: "recovery-key.set",
+      authSecret: "wrong-alpha-client-secret-0000001"
     })
   });
   const charlieObjectId = crypto.randomUUID();
@@ -538,11 +536,20 @@ try {
   });
   const retentionResponse = await request(`${baseUrl}/api/account/trash-retention`, { headers: { Cookie: alpha.cookie } });
   const retention = await retentionResponse.json();
+  const passwordTicketResponse = await request(`${baseUrl}/api/account/reauth/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
+    body: JSON.stringify({
+      purpose: "password.change",
+      authSecret: "alpha-client-derived-secret-000001"
+    })
+  });
+  const passwordTicket = (await passwordTicketResponse.json()).ticket;
   const passwordChange = await request(`${baseUrl}/api/auth/password`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
     body: JSON.stringify({
-      currentAuthSecret: "alpha-client-derived-secret-000001",
+      ticket: passwordTicket,
       newAuthSecret: "alpha-client-derived-secret-000099",
       newKdfSalt: "t".repeat(24),
       newKdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 67108864, version: 1 },
@@ -550,40 +557,54 @@ try {
       newWrappedVaultNonce: "y".repeat(24)
     })
   });
+  const usernameTicketResponse = await request(`${baseUrl}/api/account/reauth/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
+    body: JSON.stringify({
+      purpose: "username.change",
+      authSecret: "alpha-client-derived-secret-000099"
+    })
+  });
+  const usernameTicket = (await usernameTicketResponse.json()).ticket;
   const usernameChange = await request(`${baseUrl}/api/account/username`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Cookie: alpha.cookie },
     body: JSON.stringify({
       username: "alpha-renamed",
-      currentAuthSecret: "alpha-client-derived-secret-000099",
-      replacementRecoveryAuthSecret: "alpha-username-recovery-secret-0001",
+      ticket: usernameTicket,
       envelopeVersion: 2,
       envelopeContext: "smoke_context_1234567890",
       wrappedVaultKey: "U".repeat(32),
-      wrappedVaultNonce: "V".repeat(24),
-      recoveryWrappedVaultKey: "W".repeat(32),
-      recoveryWrappedVaultNonce: "X".repeat(24)
+      wrappedVaultNonce: "V".repeat(24)
     })
   });
   const renamedLogin = await login("alpha-renamed", "alpha-client-derived-secret-000099", "Mint Notes renamed smoke browser");
-  const recoveryAfterUsernameChangeBody = {
-    username: "alpha-renamed",
-    newAuthSecret: "alpha-recovered-client-secret-0001",
-    newKdfSalt: "u".repeat(24),
-    newKdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 67108864, version: 1 },
-    newWrappedVaultKey: "Y".repeat(32),
-    newWrappedVaultNonce: "Z".repeat(24)
-  };
-  const oldRecoveryAfterUsernameChange = await request(`${baseUrl}/api/auth/recover`, {
+  const recoveryVerifyWrong = await request(`${baseUrl}/api/auth/recovery/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...recoveryAfterUsernameChangeBody, recoveryAuthSecret: "alpha-rotated-recovery-secret-0001" })
+    body: JSON.stringify({ username: "alpha-renamed", recoveryAuthSecret: "wrong-recovery-secret-00000000001" })
   });
-  const recoveryAfterUsernameChange = await request(`${baseUrl}/api/auth/recover`, {
+  const recoveryVerify = await request(`${baseUrl}/api/auth/recovery/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...recoveryAfterUsernameChangeBody, recoveryAuthSecret: "alpha-username-recovery-secret-0001" })
+    body: JSON.stringify({ username: "alpha-renamed", recoveryAuthSecret: "alpha-rotated-recovery-secret-0001" })
   });
+  const recoveryVerifyCookies = cookieHeader(responseCookies(recoveryVerify));
+  const recoveryFlowTicket = recoveryVerify.ok ? (await recoveryVerify.json()).ticket : "";
+  const recoveryAfterUsernameChange = await request(`${baseUrl}/api/auth/recovery/complete`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: recoveryVerifyCookies },
+    body: JSON.stringify({
+      ticket: recoveryFlowTicket,
+      newAuthSecret: "alpha-recovered-client-secret-0001",
+      newKdfSalt: "u".repeat(24),
+      newKdfParams: { algorithm: "argon2id", opsLimit: 3, memLimit: 67108864, version: 1 },
+      newWrappedVaultKey: "Y".repeat(32),
+      newWrappedVaultNonce: "Z".repeat(24),
+      totpMode: "disable"
+    })
+  });
+  const oldRecoveryAfterUsernameChange = recoveryVerifyWrong;
   const result = {
     health: true,
     alphaRole: alpha.body.user.role,

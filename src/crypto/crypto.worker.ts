@@ -49,6 +49,11 @@ function envelopeAad(payload: { envelopeBinding?: { version?: unknown; context?:
   throw new Error("Invalid vault envelope binding");
 }
 
+function accountRecoveryAad(userId: string): string {
+  if (typeof userId !== "string" || !userId) throw new Error("Invalid recovery user binding");
+  return `webmd:account-recovery:v2:${userId}`;
+}
+
 function deviceUnlockAad(userId: string): string {
   return `webmd:${userId}:device-unlock:v1`;
 }
@@ -114,11 +119,6 @@ async function handle(operation: string, payload: any): Promise<any> {
         vaultKey = randomBytes(32);
         const envelopeBinding = { version: 2 as const, context: b64(randomBytes(16)) };
         const wrapped = await seal(vaultKey, wrapKey, envelopeAad({ envelopeBinding }));
-        stage = "recovery-envelope";
-        const recoveryKey = randomBytes(32);
-        const recoveryAuthSecret = b64(await deriveSubkey(recoveryKey, "webmd-recovery-auth-v1"));
-        const recoveryWrapKey = await deriveSubkey(recoveryKey, "webmd-recovery-wrap-v1");
-        const recoveryWrapped = await seal(vaultKey, recoveryWrapKey, envelopeAad({ envelopeBinding }));
         stage = "encoding";
         const result = {
           authSecret,
@@ -126,15 +126,10 @@ async function handle(operation: string, payload: any): Promise<any> {
           kdfParams: DEFAULT_KDF,
           wrappedVaultKey: wrapped.ciphertext,
           wrappedVaultNonce: wrapped.nonce,
-          recoveryAuthSecret,
-          recoveryWrappedVaultKey: recoveryWrapped.ciphertext,
-          recoveryWrappedVaultNonce: recoveryWrapped.nonce,
-          recoveryCode: b64(recoveryKey),
           envelopeBinding
         };
         root.fill(0);
         wrapKey.fill(0);
-        recoveryWrapKey.fill(0);
         return result;
       } catch (error) {
         throw new Error(`createRegistration/${stage}: ${error instanceof Error ? error.message : "failed"}`);
@@ -161,13 +156,35 @@ async function handle(operation: string, payload: any): Promise<any> {
       pendingWrapKey = null;
       return { unlocked: true };
     }
-    case "unlockRecovery": {
+    case "deriveRecoveryAuthSecret": {
       const recoveryKey = fromB64(payload.recoveryCode.trim());
-      const recoveryAuthSecret = b64(await deriveSubkey(recoveryKey, "webmd-recovery-auth-v1"));
-      const recoveryWrapKey = await deriveSubkey(recoveryKey, "webmd-recovery-wrap-v1");
-      vaultKey = await open(payload.wrappedVaultKey, payload.wrappedVaultNonce, recoveryWrapKey, envelopeAad(payload));
-      recoveryWrapKey.fill(0);
-      return { recoveryAuthSecret };
+      try {
+        if (recoveryKey.byteLength !== 32) throw new Error("Invalid recovery key");
+        const recoveryAuthSecret = b64(await deriveSubkey(recoveryKey, "webmd-recovery-auth-v2"));
+        return { recoveryAuthSecret };
+      } finally {
+        recoveryKey.fill(0);
+      }
+    }
+    case "unlockAccountRecovery": {
+      const recoveryKey = fromB64(payload.recoveryCode.trim());
+      let recoveryWrapKey: Uint8Array | undefined;
+      try {
+        if (recoveryKey.byteLength !== 32) throw new Error("Invalid recovery key");
+        recoveryWrapKey = await deriveSubkey(recoveryKey, "webmd-recovery-wrap-v2");
+        const unlocked = await open(
+          payload.wrappedVaultKey,
+          payload.wrappedVaultNonce,
+          recoveryWrapKey,
+          accountRecoveryAad(payload.userId)
+        );
+        vaultKey?.fill(0);
+        vaultKey = unlocked;
+        return { unlocked: true };
+      } finally {
+        recoveryKey.fill(0);
+        recoveryWrapKey?.fill(0);
+      }
     }
     case "wrapVaultForPasskey":
     case "unlockVaultWithPasskey": {
@@ -221,46 +238,28 @@ async function handle(operation: string, payload: any): Promise<any> {
       if (vaultKey !== unlockedKey) throw new Error("Vault is locked");
       return credential;
     }
-    case "rotateRecoveryKey": {
+    case "createRecoveryKey": {
       if (!vaultKey) throw new Error("Vault is locked");
       const recoveryKey = randomBytes(32);
-      const recoveryAuthSecret = b64(await deriveSubkey(recoveryKey, "webmd-recovery-auth-v1"));
-      const recoveryWrapKey = await deriveSubkey(recoveryKey, "webmd-recovery-wrap-v1");
-      const wrapped = await seal(vaultKey, recoveryWrapKey, envelopeAad(payload));
-      const result = {
-        recoveryAuthSecret,
-        recoveryWrappedVaultKey: wrapped.ciphertext,
-        recoveryWrappedVaultNonce: wrapped.nonce,
-        recoveryCode: b64(recoveryKey)
-      };
-      recoveryKey.fill(0);
-      recoveryWrapKey.fill(0);
-      return result;
-    }
-    case "rewrapPasswordEnvelope": {
-      if (!vaultKey || !pendingWrapKey) throw new Error("Vault unlock and password verification are required");
-      const wrapped = await seal(vaultKey, pendingWrapKey, envelopeAad(payload));
-      return { wrappedVaultKey: wrapped.ciphertext, wrappedVaultNonce: wrapped.nonce };
-    }
-    case "rewrapVaultEnvelopes": {
-      if (!vaultKey || !pendingWrapKey) throw new Error("Vault unlock and password verification are required");
-      const recoveryKey = fromB64(payload.recoveryCode.trim());
-      const recoveryAuthSecret = b64(await deriveSubkey(recoveryKey, "webmd-recovery-auth-v1"));
-      const recoveryWrapKey = await deriveSubkey(recoveryKey, "webmd-recovery-wrap-v1");
+      const recoveryAuthSecret = b64(await deriveSubkey(recoveryKey, "webmd-recovery-auth-v2"));
+      const recoveryWrapKey = await deriveSubkey(recoveryKey, "webmd-recovery-wrap-v2");
       try {
-        const passwordWrapped = await seal(vaultKey, pendingWrapKey, envelopeAad(payload));
-        const recoveryWrapped = await seal(vaultKey, recoveryWrapKey, envelopeAad(payload));
+        const wrapped = await seal(vaultKey, recoveryWrapKey, accountRecoveryAad(payload.userId));
         return {
-          wrappedVaultKey: passwordWrapped.ciphertext,
-          wrappedVaultNonce: passwordWrapped.nonce,
           recoveryAuthSecret,
-          recoveryWrappedVaultKey: recoveryWrapped.ciphertext,
-          recoveryWrappedVaultNonce: recoveryWrapped.nonce
+          wrappedVaultKey: wrapped.ciphertext,
+          wrappedVaultNonce: wrapped.nonce,
+          recoveryCode: b64(recoveryKey)
         };
       } finally {
         recoveryKey.fill(0);
         recoveryWrapKey.fill(0);
       }
+    }
+    case "rewrapPasswordEnvelope": {
+      if (!vaultKey || !pendingWrapKey) throw new Error("Vault unlock and password verification are required");
+      const wrapped = await seal(vaultKey, pendingWrapKey, envelopeAad(payload));
+      return { wrappedVaultKey: wrapped.ciphertext, wrappedVaultNonce: wrapped.nonce };
     }
     case "encryptProfileAvatar": {
       if (!vaultKey) throw new Error("Vault is locked");

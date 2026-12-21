@@ -1,11 +1,16 @@
 import { useCallback, useState } from "react";
 import type { ToastTone } from "../components/Toast";
-import { createCryptoClient, createVaultEnvelopeBinding } from "../crypto/client";
+import { createCryptoClient, createVaultEnvelopeBinding, type AccountRecoveryCrypto } from "../crypto/client";
 import {
-  devicePasskey, dropRevokedDevicePasskey, enableDevicePasskey, getDeviceUnlock, removeDevicePasskey,
-  removeDevicePin, requiresDeviceUnlock, setAutoLockMinutes, setDevicePin
+  getDeviceUnlock,
+  removeDevicePin,
+  requiresDeviceUnlock,
+  setAutoLockMinutes,
+  setDevicePin,
+  setLocalLockEnabled,
+  syncDevicePasskeys
 } from "../crypto/deviceUnlock";
-import { authenticatePasskey, createPasskey, type AccountPasskey, type PasskeyDirectory, type PasskeyEnvelope } from "../crypto/passkey";
+import { authenticatePasskey, createPasskey, type PasskeyDirectory, type PasskeyEnvelope } from "../crypto/passkey";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { DeviceUnlockCredential } from "../storage/database";
 import type { AuthEndpoint, AuthParameters, User, VaultEnvelopeBinding } from "../types";
@@ -13,23 +18,56 @@ import { prepareProfileAvatar } from "./profileAvatar";
 import { useWorkspaceServices } from "./session/workspaceServices";
 import type { TotpSetup, TotpStatus } from "./TotpSetup";
 
-export interface PendingUsernameRecoveryReset {
-  binding: VaultEnvelopeBinding;
-  recoveryAuthSecret: string;
-  recoveryWrappedVaultKey: string;
-  recoveryWrappedVaultNonce: string;
-  recoveryCode: string;
+export type ReauthPurpose =
+  | "password.change"
+  | "totp.setup"
+  | "totp.rebind"
+  | "totp.disable"
+  | "totp.backup-codes"
+  | "passkey.add"
+  | "passkey.revoke"
+  | "recovery-key.set"
+  | "recovery-key.revoke"
+  | "local-lock.manage"
+  | "username.change";
+
+export interface ReauthPasskeyProof {
+  credentialId: string;
+  rpId: string;
+  prf: ArrayBuffer;
+  envelope: PasskeyEnvelope;
 }
 
-type PasskeyRecoveryMode = "replace" | "disable";
-export interface PasskeyPasswordReplacement {
+export interface ReauthProof {
   ticket: string;
+  method: "password" | "passkey";
+  envelopeBinding: VaultEnvelopeBinding;
+  passkeyProof?: ReauthPasskeyProof;
+}
+
+export interface RecoveryKeyStatus {
+  enabled: boolean;
+  createdAt: string | null;
+}
+
+export type PasswordTotpMode = "keep" | "replace" | "disable";
+
+export interface PreparedPasswordChange {
+  ticket: string;
+  method: "password" | "passkey";
   authSecret: string;
   kdfSalt: string;
   kdfParams: AuthParameters["kdfParams"];
   wrappedVaultKey: string;
   wrappedVaultNonce: string;
-  setup: Omit<TotpSetup, "ticket"> | null;
+  totpMode: PasswordTotpMode;
+  totpSetup?: Omit<TotpSetup, "ticket">;
+}
+
+export function clearReauthProof(proof: ReauthProof | null | undefined): void {
+  if (proof?.passkeyProof?.prf?.byteLength) {
+    new Uint8Array(proof.passkeyProof.prf).fill(0);
+  }
 }
 
 interface UseAccountCredentialsOptions {
@@ -67,23 +105,89 @@ export function useAccountCredentials({
     return false;
   }, [onNotify, serverSessionVerified, t]);
 
-  const withMasterPassword = useCallback(async <T,>(
+  const discardPending = useCallback(() => {
+    void cryptoClient.discardPendingLogin().catch(() => undefined);
+  }, [cryptoClient]);
+
+  const reauthWithPassword = useCallback(async (
+    purpose: ReauthPurpose,
     password: string,
-    run: (context: { authSecret: string; parameters: AuthParameters }) => Promise<T>
-  ): Promise<T> => {
+    totpCode?: string,
+    keepPendingWrapKey = false
+  ): Promise<ReauthProof> => {
     if (!serverSessionVerified) throw new UserFacingError("notice.onlineSessionRequired");
     try {
       const parameters = await api<AuthParameters>(`/api/auth/parameters/${encodeURIComponent(user.username)}`);
       const derived = await cryptoClient.prepareLogin(password, parameters.kdfSalt, parameters.kdfParams);
-      return await run({ authSecret: derived.authSecret, parameters });
-    } finally {
+      const result = await api<{
+        ticket: string;
+        method: "password";
+        envelopeBinding: VaultEnvelopeBinding;
+      }>("/api/account/reauth/password", {
+        method: "POST",
+        body: JSON.stringify({
+          purpose,
+          authSecret: derived.authSecret,
+          ...(totpCode ? { code: totpCode } : {})
+        })
+      });
+      if (!keepPendingWrapKey || result.envelopeBinding.version !== 1) {
+        await cryptoClient.discardPendingLogin().catch(() => undefined);
+      }
+      return result;
+    } catch (error) {
       await cryptoClient.discardPendingLogin().catch(() => undefined);
+      throw error;
     }
   }, [api, cryptoClient, serverSessionVerified, user.username]);
 
-  const discardPending = useCallback(() => {
-    void cryptoClient.discardPendingLogin().catch(() => undefined);
-  }, [cryptoClient]);
+  const reauthWithPasskey = useCallback(async (purpose: ReauthPurpose): Promise<ReauthProof> => {
+    if (!serverSessionVerified) throw new UserFacingError("notice.onlineSessionRequired");
+    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialRequestOptionsJSON }>(
+      "/api/account/reauth/passkey/options",
+      { method: "POST", body: JSON.stringify({ purpose }) }
+    );
+    const { credential: assertion, prf, rpId } = await authenticatePasskey(options);
+    try {
+      const result = await api<{
+        ticket: string;
+        method: "passkey";
+        envelopeBinding: VaultEnvelopeBinding;
+        envelope?: PasskeyEnvelope;
+      }>("/api/account/reauth/passkey/verify", {
+        method: "POST",
+        body: JSON.stringify({ flow, credential: assertion })
+      });
+      if (purpose === "password.change" && result.envelope) {
+        return {
+          ticket: result.ticket,
+          method: "passkey",
+          envelopeBinding: result.envelopeBinding,
+          passkeyProof: { credentialId: assertion.id, rpId, prf, envelope: result.envelope }
+        };
+      }
+      if (prf.byteLength) new Uint8Array(prf).fill(0);
+      return {
+        ticket: result.ticket,
+        method: "passkey",
+        envelopeBinding: result.envelopeBinding
+      };
+    } catch (error) {
+      if (prf.byteLength) new Uint8Array(prf).fill(0);
+      throw error;
+    }
+  }, [api, serverSessionVerified]);
+
+  const syncPasskeysToDevice = useCallback(async (directory?: PasskeyDirectory) => {
+    try {
+      const latest = directory ?? await api<PasskeyDirectory>("/api/account/passkeys");
+      const updated = await syncDevicePasskeys(user.id, endpoint.id, latest, cryptoClient, generation);
+      if (updated) onCredentialChange(updated);
+      return latest;
+    } catch {
+      return directory;
+    }
+  }, [api, cryptoClient, endpoint.id, generation, onCredentialChange, user.id]);
 
   const saveDisplayName = useCallback(async (displayName: string): Promise<string | null> => {
     if (!requireServerSession() || displayName === user.displayName) return null;
@@ -104,28 +208,32 @@ export function useAccountCredentials({
     }
   }, [api, onDisplayName, onNotify, requireServerSession, t, user.displayName]);
 
-  const saveUsername = useCallback(async (nextUsername: string, password: string, recoveryKey: string): Promise<string | null> => {
+  const saveUsername = useCallback(async (nextUsername: string, proof: ReauthProof): Promise<string | null> => {
     setBusy(true);
     try {
-      const result = await withMasterPassword(password, async ({ authSecret, parameters }) => {
-        const binding = parameters.envelopeBinding.version === 2
-          ? parameters.envelopeBinding
-          : createVaultEnvelopeBinding();
-        const wrapped = await cryptoClient.rewrapVaultEnvelopes(binding, recoveryKey);
-        return api<{ user: User }>("/api/account/username", {
-          method: "PATCH",
-          body: JSON.stringify({
-            username: nextUsername,
-            currentAuthSecret: authSecret,
-            currentRecoveryAuthSecret: wrapped.recoveryAuthSecret,
-            envelopeVersion: binding.version,
-            envelopeContext: binding.context,
-            wrappedVaultKey: wrapped.wrappedVaultKey,
-            wrappedVaultNonce: wrapped.wrappedVaultNonce,
-            recoveryWrappedVaultKey: wrapped.recoveryWrappedVaultKey,
-            recoveryWrappedVaultNonce: wrapped.recoveryWrappedVaultNonce
-          })
-        });
+      let envelopePatch: {
+        envelopeVersion: 2;
+        envelopeContext: string;
+        wrappedVaultKey: string;
+        wrappedVaultNonce: string;
+      } | undefined;
+      if (proof.envelopeBinding.version === 1) {
+        const binding = createVaultEnvelopeBinding();
+        const wrapped = await cryptoClient.rewrapPasswordEnvelope(binding);
+        envelopePatch = {
+          envelopeVersion: 2,
+          envelopeContext: binding.context,
+          wrappedVaultKey: wrapped.wrappedVaultKey,
+          wrappedVaultNonce: wrapped.wrappedVaultNonce
+        };
+      }
+      const result = await api<{ user: User }>("/api/account/username", {
+        method: "PATCH",
+        body: JSON.stringify({
+          username: nextUsername,
+          ticket: proof.ticket,
+          ...envelopePatch
+        })
       });
       onUsername(result.user.username);
       onNotify(t("notice.usernameUpdated"), "info");
@@ -134,62 +242,11 @@ export function useAccountCredentials({
       onNotify(translateError(value, t, "notice.usernameFailed"), "warning");
       return null;
     } finally {
+      clearReauthProof(proof);
+      await cryptoClient.discardPendingLogin().catch(() => undefined);
       setBusy(false);
     }
-  }, [api, cryptoClient, onNotify, onUsername, t, withMasterPassword]);
-
-  const prepareUsernameRecoveryReset = useCallback(async (password: string): Promise<PendingUsernameRecoveryReset | null> => {
-    setBusy(true);
-    try {
-      return await withMasterPassword(password, async ({ authSecret, parameters }) => {
-        await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
-        const binding = parameters.envelopeBinding.version === 2
-          ? parameters.envelopeBinding
-          : createVaultEnvelopeBinding();
-        const recovery = await cryptoClient.rotateRecoveryKey(binding);
-        return { binding, ...recovery };
-      });
-    } catch (value) {
-      onNotify(translateError(value, t, "notice.recoveryResetFailed"), "warning");
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  }, [api, cryptoClient, onNotify, t, withMasterPassword]);
-
-  const saveUsernameWithRecoveryReset = useCallback(async (
-    nextUsername: string,
-    password: string,
-    pending: PendingUsernameRecoveryReset
-  ): Promise<string | null> => {
-    setBusy(true);
-    try {
-      const result = await withMasterPassword(password, async ({ authSecret }) => {
-        const passwordWrapped = await cryptoClient.rewrapPasswordEnvelope(pending.binding);
-        return api<{ user: User }>("/api/account/username", {
-          method: "PATCH",
-          body: JSON.stringify({
-            username: nextUsername,
-            currentAuthSecret: authSecret,
-            replacementRecoveryAuthSecret: pending.recoveryAuthSecret,
-            envelopeVersion: pending.binding.version,
-            envelopeContext: pending.binding.context,
-            ...passwordWrapped,
-            recoveryWrappedVaultKey: pending.recoveryWrappedVaultKey,
-            recoveryWrappedVaultNonce: pending.recoveryWrappedVaultNonce
-          })
-        });
-      });
-      onUsername(result.user.username);
-      onNotify(t("notice.usernameRecoveryReset"), "info");
-      return result.user.username;
-    } catch (value) {
-      onNotify(translateError(value, t, "notice.usernameFailed"), "warning");
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  }, [api, cryptoClient, onNotify, onUsername, t, withMasterPassword]);
+  }, [api, cryptoClient, onNotify, onUsername, t]);
 
   const uploadAvatar = useCallback(async (file: File): Promise<boolean> => {
     if (!requireServerSession()) return false;
@@ -225,11 +282,12 @@ export function useAccountCredentials({
     }
   }, [api, onAvatarChange, onNotify, requireServerSession, t]);
 
-  const savePin = useCallback(async (password: string, pin: string): Promise<boolean> => {
+  const savePin = useCallback(async (ticket: string, pin: string): Promise<boolean> => {
     setBusy(true);
     try {
-      await withMasterPassword(password, async ({ authSecret }) => {
-        await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
+      await api("/api/account/reauth/consume", {
+        method: "POST",
+        body: JSON.stringify({ ticket, purpose: "local-lock.manage" })
       });
       await setDevicePin(user.id, endpoint.id, pin, cryptoClient, generation);
       onCredentialChange(await getDeviceUnlock(user.id, endpoint.id) ?? null);
@@ -241,15 +299,16 @@ export function useAccountCredentials({
     } finally {
       setBusy(false);
     }
-  }, [api, cryptoClient, endpoint.id, generation, onCredentialChange, onNotify, t, user.id, withMasterPassword]);
+  }, [api, cryptoClient, endpoint.id, generation, onCredentialChange, onNotify, t, user.id]);
 
-  const removePin = useCallback(async (password: string): Promise<boolean> => {
+  const removePin = useCallback(async (ticket: string): Promise<boolean> => {
     setBusy(true);
     try {
-      await withMasterPassword(password, async ({ authSecret }) => {
-        await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
+      await api("/api/account/reauth/consume", {
+        method: "POST",
+        body: JSON.stringify({ ticket, purpose: "local-lock.manage" })
       });
-      await removeDevicePin(user.id, endpoint.id, cryptoClient);
+      await removeDevicePin(user.id, endpoint.id, cryptoClient, generation);
       onCredentialChange(await getDeviceUnlock(user.id, endpoint.id) ?? null);
       onNotify(t("notice.pinRemoved"), "info");
       return true;
@@ -259,11 +318,34 @@ export function useAccountCredentials({
     } finally {
       setBusy(false);
     }
-  }, [api, cryptoClient, endpoint.id, onCredentialChange, onNotify, t, user.id, withMasterPassword]);
+  }, [api, cryptoClient, endpoint.id, generation, onCredentialChange, onNotify, t, user.id]);
+
+  const toggleLocalLock = useCallback(async (enabled: boolean, ticket?: string): Promise<boolean> => {
+    if (!enabled && !ticket) return false;
+    setBusy(true);
+    try {
+      if (!enabled) {
+        if (!requireServerSession()) return false;
+        await api("/api/account/reauth/consume", {
+          method: "POST",
+          body: JSON.stringify({ ticket, purpose: "local-lock.manage" })
+        });
+      }
+      const updated = await setLocalLockEnabled(user.id, endpoint.id, enabled, cryptoClient, generation);
+      onCredentialChange(updated);
+      onNotify(t(enabled ? "localLock.enabledNotice" : "localLock.disabledNotice"), "info");
+      return true;
+    } catch (value) {
+      onNotify(translateError(value, t, "localLock.toggleFailed"), "warning");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [api, cryptoClient, endpoint.id, generation, onCredentialChange, onNotify, requireServerSession, t, user.id]);
 
   const updateAutoLock = useCallback(async (minutes: number): Promise<boolean> => {
     if (minutes > 0 && !requiresDeviceUnlock(credential)) {
-      onNotify(t("notice.setPinFirst"), "warning");
+      onNotify(t("localLock.enableFirst"), "warning");
       return false;
     }
     setBusy(true);
@@ -283,183 +365,172 @@ export function useAccountCredentials({
   const listPasskeys = useCallback(() => api<PasskeyDirectory>("/api/account/passkeys"), [api]);
 
   const totpStatus = useCallback(() => api<TotpStatus>("/api/account/totp"), [api]);
-  const setupTotp = useCallback((password: string, code?: string) => withMasterPassword(password, ({ authSecret }) =>
-    api<TotpSetup>("/api/account/totp/setup", { method: "POST", body: JSON.stringify({ authSecret, code }) })
-  ), [api, withMasterPassword]);
-  const confirmTotp = useCallback((ticket: string, code: string) => api<{ backupCodes: string[] }>("/api/account/totp/confirm", {
-    method: "POST", body: JSON.stringify({ ticket, code })
-  }), [api]);
-  const changeTotp = useCallback((action: "disable" | "backup-codes", password: string, code: string) =>
-    withMasterPassword(password, ({ authSecret }) => api<{ ok: true } | { backupCodes: string[] }>(`/api/account/totp/${action}`, {
-      method: "POST", body: JSON.stringify({ authSecret, code })
-    }))
-  , [api, withMasterPassword]);
+  const setupTotp = useCallback((ticket: string) =>
+    api<TotpSetup>("/api/account/totp/setup", { method: "POST", body: JSON.stringify({ ticket }) })
+  , [api]);
+  const confirmTotp = useCallback((ticket: string, code: string) =>
+    api<{ backupCodes: string[] }>("/api/account/totp/confirm", { method: "POST", body: JSON.stringify({ ticket, code }) })
+  , [api]);
+  const disableTotp = useCallback((ticket: string) =>
+    api<{ ok: true }>("/api/account/totp/disable", { method: "POST", body: JSON.stringify({ ticket }) })
+  , [api]);
+  const regenerateBackupCodes = useCallback((ticket: string) =>
+    api<{ backupCodes: string[] }>("/api/account/totp/backup-codes", { method: "POST", body: JSON.stringify({ ticket }) })
+  , [api]);
 
-  const addPasskey = useCallback((name: string, password: string) => withMasterPassword(password, async ({ authSecret }) => {
-    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialCreationOptionsJSON }>("/api/account/passkeys/options", {
-      method: "POST", body: JSON.stringify({ name, authSecret })
-    });
-    const { credential, prf, rpId } = await createPasskey(options);
-    try {
-      const envelope = await cryptoClient.wrapVaultForPasskey({ userId: user.id, credentialId: credential.id, rpId }, prf);
-      await api("/api/account/passkeys", { method: "POST", body: JSON.stringify({ flow, credential, envelope }) });
-    } finally {
-      if (prf.byteLength) new Uint8Array(prf).fill(0);
-    }
-  }), [api, cryptoClient, user.id, withMasterPassword]);
-
-  const revokePasskey = useCallback(async (id: string) => {
-    await api(`/api/account/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" });
-    const current = await getDeviceUnlock(user.id, endpoint.id);
-    if (devicePasskey(current)?.credentialId === id) {
-      const updated = await dropRevokedDevicePasskey(user.id, endpoint.id, id);
-      onCredentialChange(updated ?? null);
-    }
-  }, [api, endpoint.id, onCredentialChange, user.id]);
-
-  const preparePasskeyPasswordRecovery = useCallback(async (
-    password: string, confirmation: string, totp: PasskeyRecoveryMode
-  ): Promise<PasskeyPasswordReplacement> => {
-    if (!serverSessionVerified) throw new UserFacingError("notice.onlineSessionRequired");
-    if (password.length < 10) throw new UserFacingError("auth.newPasswordMin");
-    if (password !== confirmation) throw new UserFacingError("auth.newPasswordMismatch");
-    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialRequestOptionsJSON }>(
-      "/api/account/passkeys/password-recovery/options", { method: "POST", body: JSON.stringify({ totp }) }
+  const addPasskey = useCallback(async (name: string, ticket: string) => {
+    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+      "/api/account/passkeys/options",
+      { method: "POST", body: JSON.stringify({ name, ticket }) }
     );
-    const { credential, prf, rpId } = await authenticatePasskey(options);
-    let worker: ReturnType<typeof createCryptoClient> | undefined;
+    const { credential: created, prf, rpId } = await createPasskey(options);
     try {
-      const proof = await api<{
-        ticket: string; envelopeBinding: VaultEnvelopeBinding; envelope: PasskeyEnvelope;
-        setup: Omit<TotpSetup, "ticket"> | null;
-      }>("/api/account/passkeys/password-recovery/verify", { method: "POST", body: JSON.stringify({ flow, credential }) });
-      worker = createCryptoClient();
-      await worker.unlockVaultWithPasskey({ userId: user.id, credentialId: credential.id, rpId }, prf, proof.envelope);
-      const replacement = await worker.rewrapPassword(proof.envelopeBinding, password);
-      return { ticket: proof.ticket, setup: proof.setup, ...replacement };
-    } catch (reason) {
-      if (reason instanceof DOMException && reason.name === "OperationError") throw new UserFacingError("auth.passkeyFailed");
-      throw reason;
+      const envelope = await cryptoClient.wrapVaultForPasskey({ userId: user.id, credentialId: created.id, rpId }, prf);
+      await api("/api/account/passkeys", { method: "POST", body: JSON.stringify({ flow, credential: created, envelope }) });
     } finally {
       if (prf.byteLength) new Uint8Array(prf).fill(0);
-      worker?.dispose();
     }
-  }, [api, serverSessionVerified, user.id]);
+    return syncPasskeysToDevice();
+  }, [api, cryptoClient, syncPasskeysToDevice, user.id]);
 
-  const completePasskeyPasswordRecovery = useCallback(async (replacement: PasskeyPasswordReplacement, code?: string) => {
-    const result = await api<{ ok: true; backupCodes?: string[] }>("/api/account/passkeys/password-recovery/complete", {
+  const revokePasskey = useCallback(async (id: string, ticket: string) => {
+    await api(`/api/account/passkeys/${encodeURIComponent(id)}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({ ticket })
+    });
+    return syncPasskeysToDevice();
+  }, [api, syncPasskeysToDevice]);
+
+  const preparePasswordChange = useCallback(async (
+    proof: ReauthProof,
+    newPassword: string,
+    confirmPassword: string,
+    totpMode: PasswordTotpMode = "keep"
+  ): Promise<PreparedPasswordChange> => {
+    if (!serverSessionVerified) throw new UserFacingError("notice.onlineSessionRequired");
+    if (newPassword.length < 10) throw new UserFacingError("auth.newPasswordMin");
+    if (newPassword !== confirmPassword) throw new UserFacingError("auth.newPasswordMismatch");
+
+    if (proof.method === "passkey" && proof.passkeyProof) {
+      const { credentialId, rpId, prf, envelope } = proof.passkeyProof;
+      let isolatedWorker: ReturnType<typeof createCryptoClient> | undefined;
+      try {
+        isolatedWorker = createCryptoClient();
+        await isolatedWorker.unlockVaultWithPasskey({ userId: user.id, credentialId, rpId }, prf, envelope);
+        const replacement = await isolatedWorker.rewrapPassword(proof.envelopeBinding, newPassword);
+        let totpSetup: Omit<TotpSetup, "ticket"> | undefined;
+        if (totpMode === "replace") {
+          totpSetup = await api<Omit<TotpSetup, "ticket">>("/api/auth/password/totp-setup", {
+            method: "POST",
+            body: JSON.stringify({ ticket: proof.ticket })
+          });
+        }
+        return {
+          ticket: proof.ticket,
+          method: "passkey",
+          totpMode,
+          totpSetup,
+          ...replacement
+        };
+      } catch (reason) {
+        if (reason instanceof DOMException && reason.name === "OperationError") throw new UserFacingError("auth.passkeyFailed");
+        throw reason;
+      } finally {
+        clearReauthProof(proof);
+        isolatedWorker?.dispose();
+      }
+    }
+
+    const replacement = await cryptoClient.rewrapPassword(proof.envelopeBinding, newPassword);
+    return {
+      ticket: proof.ticket,
+      method: "password",
+      totpMode: "keep",
+      ...replacement
+    };
+  }, [api, cryptoClient, serverSessionVerified, user.id]);
+
+  const commitPasswordChange = useCallback(async (prepared: PreparedPasswordChange, totpCode?: string) => {
+    const result = await api<{ ok: true; backupCodes?: string[] }>("/api/auth/password", {
       method: "POST",
       body: JSON.stringify({
-        ticket: replacement.ticket, code, newAuthSecret: replacement.authSecret,
-        newKdfSalt: replacement.kdfSalt, newKdfParams: replacement.kdfParams,
-        newWrappedVaultKey: replacement.wrappedVaultKey, newWrappedVaultNonce: replacement.wrappedVaultNonce
+        ticket: prepared.ticket,
+        newAuthSecret: prepared.authSecret,
+        newKdfSalt: prepared.kdfSalt,
+        newKdfParams: prepared.kdfParams,
+        newWrappedVaultKey: prepared.wrappedVaultKey,
+        newWrappedVaultNonce: prepared.wrappedVaultNonce,
+        ...(prepared.method === "passkey" ? { totpMode: prepared.totpMode } : {}),
+        ...(totpCode ? { totpCode } : {})
       })
     });
-    onNotify(t("passkeyRecovery.completed"), "info");
+    onNotify(t("notice.passwordChanged"), "info");
     await onPasswordChanged?.();
     return result;
   }, [api, onNotify, onPasswordChanged, t]);
 
-  const enablePasskeyUnlock = useCallback(async (key: AccountPasskey, password: string) => {
-    const updated = await withMasterPassword(password, async ({ authSecret }) => {
-      await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
-      return enableDevicePasskey(user.id, endpoint.id, key, cryptoClient);
+  const recoveryKeyStatus = useCallback(() => api<RecoveryKeyStatus>("/api/account/recovery-key"), [api]);
+
+  const generateRecoveryKey = useCallback((): Promise<AccountRecoveryCrypto> => {
+    return cryptoClient.createRecoveryKey(user.id);
+  }, [cryptoClient, user.id]);
+
+  const commitRecoveryKey = useCallback(async (
+    ticket: string,
+    draft: AccountRecoveryCrypto,
+    rotated: boolean
+  ): Promise<RecoveryKeyStatus> => {
+    const result = await api<RecoveryKeyStatus>("/api/account/recovery-key", {
+      method: "POST",
+      body: JSON.stringify({
+        ticket,
+        recoveryAuthSecret: draft.recoveryAuthSecret,
+        wrappedVaultKey: draft.wrappedVaultKey,
+        wrappedVaultNonce: draft.wrappedVaultNonce
+      })
     });
-    onCredentialChange(updated);
-  }, [api, cryptoClient, endpoint.id, onCredentialChange, user.id, withMasterPassword]);
+    onNotify(t(rotated ? "recoveryKey.rotatedNotice" : "recoveryKey.addedNotice"), "info");
+    return result;
+  }, [api, onNotify, t]);
 
-  const disablePasskeyUnlock = useCallback(async (password: string) => {
-    const updated = await withMasterPassword(password, async ({ authSecret }) => {
-      await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
-      return removeDevicePasskey(user.id, endpoint.id, cryptoClient);
+  const revokeRecoveryKey = useCallback(async (ticket: string): Promise<RecoveryKeyStatus> => {
+    const result = await api<RecoveryKeyStatus>("/api/account/recovery-key/revoke", {
+      method: "POST",
+      body: JSON.stringify({ ticket })
     });
-    onCredentialChange(updated ?? null);
-  }, [api, cryptoClient, endpoint.id, onCredentialChange, user.id, withMasterPassword]);
-
-  const changePassword = useCallback(async (currentPassword: string, newPassword: string, confirmPassword: string): Promise<boolean> => {
-    if (!requireServerSession()) return false;
-    if (newPassword.length < 10) { onNotify(t("auth.newPasswordMin"), "warning"); return false; }
-    if (newPassword !== confirmPassword) { onNotify(t("auth.newPasswordMismatch"), "warning"); return false; }
-    setBusy(true);
-    try {
-      await withMasterPassword(currentPassword, async ({ authSecret, parameters }) => {
-        const next = await cryptoClient.rewrapPassword(parameters.envelopeBinding, newPassword);
-        await api("/api/auth/password", {
-          method: "POST",
-          body: JSON.stringify({
-            currentAuthSecret: authSecret,
-            newAuthSecret: next.authSecret,
-            newKdfSalt: next.kdfSalt,
-            newKdfParams: next.kdfParams,
-            newWrappedVaultKey: next.wrappedVaultKey,
-            newWrappedVaultNonce: next.wrappedVaultNonce
-          })
-        });
-      });
-      onNotify(t("notice.passwordChanged"), "info");
-      await onPasswordChanged?.();
-      return true;
-    } catch (value) {
-      onNotify(translateError(value, t, "notice.passwordChangeFailed"), "warning");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }, [api, cryptoClient, onNotify, onPasswordChanged, requireServerSession, t, withMasterPassword]);
-
-  const resetRecoveryKey = useCallback(async (password: string): Promise<string | null> => {
-    if (!requireServerSession()) return null;
-    setBusy(true);
-    try {
-      const recoveryCode = await withMasterPassword(password, async ({ authSecret, parameters }) => {
-        const recovery = await cryptoClient.rotateRecoveryKey(parameters.envelopeBinding);
-        await api("/api/account/recovery-key", {
-          method: "POST",
-          body: JSON.stringify({
-            currentAuthSecret: authSecret,
-            recoveryAuthSecret: recovery.recoveryAuthSecret,
-            recoveryWrappedVaultKey: recovery.recoveryWrappedVaultKey,
-            recoveryWrappedVaultNonce: recovery.recoveryWrappedVaultNonce
-          })
-        });
-        return recovery.recoveryCode;
-      });
-      onNotify(t("notice.recoveryReset"), "info");
-      return recoveryCode;
-    } catch (value) {
-      onNotify(translateError(value, t, "notice.recoveryResetFailed"), "warning");
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  }, [api, cryptoClient, onNotify, requireServerSession, t, withMasterPassword]);
+    onNotify(t("recoveryKey.revokedNotice"), "info");
+    return result;
+  }, [api, onNotify, t]);
 
   return {
     busy,
     setBusy,
     requireServerSession,
     discardPending,
+    reauthWithPassword,
+    reauthWithPasskey,
+    syncPasskeysToDevice,
     saveDisplayName,
     saveUsername,
-    prepareUsernameRecoveryReset,
-    saveUsernameWithRecoveryReset,
     uploadAvatar,
     removeAvatar,
     savePin,
     removePin,
+    toggleLocalLock,
     updateAutoLock,
     listPasskeys,
     totpStatus,
     setupTotp,
     confirmTotp,
-    changeTotp,
+    disableTotp,
+    regenerateBackupCodes,
     addPasskey,
     revokePasskey,
-    preparePasskeyPasswordRecovery,
-    completePasskeyPasswordRecovery,
-    enablePasskeyUnlock,
-    disablePasskeyUnlock,
-    changePassword,
-    resetRecoveryKey
+    preparePasswordChange,
+    commitPasswordChange,
+    recoveryKeyStatus,
+    generateRecoveryKey,
+    commitRecoveryKey,
+    revokeRecoveryKey
   };
 }
