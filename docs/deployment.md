@@ -28,7 +28,7 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据�
    cp .env.example .env
    ```
 
-   `.env` 默认配置了 `APP_ORIGIN=` 和 `TRUST_PROXY=true`，可直接配合标准 HTTPS 反向代理使用，通常无需手动填写域名。
+   也可将[英文模板](../.env.en.example)复制为 `.env`。模板默认启用 `TRUST_PROXY`，`APP_ORIGIN` 留空，可直接配合标准 HTTPS 反向代理使用。
 
    > [!NOTE]
    > 在 Linux 主机上，请将 `.env` 中的 `PUID` 和 `PGID` 设为 `./notes-data` 目录的所有者 UID/GID（不可为 `0`），同时避免将数据目录设为全局可写（如 `777`）。
@@ -192,7 +192,7 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据�
 
 4. **临时开启调试日志**
 
-   在 `.env` 中临时将 `LOG_LEVEL` 改为 `debug`，运行 `docker compose up -d --no-deps notes` 使其生效；排查完成后改回 `info` 并重复该命令。
+   在 `.env` 中取消注释 `LOG_LEVEL` 并设为 `debug`，运行 `docker compose up -d --no-deps notes` 使其生效。排查完成后恢复原配置并重复该命令。
 
 > [!WARNING]
 > `.mint-notes.lock/` 是新版存放数据目录锁的固定目录。进程退出后系统会释放锁，目录和其中的文件应保留。出现 `STORAGE_IN_USE_STOP_SERVICE_FIRST` 时，停止正在使用同一数据目录的其他服务或维护任务后重试。

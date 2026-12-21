@@ -21,7 +21,7 @@ Mint Notes 是一款可自托管的多用户 Markdown 笔记 PWA，采用本地�
 | `server/` | 服务组合、领域路由、认证、SQLite、日志、维护与备份 |
 | `packages/application-client/` | 通用密文协议、加密与 Node 缓存客户端，供本体与外部适配器复用 |
 | `scripts/`、`.github/workflows/` | 集成检查、版本校验与多平台镜像发布 |
-| `Dockerfile`、`docker-compose.yml`、`deploy/`、`.env.example` | 容器、反向代理示例与配置模板 |
+| `Dockerfile`、`docker-compose.yml`、`deploy/`、`.env.example`、`.env.en.example` | 容器、反向代理示例与中英文配置模板 |
 | `public/` | 随应用发布的静态资源与第三方许可声明 |
 | `docs/` | 系统设计、编辑器原则、应用接口适配、部署与开发文档 |
 
@@ -64,10 +64,11 @@ Mint Notes 是一款可自托管的多用户 Markdown 笔记 PWA，采用本地�
 | 持久化、同步、加密、认证、隔离、CSP、元数据边界、界面布局／材质／列表样式／文字选择与文案规范 | 先读 [docs/system-design.md](docs/system-design.md)，修改设计约束须先获用户许可 |
 | 编辑器行为、显示、交互、补丁边界与验收 | 先读 [docs/editor-architecture.md](docs/editor-architecture.md)，修改设计约束须先获用户许可；补丁操作见 [src/editor/patches/README.md](src/editor/patches/README.md) |
 | 应用连接协议、密文 API 与共享客户端 | 更新 [docs/application-connections.md](docs/application-connections.md) |
-| Docker、pnpm 部署、配置、反代、日志、备份、恢复与升级 | 更新 [docs/deployment.md](docs/deployment.md)，并核对 `.env.example`、`docker-compose.yml`、`deploy/nginx.conf.example` |
+| Docker、pnpm 部署、配置、反代、日志、备份、恢复与升级 | 更新 [docs/deployment.md](docs/deployment.md)，并核对中英文配置模板、`docker-compose.yml`、`deploy/nginx.conf.example` |
 | 本地开发、常用命令、环境排障与版本镜像发布 | 更新 [docs/development.md](docs/development.md) |
 | 版本新增、调整与修复 | [CHANGELOG.md](CHANGELOG.md)，代码改动即时更新「未发布」；发布标签须补齐带日期记录 |
 
+- 每次更新环境变量示例时，同时维护中文 [`.env.example`](.env.example) 与英文 [`.env.en.example`](.env.en.example)。两份模板的变量名、顺序、示例值和注释状态须一致，说明须语义等同。
 - 纯文档整理不记入 `CHANGELOG.md`；普通修复遵循现有规范，不向指导性文档逐条追加修复流水。
 - 原则与现有实现冲突时，暂停并先询问用户。
 
