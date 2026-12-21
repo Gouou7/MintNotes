@@ -45,8 +45,8 @@ describe("installed PWA shell", () => {
     expect(styles).toMatch(/\.side-footer\s*\{[^}]*var\(--safe-area-bottom\)/s);
     expect(styles).toMatch(/\.status-bar\s*\{[^}]*var\(--safe-area-bottom\)/s);
     expect(styles).toContain(".workspace-drawer > .outline-pane { padding-bottom: var(--safe-area-bottom); }");
-    // The mobile heading and sign-out action share the sidebar header's safe area.
-    expect(styles).toMatch(/\.settings-sidebar > \[data-slot="sidebar-header"\]\s*\{[^}]*padding: var\(--safe-area-top\)[^}]*var\(--safe-area-right\)[^}]*var\(--settings-heading-inset\);/);
+    // The mobile heading and both actions share the sidebar header's safe area.
+    expect(styles).toMatch(/\.settings-sidebar > \[data-slot="sidebar-header"\]\s*\{[^}]*padding:[^}]*var\(--safe-area-top\)[^}]*var\(--safe-area-right\)[^}]*var\(--settings-back-inset\);/);
     expect(styles).toMatch(/\.settings-header > button\s*\{[^}]*var\(--safe-area-top\)[^}]*var\(--safe-area-right\)/s);
     expect(styles).toMatch(/\.auth-shell, \.loading-shell\s*\{[^}]*height: 100%;[^}]*overflow: auto/s);
   });

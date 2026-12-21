@@ -474,13 +474,15 @@ export function SettingsPanel({
 
   const showNewPasswordMin = newPassword.length > 0 && newPassword.length < 10;
   const showNewPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
-  const logoutButton = <SettingsButton icon={LogOut} variant="ghost" className="settings-sign-out"
-    onClick={() => setLogoutConfirming(true)}>{t("app.logout")}</SettingsButton>;
+  const backButton = <SettingsBackButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} />;
+  const logoutButton = <SettingsButton icon={LogOut} variant={compactTabs ? "destructive" : "ghost"} className="settings-sign-out"
+    onClick={() => setLogoutConfirming(true)}>{t(compactTabs ? "settings.logoutThisDevice" : "app.logout")}</SettingsButton>;
 
   return <>
     <Tabs value={tab} onValueChange={(value) => changeTab(value as SettingsTab)} orientation={compactTabs ? "horizontal" : "vertical"} className="settings-layout">
       <Sidebar className="settings-sidebar h-auto w-full">
         <SidebarHeader className="p-0">
+          {compactTabs && backButton}
           <SettingsHeading className="settings-title"><AppIcon icon={Settings} size={16} />{t("settings.title")}</SettingsHeading>
           {compactTabs && logoutButton}
         </SidebarHeader>
@@ -500,7 +502,7 @@ export function SettingsPanel({
       <ScrollArea className="settings-main"
         header={<header className="settings-header">
           <h2 className="settings-page-title">{t(activeTab.label)}</h2>
-          <SettingsBackButton label={t("settings.close")} disabled={Boolean(newRecoveryKey)} />
+          {!compactTabs && backButton}
         </header>}
         viewport={{ className: "settings-content", ref: contentRef }}
         contentClassName="settings-scroll-content"

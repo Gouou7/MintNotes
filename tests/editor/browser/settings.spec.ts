@@ -112,17 +112,25 @@ test("touch settings navigation uses the native horizontal scrollbar", async ({ 
     await page.goto("/settings.html");
     const viewport = page.locator(".settings-navigation-viewport");
     const header = page.locator(".settings-sidebar > header");
-    const logout = header.getByRole("button", { name: "Sign out", exact: true });
+    const logout = header.getByRole("button", { name: "Sign out of this device", exact: true });
     await expect(logout).toBeInViewport({ ratio: 1 });
+    await expect(logout).toHaveCSS("background-color", "rgb(58, 35, 37)");
+    await expect(logout).toHaveCSS("color", "rgb(255, 139, 139)");
     const logoutBounds = (await logout.boundingBox())!;
-    const headerBounds = (await header.boundingBox())!;
-    expect(logoutBounds.x + logoutBounds.width).toBeCloseTo(headerBounds.x + headerBounds.width - 16, 0);
+    for (const element of [header.getByRole("heading"), header.getByRole("button", { name: "Close settings", exact: true })]) {
+      const bounds = (await element.boundingBox())!;
+      expect(logoutBounds.y + logoutBounds.height / 2).toBeCloseTo(bounds.y + bounds.height / 2, 0);
+    }
     await expect(viewport).toHaveCSS("scrollbar-width", "auto");
     await expect.poll(() => viewport.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(0);
     const horizontal = page.locator('.settings-navigation [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
     await expect(horizontal).toHaveCSS("display", "none");
-    await page.getByRole("tab", { name: "About", exact: true }).tap();
+    const about = page.getByRole("tab", { name: "About", exact: true });
+    await about.tap();
     await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    await viewport.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+    const aboutBounds = (await about.boundingBox())!;
+    expect(logoutBounds.x + logoutBounds.width).toBeCloseTo(aboutBounds.x + aboutBounds.width, 0);
     await expect(page.locator(".settings-page-title")).toHaveText("About");
     expect(await logout.boundingBox()).toEqual(logoutBounds);
     await page.getByRole("tab", { name: "Sync & storage", exact: true }).tap();
@@ -133,6 +141,11 @@ test("touch settings navigation uses the native horizontal scrollbar", async ({ 
     expect(await logout.boundingBox()).toEqual(logoutBounds);
     await logout.tap();
     await expect(page.locator(".logout-confirm")).toBeVisible();
+
+    await page.goto("/settings.html?theme=light&language=zh-CN");
+    const localizedLogout = header.getByRole("button", { name: "退出此设备", exact: true });
+    await expect(localizedLogout).toBeInViewport({ ratio: 1 });
+    await expect(localizedLogout).toHaveCSS("background-color", "rgb(251, 232, 232)");
   } finally {
     await context.close();
   }
@@ -367,7 +380,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
           const titleBounds = (await sidebarHeader.locator(".settings-title").boundingBox())!;
           const headerBounds = (await sidebarHeader.boundingBox())!;
           expect(logoutBounds.x).toBeGreaterThanOrEqual(titleBounds.x + titleBounds.width);
-          expect(headerBounds.x + headerBounds.width - logoutBounds.x - logoutBounds.width).toBeCloseTo(16, 0);
+          expect(headerBounds.x + headerBounds.width - logoutBounds.x - logoutBounds.width).toBeCloseTo(12, 0);
           expect(logoutBounds.y + logoutBounds.height).toBeLessThanOrEqual(headerBounds.y + headerBounds.height);
         } else {
           expect(logoutBounds.x + logoutBounds.width).toBeLessThanOrEqual(contentBounds.x);
@@ -551,7 +564,7 @@ for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 834, 11
     const profile = page.getByRole("dialog", { name: "Edit profile", exact: true });
     await expect(profile.getByRole("button", { name: "Upload avatar", exact: true })).toBeVisible();
     await profile.getByRole("button", { name: "Close", exact: true }).first().click();
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("button", { name: name === "mobile" ? "Sign out of this device" : "Sign out", exact: true }).click();
     const logout = page.getByRole("alertdialog", { name: "Sign out of this device?", exact: true });
     await expect(logout.locator(".storage-pending-item strong")).toHaveText(["12", "3", "24"]);
     await logout.getByRole("button", { name: "Cancel", exact: true }).click();

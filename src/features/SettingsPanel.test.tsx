@@ -612,8 +612,10 @@ describe("SettingsPanel", () => {
     try {
       const onLogout = vi.fn();
       const container = await renderSettings(admin, vi.fn(), vi.fn(), onLogout);
-      const logout = button(container, "退出登录");
+      const logout = button(container, "退出此设备");
       expect(logout.parentElement).toBe(container.querySelector(".settings-sidebar > header"));
+      expect(logout.parentElement?.querySelector('button[aria-label="关闭设置"]')).toBeTruthy();
+      expect(logout.getAttribute("data-settings-variant")).toBe("destructive");
       expect(container.querySelector(".settings-navigation .settings-sign-out")).toBeNull();
       expect(container.querySelector(".settings-logout-section")).toBeNull();
       await act(async () => logout.click());

@@ -455,6 +455,7 @@ const messages = {
   "settings.data": { en: "Data migration", "zh-CN": "数据迁移", "zh-TW": "資料移轉" },
   "settings.about": { en: "About", "zh-CN": "关于", "zh-TW": "關於" },
   "settings.admin": { en: "Administrator settings", "zh-CN": "管理员设置", "zh-TW": "管理員設定" },
+  "settings.logoutThisDevice": { en: "Sign out of this device", "zh-CN": "退出此设备", "zh-TW": "從此裝置登出" },
   "settings.logoutTitle": { en: "Sign out of this device?", "zh-CN": "要退出此设备的登录吗？", "zh-TW": "要從此裝置登出嗎？" },
   "settings.logoutWarning": {
     en: "Signing out clears this account’s local notes, attachments and changes from this browser. Unsynced data will be lost. Synced data stays on the server.",
