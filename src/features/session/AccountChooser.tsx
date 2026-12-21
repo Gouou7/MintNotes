@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { LockKeyhole, UserRound, UserRoundPlus } from "lucide-react";
 import { AppIcon } from "../../components/AppIcon";
-import { hasDevicePin } from "../../crypto/deviceUnlock";
+import { hasDevicePin, requiresDeviceUnlock } from "../../crypto/deviceUnlock";
 import { useI18n } from "../../i18n";
 import type { DeviceUnlockCredential } from "../../storage/database";
 import type { AuthEndpoint, User } from "../../types";
@@ -41,8 +41,9 @@ export function AccountList({ accounts, currentId, currentAvatarUrl, busy, onCho
           : <AppIcon icon={UserRound} />}
         <span className="account-picker-name">{account.user.displayName}</span>
         {isCurrent && <small className="account-picker-current">{t("account.current")}</small>}
-        {hasDevicePin(account.credential) && <span className="account-picker-pin" role="img"
-          aria-label={t("lock.devicePin")} title={t("lock.devicePin")}><AppIcon icon={LockKeyhole} size={14} /></span>}
+        {requiresDeviceUnlock(account.credential) && <span className="account-picker-pin" role="img"
+          aria-label={t(hasDevicePin(account.credential) ? "lock.devicePin" : "lock.unlockWithPasskey")}
+          title={t(hasDevicePin(account.credential) ? "lock.devicePin" : "lock.unlockWithPasskey")}><AppIcon icon={LockKeyhole} size={14} /></span>}
       </Button>;
     })}
   </div>;

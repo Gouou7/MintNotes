@@ -3,6 +3,32 @@ import type { CryptoClient } from "../../crypto/client";
 import { localDb } from "../../storage/database";
 import type { AuthEndpoint, BrowserSession, User } from "../../types";
 
+export async function stagePasskeyGrant(worker: CryptoClient, userId: string, endpointId: string, passkeyId: string) {
+  const id = crypto.randomUUID();
+  const secret = newDeviceSecret();
+  const sealed = await worker.sealDeviceGrant(userId, endpointId, id, secret);
+  await localDb.pendingDeviceGrants.put({ userId, endpointId, id, version: 1, pending: true, passkeyId, ...sealed });
+  return { id, secret };
+}
+
+export async function confirmPasskeyGrant(userId: string, endpointId: string, id: string) {
+  await localDb.transaction("rw", localDb.pendingDeviceGrants, localDb.deviceGrants, async () => {
+    const pending = await localDb.pendingDeviceGrants.get(userId);
+    if (!pending || pending.id !== id || pending.endpointId !== endpointId) throw new Error("Device authorization unavailable");
+    await localDb.deviceGrants.put({ ...pending, pending: false });
+    await localDb.pendingDeviceGrants.delete(userId);
+  });
+}
+
+function newDeviceSecret() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 export async function requestSession(account: { user: User; endpoint: AuthEndpoint }, worker: CryptoClient, previous?: string, renew = false) {
   const transport = createApiClient({ requireSession: true });
   const check = async (id: string) => {
@@ -13,6 +39,20 @@ export async function requestSession(account: { user: User; endpoint: AuthEndpoi
     }
     return session;
   };
+  const pending = await localDb.pendingDeviceGrants.get(account.user.id);
+  if (pending?.endpointId === account.endpoint.id) {
+    const secret = await worker.openDeviceGrant(pending.userId, pending.endpointId, pending.id, pending.ciphertext, pending.nonce);
+    try {
+      const result = await api<BrowserSession>("/api/auth/session/resume", {
+        method: "POST", body: JSON.stringify({ id: pending.id, secret })
+      });
+      const session = await check(result.sessionId);
+      await confirmPasskeyGrant(pending.userId, pending.endpointId, pending.id);
+      return session;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.data.code !== "DEVICE_REAUTH_REQUIRED") throw error;
+    }
+  }
   if (previous && !renew) {
     try { return await check(previous); }
     catch (error) {
@@ -47,9 +87,7 @@ export async function enrollDevice(session: BrowserSession, worker: CryptoClient
   if (candidate) {
     secret = await worker.openDeviceGrant(candidate.userId, candidate.endpointId, id, candidate.ciphertext, candidate.nonce);
   } else {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    secret = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    bytes.fill(0);
+    secret = newDeviceSecret();
     const sealed = await worker.sealDeviceGrant(session.user.id, session.endpoint.id, id, secret);
     await localDb.deviceGrants.put({ userId: session.user.id, endpointId: session.endpoint.id, id, version: 1, pending: true, ...sealed });
   }

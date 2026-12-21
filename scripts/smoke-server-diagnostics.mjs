@@ -87,7 +87,7 @@ export async function smokeServerDiagnostics(port) {
       const response = await fetch(`http://127.0.0.1:${port}/api/auth/config`);
       assert.equal(response.status, 200);
       await response.body?.cancel();
-      await access(join(legacy, "backups", "pre-schema7.sqlite.sha256"));
+      await access(join(legacy, "backups", "pre-schema8.sqlite.sha256"));
       migrated.child.send("stop");
       assert.equal((await migrated.done).exitCode, 0);
       assert.deepEqual(migrated.lines().slice(-2).map((line) => line.event), ["server.stopping", "server.stopped"]);

@@ -102,9 +102,9 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
     return { id, now };
   }
 
-  app.get("/api/auth/config", async () => {
+  app.get("/api/auth/config", async (request) => {
     const count = (db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
-    return { allowRegistration: config.allowRegistration, bootstrapAllowed: count === 0 };
+    return { allowRegistration: config.allowRegistration, bootstrapAllowed: count === 0, passkeys: Boolean(passkeyOrigin(config, request)) };
   });
 
   app.post(
@@ -300,3 +300,4 @@ export function registerAuthRoutes(app: FastifyInstance, { db, config, syncEvent
     return { ok: true };
   });
 }
+import { passkeyOrigin } from "./passkeyOrigin.js";

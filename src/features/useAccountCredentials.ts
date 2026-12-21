@@ -1,7 +1,11 @@
 import { useCallback, useState } from "react";
 import type { ToastTone } from "../components/Toast";
 import { createVaultEnvelopeBinding } from "../crypto/client";
-import { getDeviceUnlock, hasDevicePin, removeDevicePin, setAutoLockMinutes, setDevicePin } from "../crypto/deviceUnlock";
+import {
+  devicePasskey, dropRevokedDevicePasskey, enableDevicePasskey, getDeviceUnlock, removeDevicePasskey,
+  removeDevicePin, requiresDeviceUnlock, setAutoLockMinutes, setDevicePin
+} from "../crypto/deviceUnlock";
+import { createPasskey, type AccountPasskey, type PasskeyDirectory } from "../crypto/passkey";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { DeviceUnlockCredential } from "../storage/database";
 import type { AuthEndpoint, AuthParameters, User, VaultEnvelopeBinding } from "../types";
@@ -233,7 +237,6 @@ export function useAccountCredentials({
       await withMasterPassword(password, async ({ authSecret }) => {
         await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
       });
-      await setAutoLockMinutes(user.id, endpoint.id, 0);
       await removeDevicePin(user.id, endpoint.id, cryptoClient);
       onCredentialChange(await getDeviceUnlock(user.id, endpoint.id) ?? null);
       onNotify(t("notice.pinRemoved"), "info");
@@ -247,7 +250,7 @@ export function useAccountCredentials({
   }, [api, cryptoClient, endpoint.id, onCredentialChange, onNotify, t, user.id, withMasterPassword]);
 
   const updateAutoLock = useCallback(async (minutes: number): Promise<boolean> => {
-    if (minutes > 0 && !hasDevicePin(credential)) {
+    if (minutes > 0 && !requiresDeviceUnlock(credential)) {
       onNotify(t("notice.setPinFirst"), "warning");
       return false;
     }
@@ -264,6 +267,46 @@ export function useAccountCredentials({
       setBusy(false);
     }
   }, [credential, endpoint.id, onCredentialChange, onNotify, t, user.id]);
+
+  const listPasskeys = useCallback(() => api<PasskeyDirectory>("/api/account/passkeys"), [api]);
+
+  const addPasskey = useCallback((name: string, password: string) => withMasterPassword(password, async ({ authSecret }) => {
+    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialCreationOptionsJSON }>("/api/account/passkeys/options", {
+      method: "POST", body: JSON.stringify({ name, authSecret })
+    });
+    const { credential, prf, rpId } = await createPasskey(options);
+    try {
+      const envelope = await cryptoClient.wrapVaultForPasskey({ userId: user.id, credentialId: credential.id, rpId }, prf);
+      await api("/api/account/passkeys", { method: "POST", body: JSON.stringify({ flow, credential, envelope }) });
+    } finally {
+      if (prf.byteLength) new Uint8Array(prf).fill(0);
+    }
+  }), [api, cryptoClient, user.id, withMasterPassword]);
+
+  const revokePasskey = useCallback(async (id: string) => {
+    await api(`/api/account/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const current = await getDeviceUnlock(user.id, endpoint.id);
+    if (devicePasskey(current)?.credentialId === id) {
+      const updated = await dropRevokedDevicePasskey(user.id, endpoint.id, id);
+      onCredentialChange(updated ?? null);
+    }
+  }, [api, endpoint.id, onCredentialChange, user.id]);
+
+  const enablePasskeyUnlock = useCallback(async (key: AccountPasskey, password: string) => {
+    const updated = await withMasterPassword(password, async ({ authSecret }) => {
+      await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
+      return enableDevicePasskey(user.id, endpoint.id, key, cryptoClient);
+    });
+    onCredentialChange(updated);
+  }, [api, cryptoClient, endpoint.id, onCredentialChange, user.id, withMasterPassword]);
+
+  const disablePasskeyUnlock = useCallback(async (password: string) => {
+    const updated = await withMasterPassword(password, async ({ authSecret }) => {
+      await api("/api/auth/reauth", { method: "POST", body: JSON.stringify({ authSecret }) });
+      return removeDevicePasskey(user.id, endpoint.id, cryptoClient);
+    });
+    onCredentialChange(updated ?? null);
+  }, [api, cryptoClient, endpoint.id, onCredentialChange, user.id, withMasterPassword]);
 
   const changePassword = useCallback(async (currentPassword: string, newPassword: string, confirmPassword: string): Promise<boolean> => {
     if (!requireServerSession()) return false;
@@ -337,6 +380,11 @@ export function useAccountCredentials({
     savePin,
     removePin,
     updateAutoLock,
+    listPasskeys,
+    addPasskey,
+    revokePasskey,
+    enablePasskeyUnlock,
+    disablePasskeyUnlock,
     changePassword,
     resetRecoveryKey
   };

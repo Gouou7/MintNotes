@@ -50,6 +50,7 @@ describe("deleteLocalUserData", () => {
     const deleteMetaKey = vi.spyOn(localDb.meta, "delete").mockResolvedValue(undefined);
     const deleteMeta = vi.spyOn(localDb.meta, "bulkDelete").mockResolvedValue(undefined);
     const deleteGrant = vi.spyOn(localDb.deviceGrants, "delete").mockResolvedValue(undefined);
+    const deletePendingGrant = vi.spyOn(localDb.pendingDeviceGrants, "delete").mockResolvedValue(undefined);
     const deleteCredential = vi.spyOn(localDb.deviceCredentials, "delete").mockResolvedValue(undefined);
     vi.spyOn(localDb, "transaction").mockImplementation((...arguments_: unknown[]) => {
       const scope = arguments_.at(-1) as () => Promise<void>;
@@ -74,5 +75,6 @@ describe("deleteLocalUserData", () => {
     expect(deleteMetaKey).toHaveBeenCalledWith(diagnosticGenerationKey(userId));
     expect(deleteCredential).toHaveBeenCalledWith(userId);
     expect(deleteGrant).toHaveBeenCalledWith(userId);
+    expect(deletePendingGrant).toHaveBeenCalledWith(userId);
   });
 });

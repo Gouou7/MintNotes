@@ -10,6 +10,7 @@ import { registerApplicationRoutes } from "./applications/routes.js";
 import { registerAttachmentRoutes } from "./attachments/routes.js";
 import { registerBrowserSessionRoutes } from "./auth/browserRoutes.js";
 import { registerOriginProtection } from "./auth/originProtection.js";
+import { registerPasskeyRoutes } from "./auth/passkeyRoutes.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import { createSessionService } from "./auth/sessionService.js";
 import { loadServerConfig, type ServerConfig } from "./config.js";
@@ -102,7 +103,8 @@ async function configureRoutes(
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
     if (request.method === "POST"
-      && ["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume"].includes(path)
+      && (["/api/auth/login", "/api/auth/register", "/api/auth/activate", "/api/auth/session/resume"].includes(path)
+        || path.startsWith("/api/auth/passkey/"))
       && request.headers["x-webmd-browser"] !== "1") {
       return reply.code(426).send({ error: "Client upgrade required", code: "BROWSER_UPGRADE_REQUIRED" });
     }
@@ -112,6 +114,7 @@ async function configureRoutes(
 
   registerAuthRoutes(app, { db, config, syncEvents, sessionService, logRefs });
   registerBrowserSessionRoutes(app, sessionService, logRefs);
+  registerPasskeyRoutes(app, { db, config, sessionService, syncEvents });
   registerAccountRoutes(app, { db, syncEvents, sessionService, logRefs });
   registerProfileAssetRoutes(app, { db, config, authenticate });
   registerApplicationRoutes(app, { db, syncEvents, authenticate, config, logRefs });

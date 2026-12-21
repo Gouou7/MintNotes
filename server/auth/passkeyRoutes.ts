@@ -1,0 +1,267 @@
+import {
+  generateAuthenticationOptions, generateRegistrationOptions,
+  verifyAuthenticationResponse, verifyRegistrationResponse
+} from "@simplewebauthn/server";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { ServerConfig } from "../config.js";
+import type { AppDatabase } from "../database.js";
+import { createSessionToken, hashToken, verifyOpaqueSecret } from "../security.js";
+import type { SyncEventHub } from "../syncEvents.js";
+import { passkeyOrigin } from "./passkeyOrigin.js";
+import type { SessionService } from "./sessionService.js";
+
+const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const encoded = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+$/);
+const commonResponse = {
+  id: encoded(1400),
+  rawId: encoded(1400),
+  type: z.literal("public-key"),
+  clientExtensionResults: z.object({}).default({})
+};
+const registration = z.object({
+  flow: token,
+  credential: z.object({
+    ...commonResponse,
+    response: z.object({ clientDataJSON: encoded(12_000), attestationObject: encoded(65_536) })
+  }),
+  envelope: z.object({ ciphertext: encoded(64).length(64), nonce: encoded(16).length(16) })
+});
+const assertion = z.object({
+  flow: token,
+  credential: z.object({
+    ...commonResponse,
+    response: z.object({
+      clientDataJSON: encoded(12_000),
+      authenticatorData: encoded(16_384),
+      signature: encoded(4096),
+      userHandle: encoded(86)
+    })
+  })
+});
+const completion = z.object({
+  ticket: token,
+  grant: z.object({ id: z.string().uuid(), secret: token }).optional()
+});
+const registrationDetails = z.object({ name: z.string().trim().min(1).max(80), authSecret: z.string().min(20).max(1024) });
+const flowLifetimeMs = 3 * 60_000;
+
+type PasskeyRow = {
+  id: string;
+  user_id: string;
+  rp_id: string;
+  name: string;
+  public_key: Buffer;
+  counter: number;
+  ciphertext: string;
+  nonce: string;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+type Flow<T> = { user_id: string | null; passkey_id: string | null; context: T };
+type Purpose = "register" | "login" | "complete";
+
+export function registerPasskeyRoutes(
+  app: FastifyInstance,
+  { db, config, sessionService, syncEvents }: { db: AppDatabase; config: ServerConfig; sessionService: SessionService; syncEvents: SyncEventHub }
+) {
+  const { authenticate, browserHash, reserveEndpoint, setSession } = sessionService;
+  const rate = { rateLimit: { max: 20, timeWindow: "5 minutes" } };
+  const authenticated = { preHandler: authenticate, config: rate };
+  const rejected = { error: "Passkey verification failed", code: "PASSKEY_VERIFICATION_FAILED" };
+  const rpFor = (request: FastifyRequest) => {
+    const rp = passkeyOrigin(config, request);
+    return request.headers.origin === rp?.origin ? rp : undefined;
+  };
+
+  function issue(purpose: Purpose, origin: string, browser: string, context: object, userId?: string, passkeyId?: string) {
+    const id = createSessionToken();
+    const now = Date.now();
+    db.prepare("DELETE FROM passkey_flows WHERE expires_at <= ?").run(new Date(now).toISOString());
+    db.prepare(`
+      INSERT INTO passkey_flows (id_hash, purpose, origin, browser_hash, user_id, passkey_id, context, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(hashToken(id), purpose, origin, browser, userId ?? null, passkeyId ?? null,
+      JSON.stringify(context), new Date(now + flowLifetimeMs).toISOString());
+    return id;
+  }
+
+  function consume<T>(id: string, purpose: Purpose, origin: string, browser: string): Flow<T> | undefined {
+    const row = db.prepare(`
+      DELETE FROM passkey_flows WHERE id_hash = ? AND purpose = ? AND origin = ? AND browser_hash = ? AND expires_at > ?
+      RETURNING user_id, passkey_id, context
+    `).get(hashToken(id), purpose, origin, browser, new Date().toISOString()) as Flow<string> | undefined;
+    return row && { ...row, context: JSON.parse(row.context) as T };
+  }
+
+  app.get("/api/account/passkeys", { preHandler: authenticate }, async (request) => {
+    const rp = passkeyOrigin(config, request);
+    const rows = db.prepare("SELECT id, rp_id, name, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at")
+      .all(request.sessionUser!.id) as PasskeyRow[];
+    return {
+      rpId: rp?.rpId,
+      passkeys: rows.map((row) => ({
+        id: row.id, rpId: row.rp_id, name: row.name, createdAt: row.created_at, lastUsedAt: row.last_used_at
+      }))
+    };
+  });
+
+  app.post("/api/auth/device/status", { preHandler: authenticate }, async (request, reply) => {
+    const input = z.object({ passkeyId: encoded(1400).optional(), grantId: z.string().uuid().optional() }).safeParse(request.body);
+    if (!input.success) return reply.code(400).send(rejected);
+    const userId = request.sessionUser!.id;
+    const { passkeyId, grantId } = input.data;
+    const passkeyValid = !passkeyId || Boolean(db.prepare("SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?").get(passkeyId, userId));
+    const grantValid = !grantId || Boolean(db.prepare(`
+      SELECT 1 FROM device_grants g JOIN trusted_endpoints e USING (endpoint_id)
+      WHERE g.grant_id = ? AND g.endpoint_id = ? AND e.user_id = ? AND e.revoked_at IS NULL AND g.expires_at > ?
+    `).get(grantId, request.sessionContext!.endpointId, userId, new Date().toISOString()));
+    return { passkeyValid, grantValid };
+  });
+
+  app.post("/api/account/passkeys/options", authenticated, async (request, reply) => {
+    const rp = rpFor(request);
+    const browser = browserHash(request);
+    const body = registrationDetails.safeParse(request.body);
+    if (!rp || !browser || !body.success) return reply.code(400).send(rejected);
+    const user = request.sessionUser!;
+    const credentials = db.prepare("SELECT auth_salt, auth_hash FROM users WHERE id = ? AND disabled = 0").get(user.id) as
+      { auth_salt: string; auth_hash: string } | undefined;
+    if (!credentials || !verifyOpaqueSecret(body.data.authSecret, credentials.auth_salt, credentials.auth_hash)) {
+      return reply.code(401).send({ error: "Current password is incorrect" });
+    }
+    const existing = db.prepare("SELECT id FROM passkeys WHERE user_id = ?").all(user.id) as Array<{ id: string }>;
+    if (existing.length >= 20) return reply.code(409).send(rejected);
+    const options = await generateRegistrationOptions({
+      rpName: "Mint Notes", rpID: rp.rpId, userID: new TextEncoder().encode(user.id),
+      userName: user.username, userDisplayName: user.displayName,
+      attestationType: "none", excludeCredentials: existing,
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      timeout: 90_000
+    });
+    const flow = issue("register", rp.origin, browser, {
+      challenge: options.challenge, name: body.data.name, sessionId: request.sessionContext!.id,
+      authVersion: hashToken(credentials.auth_hash)
+    }, user.id);
+    return { flow, options };
+  });
+
+  app.post("/api/account/passkeys", authenticated, async (request, reply) => {
+    const rp = rpFor(request);
+    const browser = browserHash(request);
+    const body = registration.safeParse(request.body);
+    if (!rp || !browser || !body.success) return reply.code(400).send(rejected);
+    const user = request.sessionUser!;
+    const flow = consume<{ challenge: string; sessionId: string; authVersion: string; name: string }>(
+      body.data.flow, "register", rp.origin, browser
+    );
+    if (flow?.user_id !== user.id || flow.context.sessionId !== request.sessionContext!.id) return reply.code(401).send(rejected);
+    const verified = await verifyRegistrationResponse({
+      response: body.data.credential, expectedChallenge: flow.context.challenge,
+      expectedOrigin: rp.origin, expectedRPID: rp.rpId, requireUserVerification: true
+    }).catch(() => null);
+    if (!verified?.verified || !verified.registrationInfo) return reply.code(401).send(rejected);
+    const { id, publicKey, counter } = verified.registrationInfo.credential;
+    const stored = db.transaction(() => {
+      const account = db.prepare("SELECT auth_hash FROM users WHERE id = ? AND disabled = 0").get(user.id) as
+        { auth_hash: string } | undefined;
+      const session = db.prepare("SELECT 1 FROM sessions WHERE session_id = ? AND revoked_at IS NULL AND expires_at > ?")
+        .get(flow.context.sessionId, new Date().toISOString());
+      if (!account || !session || hashToken(account.auth_hash) !== flow.context.authVersion) return false;
+      const count = db.prepare("SELECT COUNT(*) AS count FROM passkeys WHERE user_id = ?").get(user.id) as { count: number };
+      if (count.count >= 20) return false;
+      return db.prepare(`
+        INSERT INTO passkeys(id, user_id, rp_id, name, public_key, counter, ciphertext, nonce, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+      `).run(id, user.id, rp.rpId, flow.context.name, Buffer.from(publicKey), counter,
+        body.data.envelope.ciphertext, body.data.envelope.nonce, new Date().toISOString()).changes === 1;
+    }).immediate();
+    return stored ? { id } : reply.code(409).send(rejected);
+  });
+
+  app.delete("/api/account/passkeys/:id", authenticated, async (request, reply) => {
+    const input = z.object({ id: encoded(1400) }).safeParse(request.params);
+    if (!input.success) return reply.code(400).send(rejected);
+    const { id } = input.data;
+    const userId = request.sessionUser!.id;
+    const sessions = db.transaction(() => {
+      if (!db.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").run(id, userId).changes) return null;
+      db.prepare(`
+        UPDATE trusted_endpoints SET remembered = 0
+        WHERE user_id = ? AND endpoint_id IN (SELECT endpoint_id FROM device_grants WHERE passkey_id = ?)
+      `).run(userId, id);
+      db.prepare("DELETE FROM device_grants WHERE passkey_id = ?").run(id);
+      return db.prepare(`
+        UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND passkey_id = ? AND revoked_at IS NULL
+        RETURNING session_id
+      `).all(new Date().toISOString(), userId, id) as Array<{ session_id: string }>;
+    }).immediate();
+    if (!sessions) return reply.code(404).send(rejected);
+    sessions.forEach(({ session_id }) => syncEvents.closeSession(session_id));
+    return { ok: true };
+  });
+
+  app.post("/api/auth/passkey/options", { config: rate }, async (request, reply) => {
+    const rp = rpFor(request);
+    const body = z.object({ rememberDevice: z.boolean() }).safeParse(request.body);
+    if (!rp || !body.success) return reply.code(400).send(rejected);
+    const options = await generateAuthenticationOptions({ rpID: rp.rpId, userVerification: "required", timeout: 90_000 });
+    const browser = browserHash(request, reply)!;
+    return { options, flow: issue("login", rp.origin, browser, { challenge: options.challenge, rememberDevice: body.data.rememberDevice }) };
+  });
+
+  app.post("/api/auth/passkey/verify", { config: rate }, async (request, reply) => {
+    const rp = rpFor(request);
+    const browser = browserHash(request);
+    const body = assertion.safeParse(request.body);
+    if (!rp || !browser || !body.success) return reply.code(400).send(rejected);
+    const flow = consume<{ challenge: string; rememberDevice: boolean }>(body.data.flow, "login", rp.origin, browser);
+    const key = db.prepare(`
+      SELECT p.* FROM passkeys p JOIN users u ON u.id = p.user_id
+      WHERE p.id = ? AND p.rp_id = ? AND u.disabled = 0
+    `).get(body.data.credential.id, rp.rpId) as PasskeyRow | undefined;
+    if (!flow || !key || body.data.credential.response.userHandle !== Buffer.from(key.user_id).toString("base64url")) {
+      return reply.code(401).send(rejected);
+    }
+    const verified = await verifyAuthenticationResponse({
+      response: body.data.credential, expectedChallenge: flow.context.challenge,
+      expectedOrigin: rp.origin, expectedRPID: rp.rpId, requireUserVerification: true,
+      credential: { id: key.id, counter: key.counter, publicKey: Uint8Array.from(key.public_key) }
+    }).catch(() => null);
+    if (!verified?.verified) return reply.code(401).send(rejected);
+    const endpointId = reserveEndpoint(key.user_id, browser);
+    const ticket = db.transaction(() => {
+      if (!db.prepare(`
+        UPDATE passkeys SET counter = ? WHERE id = ? AND counter = ?
+          AND EXISTS (SELECT 1 FROM users WHERE id = passkeys.user_id AND disabled = 0)
+      `).run(verified.authenticationInfo.newCounter, key.id, key.counter).changes) return undefined;
+      return issue("complete", rp.origin, browser, { endpointId, rememberDevice: flow.context.rememberDevice }, key.user_id, key.id);
+    }).immediate();
+    if (!ticket) return reply.code(401).send(rejected);
+    return { ticket, endpointId, userId: key.user_id, envelope: { ciphertext: key.ciphertext, nonce: key.nonce } };
+  });
+
+  app.post("/api/auth/passkey/complete", { config: rate }, async (request, reply) => {
+    const rp = rpFor(request);
+    const browser = browserHash(request);
+    const body = completion.safeParse(request.body);
+    if (!rp || !browser || !body.success) return reply.code(400).send(rejected);
+    const { ticket, grant } = body.data;
+    const result = db.transaction(() => {
+      const flow = consume<{ endpointId: string; rememberDevice: boolean }>(ticket, "complete", rp.origin, browser);
+      if (!flow?.passkey_id || flow.context.rememberDevice !== Boolean(grant)) return undefined;
+      const user = db.prepare(`
+        SELECT u.id, u.username, u.display_name AS displayName, u.role
+        FROM users u JOIN passkeys p ON p.user_id = u.id WHERE u.id = ? AND p.id = ? AND u.disabled = 0
+      `).get(flow.user_id, flow.passkey_id);
+      if (!user || (grant && db.prepare("SELECT 1 FROM device_grants WHERE grant_id = ?").get(grant.id))) return undefined;
+      const session = setSession(request, reply, flow.user_id!, Boolean(grant), {
+        passkeyId: flow.passkey_id, endpointId: flow.context.endpointId, rememberedGrant: grant
+      });
+      db.prepare("UPDATE passkeys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), flow.passkey_id);
+      return { ...session, user, grantId: grant?.id };
+    }).immediate();
+    return result ?? reply.code(401).send(rejected);
+  });
+}

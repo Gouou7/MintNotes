@@ -34,7 +34,7 @@ services:
       # Advanced: the standard HTTPS proxy overwrites forwarded headers;
       # the loopback-only port below prevents public backend access.
       TRUST_PROXY: ${TRUST_PROXY:-true}
-      # Optional fixed HTTPS origin. Empty enables automatic same-origin checks.
+      # Use a fixed HTTPS origin to enable passkeys. Empty enables automatic same-origin checks.
       APP_ORIGIN: ${APP_ORIGIN:-}
     ports:
       # Bind only to host loopback. Put an HTTPS reverse proxy in front for

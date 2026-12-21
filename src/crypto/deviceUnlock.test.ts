@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testCryptoClient } from "../features/session/workspaceServices.testSupport";
 import {
   clearPinRefreshGrant,
+  devicePasskey,
+  dropRevokedDevicePasskey,
   getRememberedOfflineDevice,
   hasDevicePin,
   isValidDevicePin,
@@ -93,6 +95,42 @@ describe("device PIN validation", () => {
   it("rejects PINs shorter than four characters", () => {
     expect(isValidDevicePin("abc")).toBe(false);
     expect(isValidDevicePin("")).toBe(false);
+  });
+});
+
+describe("a device with both PIN and passkey unlock", () => {
+  const passkey = { credentialId: "selected-credential", rpId: "localhost", ciphertext: "wrapped", nonce: "nonce" };
+  const dualCredential: PinProtectedDeviceUnlockCredential = { ...protectedCredential, passkey };
+
+  it("keeps the PIN and independent recovery grant when only the local passkey was revoked", async () => {
+    const { userId, endpointId } = protectedCredential;
+    await localDb.deviceCredentials.put(dualCredential);
+    await localDb.deviceGrants.put({ userId, endpointId, id: "password-grant", ciphertext: "sealed", nonce: "nonce", pending: false, version: 1 });
+    try {
+      const updated = await dropRevokedDevicePasskey(userId, endpointId, passkey.credentialId);
+      expect(hasDevicePin(updated)).toBe(true);
+      expect(devicePasskey(updated)).toBeUndefined();
+      expect(updated?.autoLockMinutes).toBe(protectedCredential.autoLockMinutes);
+      expect((await localDb.deviceGrants.get(userId))?.id).toBe("password-grant");
+    } finally {
+      await localDb.deviceCredentials.delete(userId);
+      await localDb.deviceGrants.delete(userId);
+    }
+  });
+
+  it("drops both local methods when the fifth PIN attempt expires device trust", async () => {
+    const { userId, endpointId } = protectedCredential;
+    await localDb.deviceCredentials.put({ ...dualCredential, failedPinAttempts: 4 });
+    vi.mocked(cryptoClient.unlockVaultFromDeviceWithPin).mockRejectedValueOnce(new Error("Wrong PIN"));
+    vi.mocked(cryptoClient.lock).mockResolvedValue(undefined);
+    try {
+      expect(await unlockDeviceWithPin(userId, endpointId, "wrong", cryptoClient, "session-id")).toBe("exhausted");
+      expect(await localDb.deviceCredentials.get(userId)).toBeUndefined();
+      expect(await localDb.pendingEndpointRevocations.get(endpointId)).toMatchObject({ userId, sessionId: "session-id" });
+    } finally {
+      await localDb.pendingEndpointRevocations.delete(endpointId);
+      await localDb.deviceCredentials.delete(userId);
+    }
   });
 });
 
@@ -194,7 +232,7 @@ describe("PIN-protected device unlock", () => {
 
   it("restores a PIN-protected credential only from the current tab's refresh grant", async () => {
     vi.spyOn(localDb.deviceCredentials, "get").mockResolvedValue(directCredential);
-    vi.spyOn(localDb.deviceCredentials, "put").mockResolvedValue(directCredential.userId);
+    const put = vi.spyOn(localDb.deviceCredentials, "put").mockResolvedValue(directCredential.userId);
     vi.mocked(cryptoClient.wrapVaultForDeviceWithPin).mockResolvedValue({
       ciphertext: "protected-ciphertext",
       nonce: "protected-nonce",
@@ -207,7 +245,8 @@ describe("PIN-protected device unlock", () => {
     });
     await setDevicePin(directCredential.userId, directCredential.endpointId, "246810", cryptoClient);
 
-    vi.spyOn(localDb.deviceCredentials, "get").mockResolvedValue(protectedCredential);
+    const stored = put.mock.lastCall![0] as PinProtectedDeviceUnlockCredential;
+    vi.spyOn(localDb.deviceCredentials, "get").mockResolvedValue(stored);
     vi.mocked(cryptoClient.unlockVaultFromDevice).mockResolvedValue({ unlocked: true });
 
     await expect(restoreDeviceUnlock(protectedCredential.userId, protectedCredential.endpointId, true, cryptoClient)).resolves.toBe(true);
@@ -218,6 +257,8 @@ describe("PIN-protected device unlock", () => {
       "refresh-nonce"
     );
     expect(cryptoClient.unlockVaultFromDeviceWithPin).not.toHaveBeenCalled();
+    vi.spyOn(localDb.deviceCredentials, "get").mockResolvedValue({ ...stored, pinSalt: "replaced-pin-salt" });
+    await expect(restoreDeviceUnlock(stored.userId, stored.endpointId, true, cryptoClient)).resolves.toBe(false);
   });
 
   it("clears the refresh grant so a later refresh remains locked", async () => {

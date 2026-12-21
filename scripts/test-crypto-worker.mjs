@@ -465,6 +465,22 @@ for (const field of ["userId", "endpointId", "id"]) {
 }
 
 const rotatedRecovery = await recoveryWorker.call("rotateRecoveryKey", { envelopeBinding: registration.envelopeBinding });
+const accountPasskey = { userId, credentialId: "test-passkey", rpId: "localhost" };
+const localPasskey = { ...accountPasskey, endpointId: deviceGrant.endpointId };
+const prf = crypto.getRandomValues(new Uint8Array(32)).buffer;
+const accountEnvelope = await recoveryWorker.call("wrapVaultForPasskey", { binding: accountPasskey, prf });
+const localEnvelope = await recoveryWorker.call("wrapVaultForPasskey", { binding: localPasskey, prf });
+await recoveryWorker.call("lock");
+await assert.rejects(recoveryWorker.call("unlockVaultWithPasskey", { binding: localPasskey, prf, envelope: accountEnvelope }));
+await assert.rejects(recoveryWorker.call("unlockVaultWithPasskey", {
+  binding: { ...localPasskey, endpointId: "another-device" }, prf, envelope: localEnvelope
+}));
+await recoveryWorker.call("unlockVaultWithPasskey", { binding: localPasskey, prf, envelope: localEnvelope });
+assert.equal(await recoveryWorker.call("openDeviceGrant", { ...deviceGrant, ...grantEnvelope }), secret);
+await recoveryWorker.call("lock");
+await recoveryWorker.call("unlockVaultWithPasskey", { binding: accountPasskey, prf, envelope: accountEnvelope });
+assert.equal(await recoveryWorker.call("openDeviceGrant", { ...deviceGrant, ...grantEnvelope }), secret);
+new Uint8Array(prf).fill(0);
 await recoveryWorker.worker.terminate();
 
 const rotatedRecoveryWorker = createCryptoWorker();
@@ -515,6 +531,7 @@ console.log(JSON.stringify({
   recoveryAcrossWorkers: true,
   deviceUnlockAcrossWorkers: true,
   deviceGrantBoundToEndpoint: true,
+  passkeyEnvelopeRoundTripAndBinding: true,
   localPinVerifier: true,
   pinEncryptedDeviceCredential: true,
   wrongPinRejected: true,

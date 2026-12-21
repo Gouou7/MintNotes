@@ -10,6 +10,7 @@ import { WorkspaceServicesContext } from "./features/session/workspaceServices";
 import { useToastNotifications } from "./features/vault/useToastNotifications";
 import { useI18n } from "./i18n";
 import { useDatabaseUpgrade } from "./storage/useDatabaseUpgrade";
+import { devicePasskey, hasDevicePin } from "./crypto/deviceUnlock";
 
 const VaultApp = lazy(() => import("./features/vault/VaultApp").then((module) => ({ default: module.VaultApp })));
 
@@ -69,6 +70,7 @@ export default function App() {
     {!restoring && (!workspace || login) && !chooser && (locked?.credential && !login
       ? <LockScreen key={locked.user.id} user={locked.user}
           browserOnline={session.browserOnline} onPin={session.unlock} onPasswordLogin={session.beginLogin}
+          hasPin={hasDevicePin(locked.credential)} onPasskey={devicePasskey(locked.credential) ? session.unlockWithPasskey : undefined}
           onSwitch={session.canSwitch ? session.showChooser : undefined}
           onLogout={() => session.close("logout")} />
       : <AuthScreen onUnlocked={session.handleUnlocked} getWorker={session.getAuthWorker}

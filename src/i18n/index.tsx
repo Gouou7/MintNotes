@@ -332,6 +332,25 @@ const messages = {
   "auth.rememberDevice": { en: "Remember this device", "zh-CN": "记住此设备", "zh-TW": "記住此裝置" },
   "auth.processingKeys": { en: "Preparing encryption keys…", "zh-CN": "正在准备加密密钥…", "zh-TW": "正在準備加密金鑰…" },
   "auth.login": { en: "Log in", "zh-CN": "登录", "zh-TW": "登入" },
+  "auth.passkeyLogin": { en: "Log in with a passkey", "zh-CN": "使用通行密钥登录", "zh-TW": "使用通行密鑰登入" },
+  "auth.passkeyFailed": { en: "Could not use this passkey. Try again or choose another way to unlock.", "zh-CN": "无法使用此通行密钥。请重试或选择其他解锁方式。", "zh-TW": "無法使用此通行密鑰。請重試或選擇其他解鎖方式。" },
+  "auth.passkeyPrfUnavailable": {
+    en: "This passkey provider did not make PRF available, so the passkey cannot unlock encrypted notes. Choose a provider that supports PRF.",
+    "zh-CN": "当前通行密钥提供方未提供 PRF 支持，无法解锁加密笔记。请改用支持 PRF 的提供方。",
+    "zh-TW": "目前的通行密鑰提供方未提供 PRF 支援，無法解鎖加密筆記。請改用支援 PRF 的提供方。"
+  },
+  "lock.unlockWithPasskey": { en: "Unlock with a passkey", "zh-CN": "使用通行密钥解锁", "zh-TW": "使用通行密鑰解鎖" },
+  "settings.passkeys": { en: "Passkeys", "zh-CN": "通行密钥", "zh-TW": "通行密鑰" },
+  "settings.passkeyLogin": { en: "Passkey login", "zh-CN": "通行密钥登录", "zh-TW": "通行密鑰登入" },
+  "settings.passkeyHelp": { en: "Log in and unlock encrypted notes using a compatible passkey. Local passkey unlock is available on remembered devices.", "zh-CN": "使用兼容的通行密钥登录并解锁加密笔记。记住此设备后，可设置本机通行密钥解锁。", "zh-TW": "使用相容的通行密鑰登入並解鎖加密筆記。記住此裝置後，可設定本機通行密鑰解鎖。" },
+  "settings.addPasskey": { en: "Add passkey", "zh-CN": "添加通行密钥", "zh-TW": "新增通行密鑰" },
+  "settings.passkeyName": { en: "Passkey name", "zh-CN": "通行密钥名称", "zh-TW": "通行密鑰名稱" },
+  "settings.passkeyAdded": { en: "Added {date}", "zh-CN": "添加于 {date}", "zh-TW": "新增於 {date}" },
+  "settings.enablePasskeyUnlock": { en: "Use to unlock this device", "zh-CN": "用于本机解锁", "zh-TW": "用於本機解鎖" },
+  "settings.disablePasskeyUnlock": { en: "Stop using for local unlock", "zh-CN": "停用本机解锁", "zh-TW": "停用本機解鎖" },
+  "settings.revokePasskey": { en: "Revoke passkey", "zh-CN": "撤销通行密钥", "zh-TW": "撤銷通行密鑰" },
+  "settings.revokePasskeyHelp": { en: "Revoke “{name}” and sign out sessions or devices authorized by it?", "zh-CN": "撤销「{name}」及其签发的登录会话和设备授权？", "zh-TW": "撤銷「{name}」及其簽發的登入工作階段和裝置授權？" },
+  "settings.passkeyUpdatePin": { en: "Unlock once with your PIN or reset it before enabling passkey unlock.", "zh-CN": "请先使用 PIN 解锁一次或重设 PIN，再启用通行密钥解锁。", "zh-TW": "請先使用 PIN 解鎖一次或重設 PIN，再啟用通行密鑰解鎖。" },
   "auth.register": { en: "Register", "zh-CN": "注册", "zh-TW": "註冊" },
   "auth.createAccount": { en: "Create account", "zh-CN": "创建账户", "zh-TW": "建立帳戶" },
   "auth.activateCreate": { en: "Activate account", "zh-CN": "激活账户", "zh-TW": "啟用帳戶" },
@@ -564,9 +583,9 @@ const messages = {
     "zh-TW": "請輸入目前的主密碼與新 PIN。"
   },
   "settings.removePinHelp": {
-    en: "Enter your current master password to remove the device PIN. This also turns off automatic lock.",
-    "zh-CN": "请输入当前主密码。移除本机 PIN 后，自动锁定也会关闭。",
-    "zh-TW": "請輸入目前的主密碼。移除本機 PIN 後，自動鎖定也會關閉。"
+    en: "Enter your current master password. Automatic lock remains available when local passkey unlock is enabled.",
+    "zh-CN": "请输入当前主密码。若已启用通行密钥解锁，移除 PIN 后仍可自动锁定。",
+    "zh-TW": "請輸入目前的主密碼。若已啟用通行密鑰解鎖，移除 PIN 後仍可自動鎖定。"
   },
   "settings.newPin": { en: "New PIN", "zh-CN": "新 PIN", "zh-TW": "新 PIN" },
   "settings.pinMin": { en: "At least 4 characters", "zh-CN": "至少 4 个字符", "zh-TW": "至少 4 個字元" },
@@ -574,9 +593,9 @@ const messages = {
   "settings.removePin": { en: "Remove PIN", "zh-CN": "移除 PIN", "zh-TW": "移除 PIN" },
   "settings.autoLock": { en: "Automatic locking", "zh-CN": "自动锁定", "zh-TW": "自動鎖定" },
   "settings.autoLockHelp": {
-    en: "Set a device PIN to use automatic lock. You can unlock with the PIN or your master password.",
-    "zh-CN": "自动锁定需要先设置本机 PIN。锁定后，可用 PIN 或主密码解锁。",
-    "zh-TW": "自動鎖定需要先設定本機 PIN。鎖定後，可用 PIN 或主密碼解鎖。"
+    en: "Set a device PIN or enable local passkey unlock to use automatic lock.",
+    "zh-CN": "设置本机 PIN 或通行密钥解锁后，可以开启自动锁定。",
+    "zh-TW": "設定本機 PIN 或通行密鑰解鎖後，可以啟用自動鎖定。"
   },
   "settings.autoLockAfter": { en: "Auto-lock after", "zh-CN": "自动锁定时间", "zh-TW": "自動鎖定時間" },
   "settings.offDefault": { en: "Off (default)", "zh-CN": "关闭（默认）", "zh-TW": "關閉（預設）" },
@@ -678,7 +697,7 @@ const messages = {
   "notice.pinSaveFailed": { en: "Unable to save PIN", "zh-CN": "无法保存 PIN", "zh-TW": "無法儲存 PIN" },
   "notice.pinRemoved": { en: "Removing the device PIN also turned off automatic lock.", "zh-CN": "本机 PIN 已移除，自动锁定也已关闭。", "zh-TW": "本機 PIN 已移除，自動鎖定也已關閉。" },
   "notice.pinRemoveFailed": { en: "Unable to remove PIN", "zh-CN": "无法移除 PIN", "zh-TW": "無法移除 PIN" },
-  "notice.setPinFirst": { en: "Set a device PIN before enabling automatic lock.", "zh-CN": "请先设置本机 PIN，再开启自动锁定。", "zh-TW": "請先設定本機 PIN，再啟用自動鎖定。" },
+  "notice.setPinFirst": { en: "Set a device PIN or passkey before enabling automatic lock.", "zh-CN": "请先设置本机 PIN 或通行密钥解锁，再开启自动锁定。", "zh-TW": "請先設定本機 PIN 或通行密鑰解鎖，再啟用自動鎖定。" },
   "notice.autoLockEnabled": { en: "Mint Notes will lock after {count} min of inactivity.", "zh-CN": "连续 {count} 分钟无操作后将自动锁定。", "zh-TW": "連續閒置 {count} 分鐘後將自動鎖定。" },
   "notice.autoLockDisabled": { en: "Automatic locking disabled. Device PIN retained.", "zh-CN": "自动锁定已关闭。本机 PIN 已保留。", "zh-TW": "自動鎖定已關閉。本機 PIN 已保留。" },
   "notice.autoLockSaveFailed": { en: "Unable to save automatic locking settings", "zh-CN": "无法保存自动锁定设置", "zh-TW": "無法儲存自動鎖定設定" },
@@ -1252,6 +1271,9 @@ export function translateError(error: unknown, t: Translate, fallback: MessageKe
   if (code === "METADATA_QUOTA_EXCEEDED") return t("notice.metadataQuotaReached");
   if (code === "OPERATION_EXPIRED") return t("notice.operationExpired");
   if (code === "OWNERSHIP_INCOMPLETE") return t("notice.ownershipIncomplete");
+  if (code === "PASSKEY_VERIFICATION_FAILED") return t("auth.passkeyFailed");
+  if (error.message === "PASSKEY_PRF_UNAVAILABLE") return t("auth.passkeyPrfUnavailable");
+  if (error.message === "PASSKEY_UPDATE_PIN") return t("settings.passkeyUpdatePin");
   if (Object.hasOwn(errorMessages, error.message)) return t(errorMessages[error.message]);
   const offlineAttachment = /^附件“(.+)”尚未缓存，离线时无法读取$/.exec(error.message);
   if (offlineAttachment) return t("error.attachmentOffline", { name: offlineAttachment[1] });

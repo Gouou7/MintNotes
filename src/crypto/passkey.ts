@@ -1,0 +1,128 @@
+export interface PasskeyEnvelope {
+  ciphertext: string;
+  nonce: string;
+}
+
+export interface PasskeyBinding {
+  userId: string;
+  credentialId: string;
+  rpId: string;
+  endpointId?: string;
+}
+
+export interface AccountPasskey {
+  id: string;
+  name: string;
+  rpId: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface PasskeyDirectory {
+  rpId?: string;
+  passkeys: AccountPasskey[];
+}
+
+export function supportsPasskeys() {
+  return typeof PublicKeyCredential !== "undefined" && Boolean(
+    typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function"
+    && typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function"
+  );
+}
+
+function prfRequest(): AuthenticationExtensionsClientInputs {
+  return { prf: { eval: { first: new TextEncoder().encode("Mint Notes vault passkey v1") } } };
+}
+
+function readPrf(credential: PublicKeyCredential): ArrayBuffer {
+  const result = credential.getClientExtensionResults().prf?.results?.first;
+  if (!result || result.byteLength !== 32) throw new Error("PASSKEY_PRF_UNAVAILABLE");
+  if (result instanceof ArrayBuffer) return result;
+  const bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+  const owned = bytes.slice().buffer;
+  bytes.fill(0);
+  return owned;
+}
+
+function base64url(bytes: ArrayBuffer) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function credentialIdBytes(id: string): ArrayBuffer {
+  return Uint8Array.from(atob(id.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)).buffer;
+}
+
+export async function createPasskey(options: PublicKeyCredentialCreationOptionsJSON) {
+  const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
+  const credential = await navigator.credentials.create({ publicKey: { ...publicKey, extensions: { prf: {} } } });
+  if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAttestationResponse)) {
+    throw new Error("PASSKEY_VERIFICATION_FAILED");
+  }
+  if (!credential.getClientExtensionResults().prf?.enabled) throw new Error("PASSKEY_PRF_UNAVAILABLE");
+  const rpId = publicKey.rp.id;
+  if (!rpId) throw new Error("PASSKEY_VERIFICATION_FAILED");
+  // Exercise the assertion path too. Some authenticators only evaluate PRF here.
+  const { prf } = await requestLocalPasskey(credential.id, rpId);
+  return {
+    prf,
+    rpId,
+    credential: {
+      id: credential.id,
+      rawId: base64url(credential.rawId),
+      type: "public-key",
+      clientExtensionResults: {},
+      response: {
+        clientDataJSON: base64url(credential.response.clientDataJSON),
+        attestationObject: base64url(credential.response.attestationObject)
+      }
+    }
+  };
+}
+
+async function requestPasskey(options: PublicKeyCredentialRequestOptions) {
+  const credential = await navigator.credentials.get({ publicKey: { ...options, extensions: prfRequest() } });
+  if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAssertionResponse)) {
+    throw new Error("PASSKEY_VERIFICATION_FAILED");
+  }
+  return { credential, response: credential.response, prf: readPrf(credential) };
+}
+
+export async function authenticatePasskey(options: PublicKeyCredentialRequestOptionsJSON) {
+  const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
+  const { credential, response, prf } = await requestPasskey(publicKey);
+  if (!response.userHandle || !publicKey.rpId) {
+    new Uint8Array(prf).fill(0);
+    throw new Error("PASSKEY_VERIFICATION_FAILED");
+  }
+  return {
+    prf,
+    rpId: publicKey.rpId,
+    credential: {
+      id: credential.id,
+      rawId: base64url(credential.rawId),
+      type: "public-key",
+      clientExtensionResults: {},
+      response: {
+        clientDataJSON: base64url(response.clientDataJSON),
+        authenticatorData: base64url(response.authenticatorData),
+        signature: base64url(response.signature),
+        userHandle: base64url(response.userHandle)
+      }
+    }
+  };
+}
+
+export async function requestLocalPasskey(credentialId: string, rpId: string) {
+  const result = await requestPasskey({
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    rpId,
+    allowCredentials: [{ id: credentialIdBytes(credentialId), type: "public-key" }],
+    userVerification: "required",
+    timeout: 90_000
+  });
+  if (result.credential.id !== credentialId) {
+    new Uint8Array(result.prf).fill(0);
+    throw new Error("PASSKEY_VERIFICATION_FAILED");
+  }
+  return result;
+}

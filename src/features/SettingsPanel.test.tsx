@@ -19,7 +19,8 @@ vi.mock("../crypto/client", () => ({
   createVaultEnvelopeBinding: vi.fn(() => ({ version: 2, context: "abcdefghijklmnopqrstuv" })),
   cryptoClient: { prepareLogin: vi.fn(), discardPendingLogin: vi.fn(), rotateRecoveryKey: vi.fn(), rewrapPasswordEnvelope: vi.fn(), rewrapVaultEnvelopes: vi.fn(), encryptProfileAvatar: vi.fn(), decryptProfileAvatar: vi.fn(), rewrapPassword: vi.fn() }
 }));
-vi.mock("../crypto/deviceUnlock", () => ({
+vi.mock("../crypto/deviceUnlock", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../crypto/deviceUnlock")>(),
   getDeviceUnlock: vi.fn(),
   hasDevicePin: (credential: { version?: number; protection?: string; pinVerifier?: string } | null) => Boolean(
     credential && ((credential.version === 3 && credential.protection === "pin") || credential.pinVerifier)
@@ -363,7 +364,7 @@ describe("SettingsPanel", () => {
     const deviceSection = [...container.querySelectorAll(".settings-group")].find(section => section.querySelector("h3")?.textContent === "本机安全")!;
     expect([...deviceSection.querySelectorAll(".settings-item-title")].map(item => item.textContent)).toEqual(["本机 PIN", "自动锁定时间"]);
     const lockControl = deviceSection.querySelector<HTMLElement>("[role=combobox]")!;
-    expect(document.getElementById(lockControl.getAttribute("aria-describedby")!)?.textContent).toContain("需要先设置本机 PIN");
+    expect(document.getElementById(lockControl.getAttribute("aria-describedby")!)?.textContent).toContain("设置本机 PIN 或通行密钥解锁后");
     expect(button(container, "设置 PIN")).toBeTruthy();
     expect(container.querySelector("input[placeholder='至少 4 个字符']")).toBeNull();
     await act(async () => button(container, "设置 PIN").click());
@@ -381,7 +382,7 @@ describe("SettingsPanel", () => {
     expect(container.querySelector(".pin-change-dialog")).toBeNull();
     await chooseSelect(lockControl, "5 分钟");
     expect(vi.mocked(setAutoLockMinutes)).not.toHaveBeenCalled();
-    expect(onNotify).toHaveBeenCalledWith("请先设置本机 PIN，再开启自动锁定。", "warning");
+    expect(onNotify).toHaveBeenCalledWith("请先设置本机 PIN 或通行密钥解锁，再开启自动锁定。", "warning");
     expect(container.querySelector(".notice")).toBeNull();
     expect(container.textContent).not.toContain("本机 PIN 与自动锁定");
     expect(container.textContent).not.toContain("保存自动锁定设置");
@@ -441,7 +442,6 @@ describe("SettingsPanel", () => {
     expect(inputs).toHaveLength(1);
     await act(async () => setValue(inputs[0]!, "master-password"));
     await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(setAutoLockMinutes).toHaveBeenCalledWith("admin-id", "endpoint", 0);
     expect(removeDevicePin).toHaveBeenCalledWith("admin-id", "endpoint", cryptoClient);
   });
 

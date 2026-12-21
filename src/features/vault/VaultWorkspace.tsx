@@ -9,7 +9,7 @@ import { DialogContainer } from "../../components/AppDialog";
 import { Confirmation } from "../../components/Confirmation";
 import { HistoryPanel } from "../../components/HistoryPanel";
 import { PaneResizer } from "../../components/PaneResizer";
-import { hasDevicePin } from "../../crypto/deviceUnlock";
+import { requiresDeviceUnlock } from "../../crypto/deviceUnlock";
 import { MarkdownEditor } from "../../editor/product/MarkdownEditor";
 import { ReadingEditor } from "../../editor/product/ReadingEditor";
 import { useI18n } from "../../i18n";
@@ -299,8 +299,8 @@ export function VaultWorkspace(props: VaultAppProps) {
           displayName={displayName}
           username={user.username}
           avatarUrl={avatarUrl}
-          onLock={hasDevicePin(credential) ? onLock : undefined}
-          accountSwitcher={hasDevicePin(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
+          onLock={requiresDeviceUnlock(credential) ? onLock : undefined}
+          accountSwitcher={requiresDeviceUnlock(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
           onSettings={() => openWorkspaceSettings("general")}
           onOpenTrash={() => openWorkspaceSettings("trash")}
           pinned={derived.pinned.length > 0 && <div className="pinned-section" role="tree" aria-label={t("app.pinned")}>

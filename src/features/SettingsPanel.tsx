@@ -50,7 +50,7 @@ import { SettingsSection } from "../components/SettingsSection";
 import type { ToastTone } from "../components/Toast";
 import { DialogCloseButton, DialogTitle } from "../components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { hasDevicePin } from "../crypto/deviceUnlock";
+import { devicePasskey, hasDevicePin } from "../crypto/deviceUnlock";
 import { LANGUAGE_OPTIONS, translateError, useI18n } from "../i18n";
 import type { DeviceUnlockCredential } from "../storage/database";
 import type { AuthEndpoint, HistorySettings, NoteDownloadMode, OpenDocument, TrustedEndpointsResponse, UiPreferences, User } from "../types";
@@ -73,6 +73,7 @@ import { LocalStorageSettings, PendingStorage, StorageUsage, SyncStatusSection }
 import { type PendingUsernameRecoveryReset, useAccountCredentials } from "./useAccountCredentials";
 import { useMediaQuery } from "./useMediaQuery";
 import { DiagnosticSection } from "./diagnostics/DiagnosticSection";
+import { PasskeySettings } from "./PasskeySettings";
 
 const settingsGroups = [
   { label: "settings.navPreferences", tabs: [
@@ -596,6 +597,8 @@ export function SettingsPanel({
               <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openAccountCredentialDialog("recovery")}>{t("settings.resetRecovery")}</SettingsButton>
             </SettingsItem>
           </SettingsSection>
+          <PasskeySettings actions={credentials} online={serverSessionVerified} remembered={credential?.mode === "remembered"}
+            localCredentialId={devicePasskey(credential)?.credentialId} />
           <SettingsSection title={t("settings.deviceSecurity")}>
             <SettingsItem title={t("settings.devicePin")} description={t(hasDevicePin(credential) ? "settings.pinConfiguredHelp" : "settings.pinHelp")}>
               <SettingsButton icon={KeyRound} type="button" disabled={busy || !serverSessionVerified} onClick={() => openPinDialog("save")}>{hasDevicePin(credential) ? t("settings.changePin") : t("settings.setPin")}</SettingsButton>

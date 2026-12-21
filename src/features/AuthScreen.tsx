@@ -8,6 +8,7 @@ import { BadgeCheck, Check, Copy, Download, KeyRound, LogIn, UserRoundPlus } fro
 import { AppIcon } from "../components/AppIcon";
 import { LanguageSelect } from "../components/LanguageSelect";
 import type { CryptoClient } from "../crypto/client";
+import { supportsPasskeys } from "../crypto/passkey";
 import { useI18n } from "../i18n";
 import { submitFormOnEnter } from "./formKeyboard";
 import { downloadRecoveryKey } from "./recoveryKey";
@@ -17,9 +18,9 @@ import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
 import type { BrowserSession } from "../types";
 
 interface Props {
-  onUnlocked: (session: BrowserSession, worker: CryptoClient, authSecret?: string) => Promise<void>;
+  onUnlocked: (session: BrowserSession, worker: CryptoClient, authSecret?: string, source?: "passkey") => Promise<void>;
   getWorker: () => CryptoClient;
-  runAuthentication: <T>(task: () => Promise<T>) => Promise<T>;
+  runAuthentication: <T>(task: () => Promise<T>, expectedGeneration?: string | null) => Promise<T>;
   initialUsername?: string;
   initialRememberDevice?: boolean;
   onBack?: () => void;
@@ -165,6 +166,10 @@ export function AuthScreen({
             <AppIcon icon={submitAction.icon} data-icon="inline-start" />
             {t(busy ? "auth.processingKeys" : submitAction.label)}
           </Button>
+          {mode === "login" && !offlineUnavailable && config?.passkeys && supportsPasskeys() &&
+            <Button type="button" variant="secondary" size="lg" disabled={busy} onClick={() => void flow.loginWithPasskey(rememberDevice)}>
+              <AppIcon icon={KeyRound} data-icon="inline-start" />{t("auth.passkeyLogin")}
+            </Button>}
         </form>
         {mode === "login" && offlineUnavailable && <p className="auth-config-error">{t("auth.offlineUnavailable")}</p>}
         {mode === "login" && !offlineUnavailable && authConfig.status === "error" && <p className="auth-config-error">{t("auth.configError")}</p>}

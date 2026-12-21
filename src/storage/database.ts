@@ -82,7 +82,6 @@ interface DeviceUnlockCredentialBase {
   userId: string;
   endpointId: string;
   mode: "remembered" | "session";
-  deviceKey: CryptoKey;
   verifiedSession?: VerifiedDeviceSession;
   failedPinAttempts: number;
   autoLockMinutes: number;
@@ -91,6 +90,7 @@ interface DeviceUnlockCredentialBase {
 
 export interface LegacyDeviceUnlockCredential extends DeviceUnlockCredentialBase {
   version: 2;
+  deviceKey: CryptoKey;
   ciphertext: string;
   nonce: string;
   pinSalt?: string;
@@ -99,6 +99,7 @@ export interface LegacyDeviceUnlockCredential extends DeviceUnlockCredentialBase
 
 export interface DirectDeviceUnlockCredential extends DeviceUnlockCredentialBase {
   version: 3;
+  deviceKey: CryptoKey;
   protection: "device";
   ciphertext: string;
   nonce: string;
@@ -106,17 +107,33 @@ export interface DirectDeviceUnlockCredential extends DeviceUnlockCredentialBase
 
 export interface PinProtectedDeviceUnlockCredential extends DeviceUnlockCredentialBase {
   version: 3;
+  deviceKey: CryptoKey;
   protection: "pin";
   pinKdfVersion: 1;
   pinSalt: string;
   pinCiphertext: string;
   pinNonce: string;
+  passkey?: LocalPasskeyEnvelope;
+}
+
+export interface LocalPasskeyEnvelope {
+  credentialId: string;
+  rpId: string;
+  ciphertext: string;
+  nonce: string;
+}
+
+export interface PasskeyDeviceUnlockCredential extends DeviceUnlockCredentialBase {
+  version: 4;
+  protection: "passkey";
+  passkey: LocalPasskeyEnvelope;
 }
 
 export type DeviceUnlockCredential =
   | LegacyDeviceUnlockCredential
   | DirectDeviceUnlockCredential
-  | PinProtectedDeviceUnlockCredential;
+  | PinProtectedDeviceUnlockCredential
+  | PasskeyDeviceUnlockCredential;
 
 export interface LocalDeviceGrant {
   userId: string;
@@ -126,6 +143,7 @@ export interface LocalDeviceGrant {
   ciphertext: string;
   nonce: string;
   pending: boolean;
+  passkeyId?: string;
 }
 
 export interface PendingEndpointRevocation {
@@ -201,6 +219,7 @@ class NotesDatabase extends Dexie {
   attachmentOutbox!: EntityTable<AttachmentOutboxEntry, "key">;
   meta!: EntityTable<LocalMeta, "key">;
   deviceGrants!: EntityTable<LocalDeviceGrant, "userId">;
+  pendingDeviceGrants!: EntityTable<LocalDeviceGrant, "userId">;
   deviceCredentials!: EntityTable<DeviceUnlockCredential, "userId">;
   pendingEndpointRevocations!: EntityTable<PendingEndpointRevocation, "endpointId">;
   historySnapshots!: EntityTable<LocalHistorySnapshot, "key">;
@@ -311,6 +330,7 @@ class NotesDatabase extends Dexie {
       recoveries: "key, userId, sourceId, copyId"
     });
     this.version(9).stores({ deviceGrants: "userId" });
+    this.version(10).stores({ pendingDeviceGrants: "userId" });
     this.version(10).stores({ noteCatalog: "key, userId", syncStaging: "key, userId" });
   }
 }
@@ -362,7 +382,7 @@ export async function deleteLocalUserData(userId: string, revocation?: PendingEn
       localDb.attachmentChunks,
       localDb.attachmentOutbox,
       localDb.meta,
-      localDb.deviceCredentials, localDb.deviceGrants, localDb.pendingEndpointRevocations,
+      localDb.deviceCredentials, localDb.deviceGrants, localDb.pendingDeviceGrants, localDb.pendingEndpointRevocations,
       localDb.historySnapshots,
       localDb.historyIndex,
       localDb.historyOutbox,
@@ -390,6 +410,7 @@ export async function deleteLocalUserData(userId: string, revocation?: PendingEn
       await localDb.meta.delete(diagnosticGenerationKey(userId));
       await localDb.deviceCredentials.delete(userId);
       await localDb.deviceGrants.delete(userId);
+      await localDb.pendingDeviceGrants.delete(userId);
       if (revocation) await localDb.pendingEndpointRevocations.put(revocation);
       await localDb.historySnapshots.where("userId").equals(userId).delete();
       await localDb.historyIndex.where("userId").equals(userId).delete();

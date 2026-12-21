@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, apiFailureDiagnostic } from "../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, api, apiFailureDiagnostic } from "../api";
 import type { CryptoClient, RegistrationCrypto } from "../crypto/client";
+import { authenticatePasskey, type PasskeyEnvelope } from "../crypto/passkey";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { AuthParameters, BrowserSession } from "../types";
 import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
+import { confirmPasskeyGrant, stagePasskeyGrant } from "./session/deviceSession";
+import { readSelection } from "./session/browserCoordinator";
 
 export interface AuthConfig {
   allowRegistration: boolean;
   bootstrapAllowed: boolean;
+  passkeys?: boolean;
 }
 
 export type AuthConfigState =
@@ -16,9 +20,9 @@ export type AuthConfigState =
   | { status: "error" };
 
 interface UseAuthFlowOptions {
-  onUnlocked: (session: BrowserSession, worker: CryptoClient, authSecret?: string) => Promise<void>;
+  onUnlocked: (session: BrowserSession, worker: CryptoClient, authSecret?: string, source?: "passkey") => Promise<void>;
   getWorker: () => CryptoClient;
-  runAuthentication: <T>(task: () => Promise<T>) => Promise<T>;
+  runAuthentication: <T>(task: () => Promise<T>, expectedGeneration?: string | null) => Promise<T>;
   offlineUnavailable?: boolean;
 }
 
@@ -36,6 +40,11 @@ export function useAuthFlow({
   const [configDiagnostic, setConfigDiagnostic] = useState<DiagnosticEvent>();
   const [notice, setNotice] = useState(false);
   const [newRecovery, setNewRecovery] = useState<{ code: string; session: BrowserSession } | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const open = useCallback(
     (session: BrowserSession, authSecret?: string) => onUnlocked(session, getWorker(), authSecret),
@@ -60,20 +69,22 @@ export function useAuthFlow({
     if (!offlineUnavailable) void loadAuthConfig();
   }, [loadAuthConfig, offlineUnavailable]);
 
-  const runAction = useCallback(async (action: () => Promise<void>) => {
+  const runAction = useCallback(async (action: () => Promise<void>, coordinate = true) => {
     setBusy(true);
     setError("");
     setDiagnostic(undefined);
     setNotice(false);
     try {
-      await runAuthentication(action);
+      if (coordinate) await runAuthentication(action);
+      else await action();
       return true;
     } catch (value) {
+      if (value instanceof DOMException && ["AbortError", "NotAllowedError"].includes(value.name)) return false;
       if (!(value instanceof UserFacingError)) {
         setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(value, "UNEXPECTED_ERROR") }));
       }
       setError(translateError(value, t, "auth.operationFailed"));
-      await getWorker().lock().catch(() => undefined);
+      if (mounted.current) await getWorker().lock().catch(() => undefined);
       return false;
     } finally {
       setBusy(false);
@@ -90,6 +101,45 @@ export function useAuthFlow({
     await getWorker().unlockVault(parameters.envelopeBinding, result.wrappedVaultKey, result.wrappedVaultNonce);
     await open(result, derived.authSecret);
   }), [getWorker, open, runAction]);
+
+  const loginWithPasskey = useCallback((rememberDevice: boolean) => runAction(async () => {
+    const generation = (await readSelection())?.generation ?? null;
+    const { flow, options } = await api<{ flow: string; options: PublicKeyCredentialRequestOptionsJSON }>("/api/auth/passkey/options", {
+      method: "POST", body: JSON.stringify({ rememberDevice })
+    });
+    const { prf, rpId, credential } = await authenticatePasskey(options);
+    try {
+      if (!mounted.current) return;
+      const verified = await api<{ ticket: string; userId: string; endpointId: string; envelope: PasskeyEnvelope }>("/api/auth/passkey/verify", {
+        method: "POST", body: JSON.stringify({ flow, credential })
+      });
+      if (!mounted.current) return;
+      await runAuthentication(async () => {
+        if (!mounted.current) return;
+        const worker = getWorker();
+        const { userId, endpointId, ticket, envelope } = verified;
+        await worker.unlockVaultWithPasskey({ userId, credentialId: credential.id, rpId }, prf, envelope);
+        const grant = rememberDevice ? await stagePasskeyGrant(worker, userId, endpointId, credential.id) : undefined;
+        const session = await api<BrowserSession & { grantId?: string }>("/api/auth/passkey/complete", {
+          method: "POST", body: JSON.stringify({ ticket, grant })
+        }).catch(async (error: unknown) => {
+          if (!grant || (error instanceof ApiError && error.status < 500)) throw error;
+          const recovered = await api<BrowserSession>("/api/auth/session/resume", { method: "POST", body: JSON.stringify(grant) });
+          return { ...recovered, grantId: grant.id };
+        });
+        if (session.user.id !== userId || session.endpoint.id !== endpointId || session.grantId !== grant?.id) {
+          throw new UserFacingError("auth.passkeyFailed");
+        }
+        if (grant) await confirmPasskeyGrant(userId, endpointId, grant.id);
+        await onUnlocked(session, worker, undefined, "passkey");
+      }, generation);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "OperationError") throw new UserFacingError("auth.passkeyFailed");
+      throw error;
+    } finally {
+      if (prf.byteLength) new Uint8Array(prf).fill(0);
+    }
+  }, false), [getWorker, onUnlocked, runAction, runAuthentication]);
 
   const register = useCallback((username: string, displayName: string, password: string, confirmPassword: string) => runAction(async () => {
     if (password.length < 10) throw new UserFacingError("auth.passwordMin");
@@ -185,6 +235,7 @@ export function useAuthFlow({
     setNewRecovery,
     loadAuthConfig,
     login,
+    loginWithPasskey,
     register,
     activate,
     recover,

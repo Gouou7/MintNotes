@@ -1,6 +1,7 @@
 import type { ApplicationCredential, EncryptedNoteCatalog, EncryptedObject, EncryptedObjectEncoding, VaultDocument } from "@mint-notes/application-client";
 import { localDb, localKey } from "../storage/database";
 import { bodyBlocksFor } from "../storage/noteBodies";
+import type { PasskeyBinding, PasskeyEnvelope } from "./passkey";
 import type {
   EncryptedAttachmentChunk,
   HistoryCaptureKind,
@@ -48,6 +49,8 @@ export interface CryptoClient {
   prepareLogin(password: string, kdfSalt: string, kdfParams: KdfParams): Promise<{ authSecret: string }>;
   discardPendingLogin(): Promise<unknown>;
   unlockVault(binding: VaultEnvelopeBinding, wrappedVaultKey: string, wrappedVaultNonce: string): Promise<unknown>;
+  wrapVaultForPasskey(binding: PasskeyBinding, prf: ArrayBuffer): Promise<PasskeyEnvelope>;
+  unlockVaultWithPasskey(binding: PasskeyBinding, prf: ArrayBuffer, envelope: PasskeyEnvelope): Promise<unknown>;
   unlockRecovery(binding: VaultEnvelopeBinding, recoveryCode: string, wrappedVaultKey: string, wrappedVaultNonce: string): Promise<{ recoveryAuthSecret: string }>;
   rewrapPassword(binding: VaultEnvelopeBinding, password: string): Promise<Omit<RegistrationCrypto, "recoveryAuthSecret" | "recoveryWrappedVaultKey" | "recoveryWrappedVaultNonce" | "recoveryCode" | "envelopeBinding">>;
   rotateRecoveryKey(binding: VaultEnvelopeBinding): Promise<Pick<RegistrationCrypto, "recoveryAuthSecret" | "recoveryWrappedVaultKey" | "recoveryWrappedVaultNonce" | "recoveryCode">>;
@@ -132,6 +135,8 @@ export function createCryptoClient(): CryptoClient {
     prepareLogin: (password, kdfSalt, kdfParams) => call("prepareLogin", { password, kdfSalt, kdfParams }),
     discardPendingLogin: () => call("discardPendingLogin"),
     unlockVault: (binding, wrappedVaultKey, wrappedVaultNonce) => call("unlockVault", { envelopeBinding: binding, wrappedVaultKey, wrappedVaultNonce }),
+    wrapVaultForPasskey: (binding, prf) => call("wrapVaultForPasskey", { binding, prf }, [prf]),
+    unlockVaultWithPasskey: (binding, prf, envelope) => call("unlockVaultWithPasskey", { binding, prf, envelope }, [prf]),
     unlockRecovery: (binding, recoveryCode, wrappedVaultKey, wrappedVaultNonce) => call("unlockRecovery", { envelopeBinding: binding, recoveryCode, wrappedVaultKey, wrappedVaultNonce }),
     rewrapPassword: (binding, password) => call("rewrapPassword", { envelopeBinding: binding, password }),
     rotateRecoveryKey: (binding) => call("rotateRecoveryKey", { envelopeBinding: binding }),

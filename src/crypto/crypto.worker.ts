@@ -4,6 +4,7 @@ import { encodeVaultObject, decodeVaultObject, encodeNoteCatalog, decodeNoteCata
 import { b64, fromB64, ownedBuffer, randomBytes, deriveSubkey, seal, open, sealBinary, openBinary, objectAad, attachmentChunkAad, historyAad, historyMetadataAad, createApplicationCredential, encryptAttachmentBytes, decryptAttachmentBytes } from "@mint-notes/application-client/crypto";
 
 import type { EncryptedAttachmentChunk, KdfParams, NoteHistoryMetadataPayload, NoteHistoryPayload, VaultAttachment, VaultObject } from "../types";
+import type { PasskeyBinding } from "./passkey";
 
 type RequestMessage = { id: number; operation: string; payload?: any };
 
@@ -50,6 +51,11 @@ function envelopeAad(payload: { envelopeBinding?: { version?: unknown; context?:
 
 function deviceUnlockAad(userId: string): string {
   return `webmd:${userId}:device-unlock:v1`;
+}
+
+function passkeyAad(binding: PasskeyBinding): string {
+  const purpose = binding.endpointId ? "device-passkey" : "account-passkey";
+  return JSON.stringify(["webmd", purpose, 1, binding.userId, binding.credentialId, binding.rpId, binding.endpointId ?? null]);
 }
 
 function devicePinUnlockAad(userId: string, endpointId: string): string {
@@ -162,6 +168,30 @@ async function handle(operation: string, payload: any): Promise<any> {
       vaultKey = await open(payload.wrappedVaultKey, payload.wrappedVaultNonce, recoveryWrapKey, envelopeAad(payload));
       recoveryWrapKey.fill(0);
       return { recoveryAuthSecret };
+    }
+    case "wrapVaultForPasskey":
+    case "unlockVaultWithPasskey": {
+      const prf = new Uint8Array(payload.prf);
+      let key: Uint8Array | undefined;
+      try {
+        if (prf.byteLength !== 32) throw new Error("Invalid passkey result");
+        const aad = passkeyAad(payload.binding);
+        key = await deriveSubkey(prf, aad);
+        if (operation === "wrapVaultForPasskey") {
+          if (!vaultKey) throw new Error("Vault is locked");
+          const envelope = await seal(vaultKey, key, aad);
+          const verified = await open(envelope.ciphertext, envelope.nonce, key, aad);
+          verified.fill(0);
+          return envelope;
+        }
+        const unlocked = await open(payload.envelope.ciphertext, payload.envelope.nonce, key, aad);
+        vaultKey?.fill(0);
+        vaultKey = unlocked;
+        return { unlocked: true };
+      } finally {
+        prf.fill(0);
+        key?.fill(0);
+      }
     }
     case "rewrapPassword": {
       if (!vaultKey) throw new Error("Vault is locked");

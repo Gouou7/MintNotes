@@ -8,6 +8,8 @@ import type { AuthGuard } from "../types.js";
 
 const REMEMBERED_COOKIE_DAYS = 400;
 const REMEMBERED_COOKIE_MS = REMEMBERED_COOKIE_DAYS * 24 * 60 * 60 * 1000;
+type DeviceGrant = { id: string; secret: string };
+type SessionSource = { passkeyId: string; endpointId?: string; rememberedGrant?: DeviceGrant };
 
 function deviceName(userAgent: string): string {
   const browser = userAgent.includes("Edg/") ? "Edge"
@@ -46,6 +48,28 @@ export function createSessionService(
     id: endpointId,
     remembered
   });
+
+  function browserHash(request: FastifyRequest, reply?: FastifyReply) {
+    const existing = request.cookies[endpointCookie];
+    if (existing && existing.length >= 32) return hashToken(existing);
+    if (!reply) return undefined;
+    const token = createSessionToken();
+    reply.setCookie(endpointCookie, token, sessionCookieOptions());
+    return hashToken(token);
+  }
+
+  function reserveEndpoint(userId: string, hash: string) {
+    return (db.prepare("SELECT endpoint_id FROM trusted_endpoints WHERE user_id = ? AND endpoint_hash = ?")
+      .get(userId, hash) as { endpoint_id: string } | undefined)?.endpoint_id ?? randomUUID();
+  }
+
+  function saveGrant(endpointId: string, grant: DeviceGrant, passkeyId: string | null) {
+    db.prepare(`
+      INSERT INTO device_grants(endpoint_id, grant_id, secret_hash, expires_at, passkey_id) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint_id) DO UPDATE SET grant_id = excluded.grant_id, secret_hash = excluded.secret_hash,
+        expires_at = excluded.expires_at, passkey_id = excluded.passkey_id
+    `).run(endpointId, grant.id, hashToken(grant.secret), new Date(Date.now() + REMEMBERED_COOKIE_MS).toISOString(), passkeyId);
+  }
 
   const authenticate: AuthGuard = async (request, reply) => {
     const rawToken = request.cookies[sessionCookie];
@@ -132,7 +156,8 @@ export function createSessionService(
     request: FastifyRequest,
     reply: FastifyReply,
     userId: string,
-    remembered = false
+    remembered = false,
+    source?: SessionSource
   ) => {
     const rawToken = createSessionToken();
     const now = new Date();
@@ -147,7 +172,10 @@ export function createSessionService(
     const currentEndpoint = db.prepare(
       "SELECT endpoint_id, revoked_at FROM trusted_endpoints WHERE user_id = ? AND endpoint_hash = ?"
     ).get(userId, endpointHash) as { endpoint_id: string; revoked_at: string | null } | undefined;
-    const endpointId = currentEndpoint?.endpoint_id ?? randomUUID();
+    const endpointId = currentEndpoint?.endpoint_id ?? source?.endpointId ?? randomUUID();
+    if (source?.endpointId && source.endpointId !== endpointId) {
+      throw Object.assign(new Error("Browser endpoint changed"), { statusCode: 409 });
+    }
     const sessionId = randomUUID();
     const retired = db.transaction(() => {
       if (currentEndpoint) {
@@ -186,6 +214,7 @@ export function createSessionService(
         );
       }
       if (!remembered || currentEndpoint?.revoked_at) db.prepare("DELETE FROM device_grants WHERE endpoint_id = ?").run(endpointId);
+      if (source?.rememberedGrant) saveGrant(endpointId, source.rememberedGrant, source.passkeyId);
       const retired = db.prepare(`
         UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND endpoint_id IN (
           SELECT endpoint_id FROM trusted_endpoints WHERE endpoint_hash = ?
@@ -194,8 +223,8 @@ export function createSessionService(
       db.prepare(`
         INSERT INTO sessions (
           token_hash, session_id, user_id, endpoint_id, remembered, device_name, user_agent,
-          ip_address, created_at, last_seen_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ip_address, created_at, last_seen_at, expires_at, passkey_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         hashToken(rawToken),
         sessionId,
@@ -207,7 +236,8 @@ export function createSessionService(
         ipAddress,
         now.toISOString(),
         now.toISOString(),
-        expires.toISOString()
+        expires.toISOString(),
+        source?.passkeyId ?? null
       );
       return retired;
     }).immediate();
@@ -230,15 +260,11 @@ export function createSessionService(
       .get(request.sessionUser!.id) as { auth_salt: string; auth_hash: string } | undefined;
     if (!user || !verifyOpaqueSecret(grant.authSecret, user.auth_salt, user.auth_hash)) return false;
     const secretHash = hashToken(grant.secret);
-    const current = db.prepare("SELECT grant_id, secret_hash FROM device_grants WHERE endpoint_id = ?")
-      .get(context.endpointId) as { grant_id: string; secret_hash: string } | undefined;
-    if (current?.grant_id === grant.id) return current.secret_hash === secretHash;
+    const current = db.prepare("SELECT grant_id, secret_hash, passkey_id FROM device_grants WHERE endpoint_id = ?")
+      .get(context.endpointId) as { grant_id: string; secret_hash: string; passkey_id: string | null } | undefined;
+    if (current?.grant_id === grant.id) return current.passkey_id === null && current.secret_hash === secretHash;
     if (db.prepare("SELECT 1 FROM device_grants WHERE grant_id = ?").get(grant.id)) return false;
-    db.prepare(`
-      INSERT INTO device_grants(endpoint_id, grant_id, secret_hash, expires_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(endpoint_id) DO UPDATE SET grant_id = excluded.grant_id,
-        secret_hash = excluded.secret_hash, expires_at = excluded.expires_at
-    `).run(context.endpointId, grant.id, secretHash, new Date(Date.now() + REMEMBERED_COOKIE_MS).toISOString());
+    saveGrant(context.endpointId, grant, null);
     return true;
   }
 
@@ -247,14 +273,15 @@ export function createSessionService(
     if (!browser) return;
     const now = new Date();
     const grant = db.prepare(`
-      SELECT g.secret_hash, g.expires_at AS grant_expiry, e.endpoint_id, u.id, u.username,
+      SELECT g.secret_hash, g.passkey_id, g.expires_at AS grant_expiry, e.endpoint_id, u.id, u.username,
         u.display_name AS displayName, u.role
       FROM device_grants g JOIN trusted_endpoints e USING (endpoint_id)
       JOIN users u ON u.id = e.user_id
       WHERE g.grant_id = ? AND e.endpoint_hash = ? AND e.revoked_at IS NULL
         AND e.remembered = 1 AND u.disabled = 0 AND g.expires_at > ?
+        AND (g.passkey_id IS NULL OR EXISTS (SELECT 1 FROM passkeys p WHERE p.id = g.passkey_id AND p.user_id = u.id))
     `).get(id, hashToken(browser), now.toISOString()) as {
-      secret_hash: string; grant_expiry: string; endpoint_id: string;
+      secret_hash: string; grant_expiry: string; endpoint_id: string; passkey_id: string | null;
       id: string; username: string; displayName: string; role: "admin" | "user";
     } | undefined;
     if (!grant || !timingSafeEqual(Buffer.from(grant.secret_hash), Buffer.from(hashToken(secret)))) return;
@@ -262,12 +289,12 @@ export function createSessionService(
     const cookie = request.cookies[sessionCookie];
     const active = cookie ? db.prepare(`
       SELECT session_id, expires_at FROM sessions
-      WHERE token_hash = ? AND endpoint_id = ? AND revoked_at IS NULL AND expires_at > ?
-    `).get(hashToken(cookie), grant.endpoint_id, now.toISOString()) as { session_id: string; expires_at: string } | undefined : undefined;
+      WHERE token_hash = ? AND endpoint_id = ? AND revoked_at IS NULL AND expires_at > ? AND passkey_id IS ?
+    `).get(hashToken(cookie), grant.endpoint_id, now.toISOString(), grant.passkey_id) as { session_id: string; expires_at: string } | undefined : undefined;
     const renewalCutoff = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
     const expires = new Date(now.getTime() + REMEMBERED_COOKIE_MS);
     const session = active ? { sessionId: active.session_id, endpoint: endpointSummary(grant.endpoint_id, true) }
-      : setSession(request, reply, grant.id, true);
+      : setSession(request, reply, grant.id, true, grant.passkey_id ? { passkeyId: grant.passkey_id } : undefined);
     if (active && active.expires_at < renewalCutoff) {
       db.prepare("UPDATE sessions SET expires_at = ? WHERE session_id = ?").run(expires.toISOString(), active.session_id);
       reply.setCookie(sessionCookie, cookie!, sessionCookieOptions(expires));
@@ -321,6 +348,8 @@ export function createSessionService(
   }
 
   return {
+    browserHash,
+    reserveEndpoint,
     enroll,
     resume,
     close,

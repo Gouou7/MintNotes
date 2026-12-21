@@ -18,12 +18,14 @@ interface Props {
   user: User;
   browserOnline: boolean;
   onPin: (pin: string) => Promise<"ok" | "invalid" | "exhausted" | undefined>;
+  hasPin?: boolean;
+  onPasskey?: () => Promise<"ok" | "invalid" | "exhausted" | undefined>;
   onPasswordLogin: () => void;
   onSwitch?: () => void;
   onLogout: () => Promise<void>;
 }
 
-export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwitch, onLogout }: Props) {
+export function LockScreen({ user, browserOnline, onPin, hasPin = true, onPasskey, onPasswordLogin, onSwitch, onLogout }: Props) {
   const { t } = useI18n();
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,6 +52,19 @@ export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwit
     finally { setBusy(false); }
   };
 
+  const unlockWithPasskey = async () => {
+    setBusy(true);
+    setError("");
+    setDiagnostic(undefined);
+    try {
+      if (await onPasskey?.() === "invalid") setError(t("auth.passkeyFailed"));
+    } catch (reason) {
+      if (!(reason instanceof DOMException && ["AbortError", "NotAllowedError"].includes(reason.name))) {
+        setError(translateError(reason, t, "auth.passkeyFailed"));
+      }
+    } finally { setBusy(false); }
+  };
+
   return <main className="auth-shell">
     <section className="auth-card lock-card">
       <img className="brand-mark" src="/icon.svg" alt="Mint Notes" />
@@ -57,10 +72,13 @@ export function LockScreen({ user, browserOnline, onPin, onPasswordLogin, onSwit
       <p className="lock-status"><AppIcon icon={LockKeyhole} size={16} />{t("lock.title")}</p>
       {!browserOnline && <p className="auth-guidance warning">{t("lock.offline")}</p>}
       <form onSubmit={unlock}>
-        <Field><FieldLabel>{t("lock.devicePin")}<Input type="password" value={pin} onChange={(event) => setPin(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" autoFocus required /></FieldLabel></Field>
+        {hasPin && <Field><FieldLabel>{t("lock.devicePin")}<Input type="password" value={pin} onChange={(event) => setPin(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" autoFocus required /></FieldLabel></Field>}
         {error && <Alert className="error" variant="destructive">{error}</Alert>}
         {error && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
-        <Button type="submit" size="lg" disabled={busy}><AppIcon icon={LockKeyholeOpen} data-icon="inline-start" />{busy ? t("lock.unlocking") : t("lock.unlockWithPin")}</Button>
+        {hasPin && <Button type="submit" size="lg" disabled={busy}><AppIcon icon={LockKeyholeOpen} data-icon="inline-start" />{busy ? t("lock.unlocking") : t("lock.unlockWithPin")}</Button>}
+        {onPasskey && <Button type="button" size="lg" variant={hasPin ? "secondary" : "default"} disabled={busy} onClick={() => void unlockWithPasskey()}>
+          <AppIcon icon={KeyRound} data-icon="inline-start" />{t("lock.unlockWithPasskey")}
+        </Button>}
         {browserOnline && <Button variant="secondary" size="lg" type="button" disabled={busy} onClick={onPasswordLogin}><AppIcon icon={KeyRound} data-icon="inline-start" />{t("lock.usePassword")}</Button>}
       </form>
       <div className="auth-account-actions">

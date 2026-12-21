@@ -10,7 +10,7 @@ import type { ReportStartup } from "./logging.js";
 export type AppDatabase = Database.Database;
 export type RegistrationRole = "admin" | "user";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 export const supportedStorageSchema = (version: number) => Number.isInteger(version) && version >= 2 && version <= SCHEMA_VERSION;
 
 export function runRegistrationTransaction<T>(
@@ -363,8 +363,39 @@ function initializeDatabase(db: AppDatabase, dataDirectory: string, reportStartu
       PRIMARY KEY (user_id, note_id),
       FOREIGN KEY (user_id, note_id) REFERENCES objects(user_id, object_id) ON DELETE CASCADE
     );
-    PRAGMA user_version = ${SCHEMA_VERSION};
+    CREATE TABLE IF NOT EXISTS passkeys (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rp_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      public_key BLOB NOT NULL,
+      counter INTEGER NOT NULL,
+      ciphertext TEXT NOT NULL,
+      nonce TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
+    CREATE TABLE IF NOT EXISTS passkey_flows (
+      id_hash TEXT PRIMARY KEY,
+      purpose TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      browser_hash TEXT NOT NULL,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      passkey_id TEXT REFERENCES passkeys(id) ON DELETE CASCADE,
+      context TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS passkey_flows_expiry ON passkey_flows(expires_at);
   `);
+  for (const table of ["sessions", "device_grants"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "passkey_id")) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN passkey_id TEXT`);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS ${table}_passkey ON ${table}(passkey_id) WHERE passkey_id IS NOT NULL`);
+  }
+  db.pragma(`user_version = ${SCHEMA_VERSION}`);
   });
   initialize.immediate();
 }
