@@ -11,19 +11,31 @@ export function workspaceModal() {
   return Array.from(document.querySelectorAll<HTMLElement>(modalSelector)).at(-1);
 }
 
-function ownsTouch(target: HTMLElement, root: HTMLElement) {
+function ownsTouch(target: Element, root: HTMLElement) {
   if (target.closest('input, select, [role="slider"], [data-no-swipe], .settings-tabs, [data-slot="scroll-area-scrollbar"]')) return true;
   const selection = window.getSelection();
   if (target.closest("[contenteditable]") && selection && !selection.isCollapsed) return true;
   const text = target.closest("textarea");
   if (text && (!text.matches(".source-editor, .typora-web-source") || text.selectionStart !== text.selectionEnd)) return true;
-  for (let node: HTMLElement | null = target; node && node !== root; node = node.parentElement) {
+  for (let node: Element | null = target; node && node !== root; node = node.parentElement) {
     if (node.scrollWidth > node.clientWidth + 1 && /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)) return true;
   }
   return false;
 }
 
-const IOS_EDGE_GUARD = 24;
+const IOS_BACK_EDGE = 30;
+const IOS_FORWARD_EDGE = 24;
+const SWIPE_SLOP = 10;
+const EDGE_TAP_MAX_MS = 350;
+const edgeControlSelector = 'button, a[href], label, input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="button"], [role="menuitem"], [role="option"], [role="checkbox"], [role="switch"], [role="tab"], [tabindex]';
+
+function activateEdgeControl(target: Element) {
+  const control = target.closest(edgeControlSelector);
+  if (!(control instanceof HTMLElement) || !control.isConnected
+    || control.matches(':disabled, [aria-disabled="true"]') || control.closest("[inert]")) return;
+  if (control.matches("input, textarea, select") || control.isContentEditable) control.focus();
+  control.click();
+}
 
 const clamp = (value: number, max: number) => Math.max(0, Math.min(value, max));
 
@@ -53,7 +65,10 @@ export function useMobileWorkspaceSwipe(
     }
     const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
       || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    // On iOS, portalled dialogs and their backdrops can also cover the back edge.
+    const touchSurface = ios ? document : host;
     let finger: { id: number; x: number; y: number; time: number; origin: number } | null = null;
+    let edgeTap: { id: number; x: number; y: number; time: number; target: Element; blocked: boolean } | null = null;
     let active: SwipeTarget | undefined;
     let phase: "idle" | "pending" | "tracking" | "settling" | "committing" = "idle";
     let samples: Array<{ x: number; time: number }> = [];
@@ -68,6 +83,7 @@ export function useMobileWorkspaceSwipe(
       window.clearTimeout(timer);
       frame = timer = 0;
       finger = null;
+      edgeTap = null;
       active = undefined;
       phase = "idle";
       committed = false;
@@ -86,20 +102,35 @@ export function useMobileWorkspaceSwipe(
       samples.push({ x, time });
     };
     const start = (event: TouchEvent) => {
+      edgeTap = null;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const insideWorkspace = host.contains(target);
+      const touch = event.touches[0];
+      const backEdge = ios && event.touches.length === 1 && touch.clientX <= IOS_BACK_EDGE && visitKey !== 0;
+      if (!insideWorkspace && !(backEdge && workspaceModal())) return;
+      if (backEdge && event.cancelable && !event.defaultPrevented) {
+        // WebKit decides whether to start native back navigation before touchmove.
+        event.preventDefault();
+        if (phase === "idle") {
+          edgeTap = {
+            id: touch.identifier, x: touch.clientX, y: touch.clientY, time: performance.now(), target,
+            blocked: !latest.current.canStart(visitKey)
+          };
+        }
+      }
       if (phase === "committing") return;
       if (phase === "idle") clickBlockedUntil.current = 0;
       if (event.touches.length !== 1) {
         reset();
         return;
       }
-      const touch = event.touches[0];
-      if (ios && (touch.clientX <= IOS_EDGE_GUARD || touch.clientX >= window.innerWidth - IOS_EDGE_GUARD)) {
+      if (ios && (touch.clientX >= window.innerWidth - IOS_FORWARD_EDGE || (backEdge && !event.cancelable))) {
         // An edge swipe can begin while the previous app swipe is settling.
         if (phase !== "idle") reset();
         return;
       }
-      const target = event.target;
-      if (!(target instanceof HTMLElement) || composing || !latest.current.canStart(visitKey)
+      if (!insideWorkspace || composing || !latest.current.canStart(visitKey)
         || ownsTouch(target, host)) return;
       const time = performance.now();
       finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, time, origin: touch.clientX };
@@ -118,13 +149,18 @@ export function useMobileWorkspaceSwipe(
       }
     };
     const move = (event: TouchEvent) => {
-      if (!finger || event.touches.length !== 1) return;
-      const touch = Array.from(event.touches).find((item) => item.identifier === finger?.id);
-      if (!touch) return;
+      const touch = event.touches[0];
+      if (event.touches.length !== 1) {
+        edgeTap = null;
+        return;
+      }
+      if (edgeTap?.id === touch.identifier
+        && Math.hypot(touch.clientX - edgeTap.x, touch.clientY - edgeTap.y) >= SWIPE_SLOP) edgeTap = null;
+      if (finger?.id !== touch.identifier) return;
       if (phase === "pending") {
         const dx = touch.clientX - finger.x;
         const dy = touch.clientY - finger.y;
-        if (Math.hypot(dx, dy) < 10) return;
+        if (Math.hypot(dx, dy) < SWIPE_SLOP) return;
         if (Math.abs(dy) >= Math.abs(dx) * 0.85 || performance.now() - finger.time >= 400
           || event.defaultPrevented || !event.cancelable || !latest.current.canStart(visitKey)) {
           reset();
@@ -146,7 +182,7 @@ export function useMobileWorkspaceSwipe(
           reset();
           return;
         }
-        finger.origin += sign() * 10;
+        finger.origin += sign() * SWIPE_SLOP;
         phase = "tracking";
       }
       if (phase !== "tracking") return;
@@ -160,9 +196,23 @@ export function useMobileWorkspaceSwipe(
       if (!frame) frame = requestAnimationFrame(writeProgress);
     };
     const finish = (event: TouchEvent) => {
+      const canceled = event.type === "touchcancel";
+      if (edgeTap) {
+        const tap = edgeTap;
+        const touch = Array.from(event.changedTouches).find((item) => item.identifier === tap.id);
+        if (canceled || touch) edgeTap = null;
+        if (!canceled && touch && (phase === "idle" || phase === "pending")
+          && Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) < SWIPE_SLOP
+          && performance.now() - tap.time < EDGE_TAP_MAX_MS
+          && (tap.blocked || latest.current.canStart(visitKey))) {
+          reset();
+          activateEdgeControl(tap.target);
+          return;
+        }
+      }
       if (!finger) return;
       const touch = Array.from(event.changedTouches).find((item) => item.identifier === finger?.id);
-      if (!touch && event.type !== "touchcancel") return;
+      if (!touch && !canceled) return;
       if (!touch || phase !== "tracking" || !active) {
         reset();
         return;
@@ -175,7 +225,7 @@ export function useMobileWorkspaceSwipe(
       const first = samples[0];
       const last = samples[samples.length - 1];
       const velocity = sign() * (last.x - first.x) / Math.max(1, last.time - first.time);
-      const shouldCommit = event.type !== "touchcancel" && ((velocity >= 0.45 && distance > 24)
+      const shouldCommit = !canceled && ((velocity >= 0.45 && distance > 24)
         || (distance >= width * 0.36 && velocity > -0.25));
       const remaining = shouldCommit ? width - distance : distance;
       const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0
@@ -211,10 +261,15 @@ export function useMobileWorkspaceSwipe(
     };
     const compositionStart = () => { composing = true; reset(); };
     const compositionEnd = () => { composing = false; };
-    host.addEventListener("touchstart", start, { passive: true });
-    host.addEventListener("touchmove", move, { passive: false });
-    host.addEventListener("touchend", finish, { passive: true });
-    host.addEventListener("touchcancel", finish, { passive: true });
+    const touchListeners = [
+      ["touchstart", start, !ios],
+      ["touchmove", move, false],
+      ["touchend", finish, true],
+      ["touchcancel", finish, true]
+    ] as const;
+    for (const [type, listener, passive] of touchListeners) {
+      touchSurface.addEventListener(type, listener as EventListener, { passive });
+    }
     host.addEventListener("compositionstart", compositionStart);
     host.addEventListener("compositionend", compositionEnd);
     window.addEventListener("popstate", interruptedByHistory);
@@ -222,10 +277,9 @@ export function useMobileWorkspaceSwipe(
     return () => {
       reset();
       cancelAnimationFrame(handoffFrame);
-      host.removeEventListener("touchstart", start);
-      host.removeEventListener("touchmove", move);
-      host.removeEventListener("touchend", finish);
-      host.removeEventListener("touchcancel", finish);
+      for (const [type, listener] of touchListeners) {
+        touchSurface.removeEventListener(type, listener as EventListener);
+      }
       host.removeEventListener("compositionstart", compositionStart);
       host.removeEventListener("compositionend", compositionEnd);
       window.removeEventListener("popstate", interruptedByHistory);

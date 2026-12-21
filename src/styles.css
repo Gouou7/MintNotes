@@ -1537,6 +1537,10 @@ body:has(:is([role="dialog"], [role="alertdialog"]):not([hidden], [hidden] *)) .
     opacity: calc(1 - var(--swipe-progress));
     transition: opacity var(--swipe-duration) cubic-bezier(.22, 1, .36, 1);
   }
+  .app-shell[data-swipe-commit="back"] > .mobile-page,
+  .app-shell[data-swipe-commit="back"] > .mobile-page::after {
+    transition: none;
+  }
 
   .app-shell:is([data-swipe="open-outline"], [data-swipe="close-outline"]) .workspace-drawer[data-side="right"] {
     opacity: 1;
