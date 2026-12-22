@@ -104,7 +104,7 @@ docker compose config
 
 ### 多平台镜像与构建分层
 
-推送 `v*.*.*` 标签后，GitHub Actions 会自动构建并推送 `linux/amd64` 与 `linux/arm64` 多平台镜像到 Docker Hub（`gouou7/mint-notes:<version>` 与 `latest`）；生产环境建议固定具体版本号或镜像摘要。
+推送 `v*.*.*` 标签后，GitHub Actions 会自动构建并推送 `linux/amd64` 与 `linux/arm64` 多平台镜像到 Docker Hub（`gouou7/mint-notes:<version>` 与 `latest`）。项目仍在开发中，部署时建议从源码本地构建镜像。
 
 镜像构建分为三个阶段：
 

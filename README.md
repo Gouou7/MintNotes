@@ -39,15 +39,7 @@ mkdir -p notes-data
 docker compose config
 ```
 
-使用 Docker Hub 预构建多平台镜像（推荐）：
-
-```bash
-docker compose pull
-docker compose up -d
-docker compose ps
-```
-
-如需直接从当前源码本地构建镜像：
+项目仍在开发中，建议从当前源码本地构建镜像并部署：
 
 ```bash
 docker compose up --build -d

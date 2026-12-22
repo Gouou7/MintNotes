@@ -1,7 +1,6 @@
 services:
   notes:
-    # Build the current release from this source tree and tag it locally.
-    image: gouou7/mint-notes:latest
+    # Build the image from the current source tree.
     build: .
     restart: unless-stopped
     logging:

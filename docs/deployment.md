@@ -40,15 +40,12 @@ Docker Compose 会以单个非 root 容器运行 Mint Notes，将 SQLite 数据�
    docker compose config
    ```
 
-   拉取官方多平台镜像启动（推荐）：
+   项目仍在开发中，建议从当前源码本地构建镜像并部署：
 
    ```bash
-   docker compose pull
-   docker compose up -d
+   docker compose up --build -d
    docker compose ps
    ```
-
-   如需从本地源码自行构建镜像，可改为运行 `docker compose up --build -d`。
 
 3. **验证服务状态**
 
@@ -278,7 +275,7 @@ pnpm storage:maintenance backup-retention --backup-dir /data/backups --adopt --a
 
 ### 常规升级步骤
 
-- **Docker 部署**：先执行在线备份 → 更新 `docker-compose.yml` 中的镜像版本标签或摘要 → 拉取镜像并重启容器。
+- **Docker 部署**：先执行在线备份 → 更新源码至目标版本 → 执行 `docker compose up --build -d` 重新构建并启动容器。
 - **pnpm 部署**：先执行在线备份 → 在独立目录检出新版本标签，依次执行 `pnpm --filter mint-notes... install --frozen-lockfile`、`pnpm build`（带 `APP_VERSION`）与 `pnpm prune --prod` → 停止旧服务、切换工作目录并启动新版本 → 确认业务正常后再清理旧构建目录。
 - **回退至使用 PID 锁的旧版**：确认服务、维护任务全部停止后，将新版 `.mint-notes.lock/` 目录改名归档，旧版会在原路径创建自己的锁文件。涉及数据库版本回退时，按[备份恢复流程](#从备份恢复数据)恢复旧版支持的数据库。
 
