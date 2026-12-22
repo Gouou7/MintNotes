@@ -71,9 +71,17 @@ describe("account lifecycle", () => {
     expect(close).toHaveBeenCalledWith(false);
     expect(controller.workspace).toBeNull();
     expect(controller.locked?.user.id).toBe(b.user.id);
+    expect(controller.lockReason).toBe("switch");
     expect(mocks.unlockPin).not.toHaveBeenCalled();
     await act(async () => { await controller.unlock("beta-pin"); });
     expect(controller.workspace?.account.user.id).toBe(b.user.id);
+    await act(async () => { await controller.close("lock", "idle"); });
+    expect(controller.locked?.user.id).toBe(b.user.id);
+    expect(controller.lockReason).toBe("idle");
+    await act(async () => { await controller.unlock("beta-pin"); });
+    await act(async () => { await controller.close("lock", "manual"); });
+    expect(controller.locked?.user.id).toBe(b.user.id);
+    expect(controller.lockReason).toBe("manual");
     expect(mocks.unlockPin.mock.calls[0]?.slice(0, 4)).toEqual([b.user.id, b.endpoint.id, {}, "beta-pin"]);
     expect(await localDb.deviceCredentials.get(a.user.id)).toEqual(a.credential);
   });

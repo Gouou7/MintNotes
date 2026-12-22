@@ -56,7 +56,7 @@ export default function App() {
               onCredentialChange={(credential) => session.updateAccount(credential, true)}
               onDisplayNameChange={(displayName) => session.updateAccount({ displayName })}
               onUsernameChange={(username) => session.updateAccount({ username })}
-              onLock={() => void session.close("lock")} onLogout={() => session.close("logout")}
+              onLock={(reason) => void session.close("lock", reason)} onLogout={() => session.close("logout")}
               renderAccountSwitcher={session.canSwitch && workspaceVisible ? (avatarUrl) => <SidebarAccountSwitcher
                 accounts={session.accounts} current={workspace.account} currentAvatarUrl={avatarUrl} busy={session.busy}
                 onOpen={session.refreshAccounts} onChoose={session.choose} onLogin={session.beginLogin}
@@ -72,6 +72,7 @@ export default function App() {
       ? <LockScreen key={locked.user.id} user={locked.user}
           browserOnline={session.browserOnline} onPin={session.unlock} onPasswordLogin={session.beginLogin}
           hasPin={hasDevicePin(locked.credential)} onPasskey={devicePasskeys(locked.credential).length > 0 && supportsPasskeys() ? session.unlockWithPasskey : undefined}
+          autoPasskeyOnMount={session.lockReason === "startup" || session.lockReason === "switch"}
           onSwitch={session.canSwitch ? session.showChooser : undefined}
           onLogout={() => session.close("logout")} />
       : <AuthScreen onUnlocked={session.handleUnlocked} getWorker={session.getAuthWorker}

@@ -31,6 +31,17 @@ export function supportsPasskeys() {
   );
 }
 
+export async function hasPlatformAuthenticator(): Promise<boolean> {
+  if (!supportsPasskeys() || typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== "function") {
+    return false;
+  }
+  try {
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch {
+    return false;
+  }
+}
+
 function prfRequest(): AuthenticationExtensionsClientInputs {
   return { prf: { eval: { first: new TextEncoder().encode("Mint Notes vault passkey v1") } } };
 }
@@ -82,8 +93,8 @@ export async function createPasskey(options: PublicKeyCredentialCreationOptionsJ
   };
 }
 
-async function requestPasskey(options: PublicKeyCredentialRequestOptions) {
-  const credential = await navigator.credentials.get({ publicKey: { ...options, extensions: prfRequest() } });
+async function requestPasskey(options: PublicKeyCredentialRequestOptions, signal?: AbortSignal) {
+  const credential = await navigator.credentials.get({ publicKey: { ...options, extensions: prfRequest() }, signal });
   if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAssertionResponse)) {
     throw new Error("PASSKEY_VERIFICATION_FAILED");
   }
@@ -130,7 +141,7 @@ export async function requestLocalPasskey(credentialId: string, rpId: string) {
   return result;
 }
 
-export async function requestAnyLocalPasskey(credentials: Array<{ credentialId: string; rpId: string }>) {
+export async function requestAnyLocalPasskey(credentials: Array<{ credentialId: string; rpId: string }>, signal?: AbortSignal) {
   const first = credentials[0];
   if (!first) throw new Error("PASSKEY_VERIFICATION_FAILED");
   const rpId = first.rpId;
@@ -141,7 +152,7 @@ export async function requestAnyLocalPasskey(credentials: Array<{ credentialId: 
     allowCredentials: matching.map((entry) => ({ id: credentialIdBytes(entry.credentialId), type: "public-key" as const })),
     userVerification: "required",
     timeout: 90_000
-  });
+  }, signal);
   const selected = matching.find((entry) => entry.credentialId === result.credential.id);
   if (!selected) {
     new Uint8Array(result.prf).fill(0);

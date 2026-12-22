@@ -521,7 +521,7 @@ export function useWorkspaceControllers({
     minutes: credential?.autoLockMinutes,
     userId: user.id,
     endpointId: endpoint.id,
-    onLock
+    onLock: () => onLock("idle")
   });
 
   const jumpToHeading = (item: OutlineItem) => {

@@ -17,6 +17,7 @@ import type { WorkspaceServices } from "./workspaceServices";
 import { diagnosticAlreadyReported, DiagnosticLog } from "../diagnostics/log";
 
 type Account = { user: User; endpoint: AuthEndpoint; credential: DeviceUnlockCredential | null };
+export type LockReason = "startup" | "switch" | "manual" | "idle";
 type CloseWorkspace = (discard: boolean) => Promise<boolean>;
 interface Runtime extends WorkspaceServices {
   id: string;
@@ -54,6 +55,11 @@ async function listAccounts(): Promise<Account[]> {
 export function useSessionController() {
   const [workspace, setWorkspace] = useState<Runtime | null>(null);
   const [locked, setLocked] = useState<Account | null>(null);
+  const [lockReason, setLockReason] = useState<LockReason>("startup");
+  const lockAccount = (account: Account | null, reason: LockReason = "manual") => {
+    setLocked(account);
+    if (account) setLockReason(reason);
+  };
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [chooser, setChooser] = useState(false);
@@ -117,7 +123,7 @@ export function useSessionController() {
       sessionStorage.removeItem(linkKey);
       setWorkspace(null);
       setOnline(false);
-      setLocked(requiresDeviceUnlock(instance.account.credential) ? instance.account : null);
+      lockAccount(requiresDeviceUnlock(instance.account.credential) ? instance.account : null, "manual");
       instance.release();
       return true;
     })().finally(() => { closeFlight.current = null; });
@@ -295,7 +301,7 @@ export function useSessionController() {
             instance.transport.bindSession(undefined);
             setOnline(false);
             if (!await leaveWorkspace()) return;
-            if (credential && requiresDeviceUnlock(credential)) setLocked(instance.account);
+            if (credential && requiresDeviceUnlock(credential)) lockAccount(instance.account, "manual");
             else setLogin(true);
             setError("reauth");
             return;
@@ -398,7 +404,7 @@ export function useSessionController() {
         }
         lastPasskeyUnlockId.current = undefined;
       } else if (!await restoreDeviceUnlock(account.user.id, account.endpoint.id, allowReload, worker, selection?.generation)) {
-        if (requiresDeviceUnlock(credential)) setLocked(account);
+        if (requiresDeviceUnlock(credential)) lockAccount(account, "startup");
         else { setLogin(true); setError("reauth"); }
         return;
       }
@@ -411,7 +417,7 @@ export function useSessionController() {
             const updated = await removeRevokedLocalMethods(account, trust.revokedIds);
             lastPasskeyUnlockId.current = undefined;
             account = { ...account, credential: updated };
-            setLocked(updated && requiresDeviceUnlock(updated) ? account : null);
+            lockAccount(updated && requiresDeviceUnlock(updated) ? account : null, "manual");
             if (!updated || !requiresDeviceUnlock(updated)) setLogin(true);
             setError("reauth");
             return;
@@ -548,7 +554,7 @@ export function useSessionController() {
     if (!credential) { await refreshAccounts(); return; }
     const target = { ...account, credential };
     setChooser(false);
-    if (requiresDeviceUnlock(credential)) setLocked(target);
+    if (requiresDeviceUnlock(credential)) lockAccount(target, "switch");
     else { setLocked(null); await openAccount(target); }
   }).catch(() => setError("switchFailed"));
 
@@ -595,7 +601,7 @@ export function useSessionController() {
 
   const getAuthWorker = () => authWorker.current ??= createCryptoClient();
 
-  const close = (reason: "lock" | "logout") => action(async () => {
+  const close = (reason: "lock" | "logout", lockSource: "manual" | "idle" = "manual") => action(async () => {
     const account = current.current?.account ?? locked;
     if (!account) return;
     const selection = await readSelection();
@@ -616,7 +622,7 @@ export function useSessionController() {
       setSelectedId(null);
       return;
     }
-    setLocked(account);
+    lockAccount(account, lockSource);
   }).catch(() => setError("switchFailed"));
 
   const unlock = (pin: string) => action(async () => {
@@ -626,12 +632,12 @@ export function useSessionController() {
     return openAccount(locked, pin);
   });
 
-  const unlockWithPasskey = async () => {
+  const unlockWithPasskey = async (signal?: AbortSignal) => {
     const account = locked;
     const passkeys = devicePasskeys(account?.credential);
     if (!account || !passkeys.length) return;
     const selection = await readSelection();
-    const result = await requestAnyLocalPasskey(passkeys);
+    const result = await requestAnyLocalPasskey(passkeys, signal);
     try {
       return await action(async () => {
         const selected = await readSelection();
@@ -656,7 +662,7 @@ export function useSessionController() {
   };
 
   return {
-    workspace, locked, accounts, selectedId, chooser, login, restoring, busy, error, online, browserOnline,
+    workspace, locked, lockReason, accounts, selectedId, chooser, login, restoring, busy, error, online, browserOnline,
     canSwitch: supportsAccountSwitching(), refreshAccounts, showChooser, choose, beginLogin, getAuthWorker, runAuthentication, handleUnlocked,
     close, unlock, unlockWithPasskey, updateAccount, registerClose: (handler: CloseWorkspace | null) => { closeHandler.current = handler; },
     cancelChooser: () => { setChooser(false); setError(null); },

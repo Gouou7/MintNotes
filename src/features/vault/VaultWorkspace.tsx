@@ -312,7 +312,7 @@ export function VaultWorkspace(props: VaultAppProps) {
           displayName={displayName}
           username={user.username}
           avatarUrl={avatarUrl}
-          onLock={requiresDeviceUnlock(credential) ? onLock : undefined}
+          onLock={requiresDeviceUnlock(credential) ? () => onLock("manual") : undefined}
           accountSwitcher={requiresDeviceUnlock(credential) ? undefined : renderAccountSwitcher?.(avatarUrl)}
           onSettings={() => openWorkspaceSettings("general")}
           onOpenTrash={() => openWorkspaceSettings("trash")}

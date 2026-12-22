@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as passkey from "../crypto/passkey";
 import { I18nProvider } from "../i18n";
 import type { User } from "../types";
 import { LockScreen } from "./LockScreen";
@@ -19,7 +20,9 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount());
   document.body.replaceChildren();
   localStorage.clear();
+  vi.useRealTimers();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("LockScreen keyboard submission", () => {
@@ -108,5 +111,186 @@ describe("LockScreen keyboard submission", () => {
     expect(container.textContent).toContain("联网后可使用主密码解锁。");
     expect(button(container, "使用 PIN 解锁")).toBeTruthy();
     expect(container.textContent).not.toContain("改用主密码");
+  });
+});
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+describe("LockScreen automatic passkey trigger", () => {
+  it("auto-triggers passkey once on cold start when a platform authenticator is available", async () => {
+    localStorage.setItem("webmd-notes-language", "zh-CN");
+    setVisibility("visible");
+    vi.spyOn(passkey, "hasPlatformAuthenticator").mockResolvedValue(true);
+    const onPasskey = vi.fn().mockResolvedValue("ok");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    await act(async () => root.render(
+      <I18nProvider>
+        <LockScreen user={user} browserOnline onPin={vi.fn()} onPasskey={onPasskey} autoPasskeyOnMount onPasswordLogin={vi.fn()} onLogout={vi.fn()} />
+      </I18nProvider>
+    ));
+    await act(async () => { await vi.waitFor(() => expect(onPasskey).toHaveBeenCalledTimes(1)); });
+    expect(onPasskey.mock.calls[0]?.[0]).toBeInstanceOf(AbortSignal);
+  });
+
+  it("skips automatic passkey when no platform authenticator is available, while keeping manual unlock working", async () => {
+    localStorage.setItem("webmd-notes-language", "zh-CN");
+    setVisibility("visible");
+    vi.spyOn(passkey, "hasPlatformAuthenticator").mockResolvedValue(false);
+    const onPasskey = vi.fn().mockResolvedValue("ok");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    await act(async () => root.render(
+      <I18nProvider>
+        <LockScreen user={user} browserOnline onPin={vi.fn()} onPasskey={onPasskey} autoPasskeyOnMount onPasswordLogin={vi.fn()} onLogout={vi.fn()} />
+      </I18nProvider>
+    ));
+    await act(async () => { await Promise.resolve(); });
+    expect(onPasskey).not.toHaveBeenCalled();
+
+    await act(async () => button(container, "使用通行密钥解锁").click());
+    expect(onPasskey).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not auto-trigger immediately after manual/idle lock, but triggers once when returning to foreground", async () => {
+    localStorage.setItem("webmd-notes-language", "zh-CN");
+    setVisibility("visible");
+    vi.spyOn(passkey, "hasPlatformAuthenticator").mockResolvedValue(true);
+    const onPasskey = vi.fn().mockResolvedValue("ok");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    await act(async () => root.render(
+      <I18nProvider>
+        <LockScreen user={user} browserOnline onPin={vi.fn()} onPasskey={onPasskey} autoPasskeyOnMount={false} onPasswordLogin={vi.fn()} onLogout={vi.fn()} />
+      </I18nProvider>
+    ));
+    await act(async () => { await Promise.resolve(); });
+    expect(onPasskey).not.toHaveBeenCalled();
+
+    await act(async () => setVisibility("hidden"));
+    await act(async () => setVisibility("visible"));
+    await act(async () => { await vi.waitFor(() => expect(onPasskey).toHaveBeenCalledTimes(1)); });
+  });
+
+  it("suppresses immediate re-prompting after user dismissal and re-arms after being hidden long enough", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem("webmd-notes-language", "zh-CN");
+    setVisibility("visible");
+    vi.spyOn(passkey, "hasPlatformAuthenticator").mockResolvedValue(true);
+    const onPasskey = vi.fn()
+      .mockRejectedValueOnce(new DOMException("Cancelled", "NotAllowedError"))
+      .mockResolvedValueOnce("ok");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    await act(async () => root.render(
+      <I18nProvider>
+        <LockScreen user={user} browserOnline onPin={vi.fn()} onPasskey={onPasskey} autoPasskeyOnMount onPasswordLogin={vi.fn()} onLogout={vi.fn()} />
+      </I18nProvider>
+    ));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onPasskey).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".error")).toBeNull();
+
+    // Brief hide (< 3s) should not re-trigger after dismissal
+    await act(async () => setVisibility("hidden"));
+    vi.advanceTimersByTime(1_000);
+    await act(async () => setVisibility("visible"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onPasskey).toHaveBeenCalledTimes(1);
+
+    // Genuine background stay (>= 3s) re-arms automatic prompt
+    await act(async () => setVisibility("hidden"));
+    vi.advanceTimersByTime(3_500);
+    await act(async () => setVisibility("visible"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onPasskey).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts an in-flight passkey prompt when hidden and re-triggers on return", async () => {
+    localStorage.setItem("webmd-notes-language", "zh-CN");
+    setVisibility("visible");
+    vi.spyOn(passkey, "hasPlatformAuthenticator").mockResolvedValue(true);
+    let firstSignal: AbortSignal | undefined;
+    const onPasskey = vi.fn((signal?: AbortSignal) => {
+      if (!firstSignal) {
+        firstSignal = signal;
+        return new Promise<"ok">((_, reject) => {
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      }
+      return Promise.resolve("ok" as const);
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    await act(async () => root.render(
+      <I18nProvider>
+        <LockScreen user={user} browserOnline onPin={vi.fn()} onPasskey={onPasskey} autoPasskeyOnMount onPasswordLogin={vi.fn()} onLogout={vi.fn()} />
+      </I18nProvider>
+    ));
+    await act(async () => { await vi.waitFor(() => expect(onPasskey).toHaveBeenCalledTimes(1)); });
+    expect(firstSignal?.aborted).toBe(false);
+
+    await act(async () => setVisibility("hidden"));
+    expect(firstSignal?.aborted).toBe(true);
+    await act(async () => { await Promise.resolve(); });
+
+    await act(async () => setVisibility("visible"));
+    await act(async () => { await vi.waitFor(() => expect(onPasskey).toHaveBeenCalledTimes(2)); });
+  });
+
+  it("does not auto-trigger while typing a PIN or confirming logout", async () => {
+    localStorage.setItem("webmd-notes-language", "zh-CN");
+    setVisibility("visible");
+    vi.spyOn(passkey, "hasPlatformAuthenticator").mockResolvedValue(true);
+    const onPasskey = vi.fn().mockResolvedValue("ok");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+
+    await act(async () => root.render(
+      <I18nProvider>
+        <LockScreen user={user} browserOnline onPin={vi.fn()} onPasskey={onPasskey} autoPasskeyOnMount={false} onPasswordLogin={vi.fn()} onLogout={vi.fn()} />
+      </I18nProvider>
+    ));
+
+    const input = container.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "12");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => setVisibility("hidden"));
+    await act(async () => setVisibility("visible"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onPasskey).not.toHaveBeenCalled();
+
+    // Clear PIN, open logout confirmation dialog
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button(container, "退出登录").click());
+    await act(async () => setVisibility("hidden"));
+    await act(async () => setVisibility("visible"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onPasskey).not.toHaveBeenCalled();
   });
 });

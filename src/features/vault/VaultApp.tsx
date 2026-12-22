@@ -14,7 +14,7 @@ export interface VaultAppProps {
   onCredentialChange: (credential: DeviceUnlockCredential | null) => void;
   onDisplayNameChange: (displayName: string) => void;
   onUsernameChange: (username: string) => void;
-  onLock: () => void;
+  onLock: (reason?: "manual" | "idle") => void;
   onLogout: () => Promise<void>;
   renderAccountSwitcher?: (avatarUrl: string | null) => ReactNode;
   registerClose: (handler: ((discard: boolean) => Promise<boolean>) | null) => void;
