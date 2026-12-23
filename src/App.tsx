@@ -51,7 +51,7 @@ export default function App() {
       <WorkspaceServicesContext.Provider value={workspace}>
         <AppFailureBoundary key={workspace.id} log={workspace.diagnostics} onFailure={() => onWorkspaceLoadingChange(false)}>
           <Suspense fallback={null}>
-            <VaultApp {...workspace.account} serverSessionVerified={session.online} visible={workspaceVisible}
+            <VaultApp {...workspace.account} serverSessionVerified={session.online} sessionVerifying={session.verifying} visible={workspaceVisible}
               onLoadingChange={onWorkspaceLoadingChange}
               onCredentialChange={(credential) => session.updateAccount(credential, true)}
               onDisplayNameChange={(displayName) => session.updateAccount({ displayName })}

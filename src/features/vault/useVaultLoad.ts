@@ -36,6 +36,7 @@ interface Options {
   setPreferences: Dispatch<SetStateAction<UiPreferences>>;
   setPreferencesLoaded: Dispatch<SetStateAction<boolean>>;
   serverSessionVerifiedRef: RefObject<boolean>;
+  sessionVerifyingRef?: RefObject<boolean>;
   pullChanges: () => Promise<Set<string>>;
   showMessage: ReturnType<typeof useToastNotifications>["showMessage"];
   t: Translate;
@@ -59,6 +60,7 @@ export function useVaultLoad(options: Options) {
     setPreferences,
     setPreferencesLoaded,
     serverSessionVerifiedRef,
+    sessionVerifyingRef,
     pullChanges,
     showMessage,
     t,
@@ -237,7 +239,8 @@ export function useVaultLoad(options: Options) {
           }));
         }
         if (!attemptedInitialPull || !serverSessionVerifiedRef.current) {
-          setUnavailable();
+          if (sessionVerifyingRef?.current) setSaveState("syncing");
+          else setUnavailable();
         } else if (openedOffline) {
           setSaveState("offline");
         } else if (awaitingReconciliation) {

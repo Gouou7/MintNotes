@@ -31,7 +31,15 @@ export type SyncStatusAction =
   | { type: "local-failure"; objectId: string }
   | { type: "local-success"; objectId: string };
 
-export function createSyncStatus(online: boolean, browserOnline = false): SyncStatusState {
+export function createSyncStatus(online: boolean, browserOnline = false, verifying = false): SyncStatusState {
+  if (!online && verifying) {
+    return {
+      phase: "syncing",
+      visible: "syncing",
+      failure: null,
+      failedLocalObjectIds: new Set()
+    };
+  }
   return {
     phase: online ? "ready" : browserOnline ? "error" : "offline",
     visible: online ? "synced" : browserOnline ? "error" : "offline",
@@ -120,8 +128,8 @@ export function settledSyncPhase(online: boolean, pendingCount: number): "offlin
   return pendingCount > 0 ? "local" : "synced";
 }
 
-export function useSyncStatus(initialServerSessionVerified: boolean) {
-  const [status, setStatus] = useState<SyncStatusState>(() => createSyncStatus(initialServerSessionVerified, navigator.onLine));
+export function useSyncStatus(initialServerSessionVerified: boolean, initialSessionVerifying = false) {
+  const [status, setStatus] = useState<SyncStatusState>(() => createSyncStatus(initialServerSessionVerified, navigator.onLine, initialSessionVerifying));
   const setPhase = useCallback((phase: Exclude<SaveState, "error">) => {
     setStatus((current) => reduceSyncStatus(current, { type: "phase", phase }));
   }, []);

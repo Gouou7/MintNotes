@@ -29,8 +29,14 @@ function newDeviceSecret() {
   }
 }
 
-export async function requestSession(account: { user: User; endpoint: AuthEndpoint }, worker: CryptoClient, previous?: string, renew = false) {
-  const transport = createApiClient({ requireSession: true });
+export async function requestSession(
+  account: { user: User; endpoint: AuthEndpoint },
+  worker: CryptoClient,
+  previous?: string,
+  renew = false,
+  signal?: AbortSignal
+) {
+  const transport = createApiClient({ requireSession: true, signal });
   const check = async (id: string) => {
     transport.bindSession(id);
     const session = await transport.api<BrowserSession>("/api/auth/me");
@@ -44,7 +50,7 @@ export async function requestSession(account: { user: User; endpoint: AuthEndpoi
     const secret = await worker.openDeviceGrant(pending.userId, pending.endpointId, pending.id, pending.ciphertext, pending.nonce);
     try {
       const result = await api<BrowserSession>("/api/auth/session/resume", {
-        method: "POST", body: JSON.stringify({ id: pending.id, secret })
+        method: "POST", body: JSON.stringify({ id: pending.id, secret }), signal
       });
       const session = await check(result.sessionId);
       await confirmPasskeyGrant(pending.userId, pending.endpointId, pending.id);
@@ -65,7 +71,7 @@ export async function requestSession(account: { user: User; endpoint: AuthEndpoi
   let resumed: BrowserSession;
   try {
     resumed = await api<BrowserSession>("/api/auth/session/resume", {
-      method: "POST", body: JSON.stringify({ id: grant.id, secret })
+      method: "POST", body: JSON.stringify({ id: grant.id, secret }), signal
     });
   } catch (error) {
     if (grant.pending && error instanceof ApiError && error.data.code === "DEVICE_REAUTH_REQUIRED") return null;

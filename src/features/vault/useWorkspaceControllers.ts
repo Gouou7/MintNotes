@@ -43,6 +43,7 @@ export function useWorkspaceControllers({
   endpoint,
   credential,
   serverSessionVerified,
+  sessionVerifying = false,
   onLock,
   visible = true,
   registerClose
@@ -111,7 +112,18 @@ export function useWorkspaceControllers({
     setUnavailable,
     markLocalFailure,
     markLocalSuccess
-  } = useSyncStatus(serverSessionVerified);
+  } = useSyncStatus(serverSessionVerified, sessionVerifying);
+
+  const sessionVerifyingRef = useRef(sessionVerifying);
+  sessionVerifyingRef.current = sessionVerifying;
+  const wasSessionVerifyingRef = useRef(sessionVerifying);
+  useEffect(() => {
+    const wasVerifying = wasSessionVerifyingRef.current;
+    wasSessionVerifyingRef.current = sessionVerifying;
+    if (!workspaceLoaded || serverSessionVerified) return;
+    if (sessionVerifying) setSaveState("syncing");
+    else if (wasVerifying) setUnavailable();
+  }, [serverSessionVerified, sessionVerifying, setSaveState, setUnavailable, workspaceLoaded]);
 
   const { showMessage } = useToastNotifications(visible);
 
@@ -323,6 +335,7 @@ export function useWorkspaceControllers({
     setPreferences,
     setPreferencesLoaded,
     serverSessionVerifiedRef,
+    sessionVerifyingRef,
     pullChanges: sync.pullChanges,
     showMessage,
     t,

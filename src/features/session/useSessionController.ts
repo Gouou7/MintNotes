@@ -68,12 +68,14 @@ export function useSessionController() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"switchFailed" | "reauth" | null>(null);
   const [online, setOnline] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(navigator.onLine);
   const current = useRef<Runtime | null>(null);
   const closeHandler = useRef<CloseWorkspace | null>(null);
   const closeFlight = useRef<Promise<boolean> | null>(null);
   const authWorker = useRef<CryptoClient | null>(null);
   const verifyFlight = useRef(false);
+  const verifyPending = useRef(false);
   const changing = useRef(false);
   const lastPasskeyUnlockId = useRef<string | undefined>(undefined);
   const workspaceVisible = useRef(false);
@@ -123,6 +125,7 @@ export function useSessionController() {
       sessionStorage.removeItem(linkKey);
       setWorkspace(null);
       setOnline(false);
+      setVerifying(false);
       lockAccount(requiresDeviceUnlock(instance.account.credential) ? instance.account : null, "manual");
       instance.release();
       return true;
@@ -197,6 +200,7 @@ export function useSessionController() {
     setLogin(false);
     setError(null);
     setOnline(Boolean(session));
+    setVerifying(!session && account.credential?.mode === "remembered" && navigator.onLine && document.visibilityState !== "hidden");
     setWorkspace(instance);
   }
 
@@ -220,13 +224,13 @@ export function useSessionController() {
     }
   }
 
-  async function checkDeviceTrust(account: Account, session: BrowserSession, usedPasskeyId?: string) {
+  async function checkDeviceTrust(account: Account, session: BrowserSession, usedPasskeyId?: string, signal?: AbortSignal) {
     const passkeys = devicePasskeys(account.credential);
     const passkeyIds = passkeys.map((entry) => entry.credentialId);
     const grant = session.endpoint.remembered ? await localDb.deviceGrants.get(account.user.id) : undefined;
     const grantId = grant?.passkeyId && grant.endpointId === account.endpoint.id ? grant.id : undefined;
     if (!usedPasskeyId && !passkeyIds.length && !grantId) return { usedRevoked: false, revokedIds: [] as string[] };
-    const transport = createApiClient({ requireSession: true });
+    const transport = createApiClient({ requireSession: true, signal });
     transport.bindSession(session.sessionId);
     const result = await transport.api<{ passkeyValid: boolean; grantValid: boolean; validPasskeyIds?: string[] }>("/api/auth/device/status", {
       method: "POST",
@@ -248,10 +252,11 @@ export function useSessionController() {
     account: Account,
     session: BrowserSession,
     worker: CryptoClient,
-    generation?: string
+    generation?: string,
+    signal?: AbortSignal
   ): Promise<DeviceUnlockCredential | null> {
     try {
-      const transport = createApiClient({ requireSession: true });
+      const transport = createApiClient({ requireSession: true, signal });
       transport.bindSession(session.sessionId);
       const directory = await transport.api<PasskeyDirectory>("/api/account/passkeys");
       return await syncDevicePasskeys(account.user.id, account.endpoint.id, directory, worker, generation) ?? account.credential;
@@ -267,33 +272,52 @@ export function useSessionController() {
 
   async function reverify() {
     const instance = current.current;
-    if (verifyFlight.current || !navigator.onLine || document.visibilityState === "hidden") return;
+    if (!navigator.onLine || document.visibilityState === "hidden") {
+      if (current.current === instance) setVerifying(false);
+      return;
+    }
+    if (verifyFlight.current) {
+      if (instance && !instance.online) verifyPending.current = true;
+      return;
+    }
     verifyFlight.current = true;
+    verifyPending.current = false;
+    if (instance && !instance.online) setVerifying(true);
     try {
-      await browserAction(async () => {
-        if (current.current !== instance) return;
-        if (!instance) {
-          await flushPendingEndpointRevocations();
+      if (current.current !== instance) return;
+      if (!instance) {
+        await flushPendingEndpointRevocations();
+        return;
+      }
+      const selection = await readSelection();
+      if (current.current !== instance || instance.abort.signal.aborted || selection?.closing || selection?.generation !== instance.generation) return;
+      try {
+        await flushPendingEndpointRevocations(instance.abort.signal);
+        if (current.current !== instance || instance.abort.signal.aborted) return;
+        const expiresAt = instance.online?.expiresAt;
+        const renew = instance.online?.endpoint.remembered && !!expiresAt && Date.parse(expiresAt) - Date.now() < 30 * 86_400_000;
+        const previous = instance.online?.sessionId ?? linkFor(instance.account, instance.generation)?.sessionId;
+        const session = await requestSession(instance.account, instance.cryptoClient, previous, renew, instance.abort.signal);
+        if (current.current !== instance || instance.abort.signal.aborted) return;
+        if (!session) {
+          if (!await getDeviceUnlock(instance.account.user.id, instance.account.endpoint.id)) {
+            await browserAction(async () => {
+              if (current.current === instance && !instance.abort.signal.aborted) await invalidateTrust(instance.account);
+            });
+          } else if (instance.account.credential?.mode === "session") {
+            await browserAction(async () => {
+              if (current.current === instance && !instance.abort.signal.aborted && await leaveWorkspace()) setLogin(true);
+            });
+          } else if (!await localDb.deviceGrants.get(instance.account.user.id)) {
+            setError("reauth");
+          }
           return;
         }
-        const selection = await readSelection();
-        if (current.current !== instance || selection?.closing || selection?.generation !== instance.generation) return;
-        try {
-          await flushPendingEndpointRevocations();
-          const expiresAt = instance.online?.expiresAt;
-          const renew = instance.online?.endpoint.remembered && !!expiresAt && Date.parse(expiresAt) - Date.now() < 30 * 86_400_000;
-          const session = await requestSession(instance.account, instance.cryptoClient, instance.online?.sessionId, renew);
-          if (current.current !== instance || instance.abort.signal.aborted) return;
-          if (!session) {
-            if (!await getDeviceUnlock(instance.account.user.id, instance.account.endpoint.id)) {
-              await invalidateTrust(instance.account);
-            } else if (instance.account.credential?.mode === "session" && await leaveWorkspace()) {
-              setLogin(true);
-            }
-            return;
-          }
-          const trust = await checkDeviceTrust(instance.account, session, lastPasskeyUnlockId.current);
-          if (trust.usedRevoked) {
+        const trust = await checkDeviceTrust(instance.account, session, lastPasskeyUnlockId.current, instance.abort.signal);
+        if (current.current !== instance || instance.abort.signal.aborted) return;
+        if (trust.usedRevoked) {
+          await browserAction(async () => {
+            if (current.current !== instance || instance.abort.signal.aborted) return;
             const credential = await removeRevokedLocalMethods(instance.account, trust.revokedIds);
             lastPasskeyUnlockId.current = undefined;
             instance.account = { ...instance.account, credential };
@@ -304,47 +328,61 @@ export function useSessionController() {
             if (credential && requiresDeviceUnlock(credential)) lockAccount(instance.account, "manual");
             else setLogin(true);
             setError("reauth");
-            return;
-          }
-          if (trust.revokedIds.length) {
-            const credential = await removeRevokedLocalMethods(instance.account, trust.revokedIds);
-            instance.account = { ...instance.account, credential };
-            if (!credential) {
+          });
+          return;
+        }
+        if (trust.revokedIds.length) {
+          const credential = await removeRevokedLocalMethods(instance.account, trust.revokedIds);
+          if (current.current !== instance || instance.abort.signal.aborted) return;
+          instance.account = { ...instance.account, credential };
+          if (!credential) {
+            await browserAction(async () => {
+              if (current.current !== instance || instance.abort.signal.aborted) return;
               instance.online = null;
               instance.transport.bindSession(undefined);
               setOnline(false);
               if (!await leaveWorkspace()) return;
               setLogin(true);
               setError("reauth");
-              return;
-            }
-          }
-          const syncedCredential = await syncAccountPasskeys(instance.account, session, instance.cryptoClient, instance.generation);
-          if (current.current !== instance || instance.abort.signal.aborted) return;
-          if (syncedCredential !== instance.account.credential) {
-            instance.account = { ...instance.account, credential: syncedCredential };
-            setWorkspace({ ...instance });
-          }
-          instance.online = session;
-          if (JSON.stringify(instance.account.user) !== JSON.stringify(session.user)) {
-            const credential = await updateVerifiedDeviceSession(session.user, session.endpoint).catch(() => undefined);
-            if (current.current !== instance || instance.abort.signal.aborted) return;
-            instance.account = { user: session.user, endpoint: session.endpoint, credential: credential ?? instance.account.credential };
-            setWorkspace({ ...instance });
-          }
-          instance.transport.bindSession(session.sessionId);
-          storeSessionLink(instance, session);
-          setOnline(true);
-        } catch (reason) {
-          if (current.current !== instance || instance.abort.signal.aborted) return;
-          if (reason instanceof ApiError && reason.data.code === "DEVICE_REAUTH_REQUIRED") {
-            await invalidateTrust(instance.account);
+            });
+            return;
           }
         }
-      });
+        const syncedCredential = await syncAccountPasskeys(instance.account, session, instance.cryptoClient, instance.generation, instance.abort.signal);
+        if (current.current !== instance || instance.abort.signal.aborted) return;
+        if (syncedCredential !== instance.account.credential) {
+          instance.account = { ...instance.account, credential: syncedCredential };
+          setWorkspace({ ...instance });
+        }
+        instance.online = session;
+        if (JSON.stringify(instance.account.user) !== JSON.stringify(session.user)) {
+          const credential = await updateVerifiedDeviceSession(session.user, session.endpoint).catch(() => undefined);
+          if (current.current !== instance || instance.abort.signal.aborted) return;
+          instance.account = { user: session.user, endpoint: session.endpoint, credential: credential ?? instance.account.credential };
+          setWorkspace({ ...instance });
+        }
+        instance.transport.bindSession(session.sessionId);
+        storeSessionLink(instance, session);
+        setOnline(true);
+      } catch (reason) {
+        if (current.current !== instance || instance.abort.signal.aborted) return;
+        if (reason instanceof ApiError && reason.data.code === "DEVICE_REAUTH_REQUIRED") {
+          await browserAction(async () => {
+            if (current.current === instance && !instance.abort.signal.aborted) await invalidateTrust(instance.account);
+          });
+        }
+      }
     } catch {
       // The local workspace remains available when coordination is temporarily unavailable.
-    } finally { verifyFlight.current = false; }
+    } finally {
+      verifyFlight.current = false;
+      if (verifyPending.current) {
+        verifyPending.current = false;
+        void reverify();
+      } else if (current.current === instance) {
+        setVerifying(false);
+      }
+    }
   }
 
   async function forgetTrust(account: Account) {
@@ -408,6 +446,11 @@ export function useSessionController() {
         else { setLogin(true); setError("reauth"); }
         return;
       }
+      if (credential.mode === "remembered") {
+        await mountWorkspace(account, worker, null, true);
+        void reverify();
+        return "ok";
+      }
       let session: BrowserSession | null;
       try {
         session = await connect(account, worker);
@@ -440,12 +483,11 @@ export function useSessionController() {
         await invalidateTrust(account);
         return;
       }
-      if (!session && credential.mode === "session") {
+      if (!session) {
         setLogin(true);
         return;
       }
       await mountWorkspace(account, worker, session, true);
-      if (navigator.onLine && !session && !await localDb.deviceGrants.get(account.user.id)) setError("reauth");
       return "ok";
     } finally {
       if (current.current?.cryptoClient !== worker) worker.dispose();
@@ -662,7 +704,7 @@ export function useSessionController() {
   };
 
   return {
-    workspace, locked, lockReason, accounts, selectedId, chooser, login, restoring, busy, error, online, browserOnline,
+    workspace, locked, lockReason, accounts, selectedId, chooser, login, restoring, busy, error, online, verifying, browserOnline,
     canSwitch: supportsAccountSwitching(), refreshAccounts, showChooser, choose, beginLogin, getAuthWorker, runAuthentication, handleUnlocked,
     close, unlock, unlockWithPasskey, updateAccount, registerClose: (handler: CloseWorkspace | null) => { closeHandler.current = handler; },
     cancelChooser: () => { setChooser(false); setError(null); },

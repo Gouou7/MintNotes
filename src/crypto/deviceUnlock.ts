@@ -826,12 +826,14 @@ export async function clearPendingEndpointRevocation(endpointId: string): Promis
   await localDb.pendingEndpointRevocations.delete(endpointId);
 }
 
-export async function flushPendingEndpointRevocations(): Promise<void> {
+export async function flushPendingEndpointRevocations(signal?: AbortSignal): Promise<void> {
   const pending = await localDb.pendingEndpointRevocations.toArray();
   for (const entry of pending) {
+    if (signal?.aborted) return;
     try {
+      const timeout = AbortSignal.timeout(2500);
       const response = await fetch("/api/auth/device-grant/revoke", {
-        method: "POST", signal: AbortSignal.timeout(2500), credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        method: "POST", signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: "same-origin", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ endpointId: entry.endpointId, grantId: entry.grantId, sessionId: entry.sessionId })
       });
       const result = await response.json().catch(() => null) as { endpointId?: string; grantId?: string; sessionId?: string } | null;

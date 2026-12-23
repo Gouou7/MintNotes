@@ -9,6 +9,7 @@ export interface VaultAppProps {
   endpoint: AuthEndpoint;
   credential: DeviceUnlockCredential | null;
   serverSessionVerified: boolean;
+  sessionVerifying?: boolean;
   visible?: boolean;
   onLoadingChange: (loading: boolean) => void;
   onCredentialChange: (credential: DeviceUnlockCredential | null) => void;

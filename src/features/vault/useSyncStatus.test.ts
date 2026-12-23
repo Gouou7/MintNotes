@@ -90,6 +90,7 @@ describe("sync status presentation", () => {
     expect(unverified.visible).toBe("error");
     expect(visibleSyncStatusText(unverified, zh)).toBe("登录状态尚未验证");
     expect(syncStatusDetailText(unverified, zh)).toContain("登录状态尚未验证");
+    expect(createSyncStatus(false, true, true)).toMatchObject({ phase: "syncing", visible: "syncing", failure: null });
     expect(createSyncStatus(false, false).visible).toBe("offline");
     expect(createSyncStatus(true, false).visible).toBe("synced");
   });

@@ -8,8 +8,14 @@ import { useSessionController } from "./useSessionController";
 
 const mocks = vi.hoisted(() => ({ dispose: vi.fn(), unlock: vi.fn(), unlockPin: vi.fn() }));
 vi.mock("../../crypto/client", () => ({
-  createCryptoClient: () => ({ dispose: mocks.dispose, unlockVaultFromDevice: mocks.unlock, unlockVaultFromDeviceWithPin: mocks.unlockPin,
-    lock: vi.fn().mockResolvedValue(undefined), wrapVaultForDevice: vi.fn().mockResolvedValue({ ciphertext: "refresh", nonce: "nonce" }) })
+  createCryptoClient: () => ({
+    dispose: mocks.dispose,
+    unlockVaultFromDevice: mocks.unlock,
+    unlockVaultFromDeviceWithPin: mocks.unlockPin,
+    openDeviceGrant: vi.fn().mockResolvedValue("device-secret"),
+    lock: vi.fn().mockResolvedValue(undefined),
+    wrapVaultForDevice: vi.fn().mockResolvedValue({ ciphertext: "refresh", nonce: "nonce" })
+  })
 }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -128,5 +134,69 @@ describe("account lifecycle", () => {
     expect(await localDb.deviceCredentials.get(b.user.id)).toBeUndefined();
     expect(await localDb.deviceCredentials.get(a.user.id)).toEqual(a.credential);
     expect(await localDb.pendingEndpointRevocations.get(b.endpoint.id)).toMatchObject({ userId: b.user.id });
+  });
+
+  it("mounts a remembered workspace immediately on cold start and verifies the session in the background", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const a = await seed("alpha");
+    await writeSelection({ userId: a.user.id, generation: "gen-1" });
+    await localDb.deviceGrants.put({
+      userId: a.user.id, endpointId: a.endpoint.id, id: "grant-1", version: 1, pending: false,
+      ciphertext: "sealed", nonce: "nonce"
+    });
+    const resume = Promise.withResolvers<Response>();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/api/auth/session/resume") return resume.promise;
+      if (url === "/api/auth/me") {
+        return Promise.resolve(Response.json({
+          user: a.user, endpoint: a.endpoint, sessionId: "session-1", expiresAt: new Date(Date.now() + 60_000).toISOString()
+        }));
+      }
+      if (url === "/api/account/passkeys") return Promise.resolve(Response.json({ passkeys: [] }));
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    await boot();
+    expect(controller.restoring).toBe(false);
+    expect(controller.workspace?.account.user.id).toBe(a.user.id);
+    expect(controller.online).toBe(false);
+    expect(controller.verifying).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/session/resume", expect.anything());
+
+    resume.resolve(Response.json({
+      user: a.user, endpoint: a.endpoint, sessionId: "session-1", expiresAt: new Date(Date.now() + 60_000).toISOString()
+    }));
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(controller.online).toBe(true);
+      expect(controller.verifying).toBe(false);
+    });
+  });
+
+  it("aborts hanging background verification without blocking lock", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const a = await seed("alpha");
+    await writeSelection({ userId: a.user.id, generation: "gen-1" });
+    await localDb.deviceGrants.put({
+      userId: a.user.id, endpointId: a.endpoint.id, id: "grant-1", version: 1, pending: false,
+      ciphertext: "sealed", nonce: "nonce"
+    });
+    let capturedSignal: AbortSignal | null | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      capturedSignal = init?.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    });
+
+    await boot();
+    expect(controller.workspace?.account.user.id).toBe(a.user.id);
+    expect(controller.verifying).toBe(true);
+
+    await act(async () => { await controller.close("lock", "manual"); });
+    expect(controller.workspace).toBeNull();
+    expect(controller.verifying).toBe(false);
+    expect(capturedSignal?.aborted).toBe(true);
   });
 });
