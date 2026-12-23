@@ -1,4 +1,3 @@
-import { Spinner } from "@/components/ui/spinner";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "./features/AuthScreen";
 import { LockScreen } from "./features/LockScreen";
@@ -14,6 +13,14 @@ import { devicePasskeys, hasDevicePin } from "./crypto/deviceUnlock";
 import { supportsPasskeys } from "./crypto/passkey";
 
 const VaultApp = lazy(() => import("./features/vault/VaultApp").then((module) => ({ default: module.VaultApp })));
+const BOOT_SPLASH_EXIT_MS = 260;
+
+function prefersReducedMotion(): boolean {
+  return typeof document !== "undefined" && (
+    document.documentElement.dataset.motion === "reduced"
+    || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+  );
+}
 
 export default function App() {
   const { t } = useI18n();
@@ -28,6 +35,22 @@ export default function App() {
   }, [workspaceId]);
   const loadingWorkspace = workspaceVisible && workspaceId !== undefined && readyWorkspaceId !== workspaceId;
   const loadingMessage = restoring ? t("lock.restoring") : loadingWorkspace ? t("app.loadingNotes") : null;
+  const loading = loadingMessage !== null;
+  const [splashMounted, setSplashMounted] = useState(loading);
+  useEffect(() => {
+    if (loading) {
+      setSplashMounted(true);
+      return;
+    }
+    if (!splashMounted) return;
+    if (prefersReducedMotion()) {
+      setSplashMounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSplashMounted(false), BOOT_SPLASH_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [loading, splashMounted]);
+  const showSplash = loading || splashMounted;
   const { showMessage, clearMessages } = useToastNotifications();
   const transitionError = !databaseBlocked && !restoring && !chooser ? session.error : null;
   useEffect(() => {
@@ -43,9 +66,16 @@ export default function App() {
   />;
 
   return <>
-    {loadingMessage && <main className="loading-shell fixed inset-0">
-      <Spinner className="spinner" aria-hidden="true" />
-      <p role="status">{loadingMessage}</p>
+    {showSplash && <main
+      className={loading ? "loading-shell loading-splash fixed inset-0" : "loading-shell loading-splash fixed inset-0 is-leaving"}
+      role={loading ? "status" : undefined}
+      aria-label={loadingMessage ?? undefined}
+      aria-hidden={!loading || undefined}
+    >
+      <div className="brand">
+        <img className="brand-small" src="/icon-ui.svg" alt="" aria-hidden="true" draggable={false} />
+        <span>Mint Notes</span>
+      </div>
     </main>}
     {!restoring && workspace && <div className="h-full" hidden={!workspaceVisible}>
       <WorkspaceServicesContext.Provider value={workspace}>

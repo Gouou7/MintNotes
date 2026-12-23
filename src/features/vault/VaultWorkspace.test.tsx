@@ -120,7 +120,7 @@ afterEach(async () => {
 });
 
 describe("vault feature composition", () => {
-  it("keeps the same loading page and spinner through account restoration and local note loading", async () => {
+  it("keeps the same brand splash through account restoration and local note loading, then fades out", async () => {
     const noteDecryption = Promise.withResolvers<void>();
     mocks.decrypt.mockImplementation(async (_user, _id, _kind, _revision, ciphertext) => {
       await noteDecryption.promise;
@@ -130,11 +130,15 @@ describe("vault feature composition", () => {
     const renderApp = () => root.render(<StrictMode><I18nProvider><App /></I18nProvider></StrictMode>);
 
     await act(async () => renderApp());
-    const page = host.querySelector(".loading-shell");
-    const spinner = page?.querySelector(".spinner");
-    const message = page?.querySelector("p");
-    expect(spinner).toBeInstanceOf(SVGElement);
-    expect(message?.textContent).toBe("Checking sign-in status…");
+    const page = host.querySelector(".loading-shell.loading-splash");
+    const brand = page?.querySelector(".brand");
+    const icon = brand?.querySelector("img.brand-small");
+    expect(page).not.toBeNull();
+    expect(page?.classList.contains("is-leaving")).toBe(false);
+    expect(page?.querySelector(".spinner")).toBeNull();
+    expect(icon?.getAttribute("src")).toBe("/icon-ui.svg");
+    expect(brand?.querySelector("span")?.textContent).toBe("Mint Notes");
+    expect(page?.getAttribute("aria-label")).toBe("Checking sign-in status…");
 
     mocks.session.mockReturnValue({ restoring: false, online: false, registerClose: vi.fn(), workspace: {
       id: "startup-workspace", account: {
@@ -143,18 +147,21 @@ describe("vault feature composition", () => {
       }
     } });
     await act(async () => renderApp());
-    expect(host.querySelector(".loading-shell")).toBe(page);
-    expect(page?.querySelector(".spinner")).toBe(spinner);
-    expect(message?.textContent).toBe("Loading local notes…");
+    expect(host.querySelector(".loading-shell.loading-splash")).toBe(page);
+    expect(page?.querySelector(".brand")).toBe(brand);
+    expect(page?.getAttribute("aria-label")).toBe("Loading local notes…");
     expect(mocks.decrypt).not.toHaveBeenCalled();
 
     await act(async () => mocks.workspaceModule.resolve());
     await settle(() => mocks.decrypt.mock.calls.length > 0);
-    expect(host.querySelector(".loading-shell")).toBe(page);
-    expect(page?.querySelector(".spinner")).toBe(spinner);
+    expect(host.querySelector(".loading-shell.loading-splash")).toBe(page);
+    expect(page?.querySelector(".brand")).toBe(brand);
 
     await act(async () => noteDecryption.resolve());
     await settle(() => host.querySelector<HTMLTextAreaElement>('[aria-label="test-editor"]')?.value === "First body");
+    expect(host.querySelector(".loading-shell.loading-splash")?.classList.contains("is-leaving")).toBe(true);
+    expect(host.querySelector(".loading-shell.loading-splash")?.getAttribute("aria-hidden")).toBe("true");
+    await settle(() => host.querySelector(".loading-shell") === null);
     expect(host.querySelector(".loading-shell")).toBeNull();
   });
 

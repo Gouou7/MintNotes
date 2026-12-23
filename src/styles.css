@@ -61,6 +61,7 @@
   --accent-dark: #61d299;
   --neutral: #9aa0a4;
   --font-adjust: 0px;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --workspace-spacing: 14px;
   --workspace-header-height: 52px;
   --workspace-side-header-height: calc(var(--workspace-header-height) + var(--safe-area-top));
@@ -258,10 +259,18 @@ body {
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @media (prefers-reduced-motion: reduce) {
   :is([data-slot="button"], [data-slot="select-trigger"]):active { translate: none; }
   :is([data-slot="context-menu-content"], [data-slot="dropdown-menu-content"]) { animation: none; }
+  .loading-splash, .loading-splash .brand { transition: none; }
+  .app-shell, .auth-shell { animation: none; }
 }
+:root[data-motion="reduced"] :is(.loading-splash, .loading-splash .brand) { transition: none; }
+:root[data-motion="reduced"] :is(.app-shell, .auth-shell) { animation: none; }
 /* 为系统状态栏背景取色提供实色顶边；安全区为零时仍保留 1px，不占布局空间。
    顶部工具栏另行固定到视口，不能靠此背景遮挡系统层。 */
 .pwa-status-surface { position: fixed; top: 0; right: 0; left: 0; height: max(1px, var(--safe-area-top)); background: var(--chrome-background); pointer-events: none; z-index: 6; }
@@ -283,7 +292,7 @@ body {
 
 .app-shell { --font-adjust: 0px; --tree-track: var(--tree-width, 297px); --outline-track: var(--outline-width, 297px); --safe-area-bottom: var(--workspace-safe-area-bottom, env(safe-area-inset-bottom, 0px)); --note-status-height: calc(var(--note-status-size) + var(--safe-area-bottom)); position: fixed; top: var(--workspace-viewport-top, 0px); left: 0; display: grid; grid-template-columns: var(--tree-track) minmax(0, 1fr) var(--outline-track); width: 100%; height: var(--workspace-viewport-height, 100%); min-height: 0; overflow: hidden; background: var(--chrome-background); font-size: calc(14px + var(--font-adjust)); }
 .app-shell.settings-open { z-index: 7; }
-.app-shell { --pane-motion-duration: 220ms; --pane-motion-easing: cubic-bezier(.2, 0, 0, 1); transition: grid-template-columns var(--pane-motion-duration) var(--pane-motion-easing); }
+.app-shell { --pane-motion-duration: 220ms; --pane-motion-easing: cubic-bezier(.2, 0, 0, 1); transition: grid-template-columns var(--pane-motion-duration) var(--pane-motion-easing); animation: fade-in 260ms var(--ease-out); }
 .app-shell.tree-collapsed { --tree-track: 0px; }
 .app-shell.outline-collapsed { --outline-track: 0px; }
 .tree-collapsed > .tree-pane, .outline-collapsed > .outline-pane { visibility: hidden; overflow: hidden; border: 0; transition-delay: 0s, var(--pane-motion-duration); }
@@ -314,11 +323,12 @@ body {
 .pane-resizing :is(.app-shell, .note-pane) { transition: none; }
 .tree-collapsed > .pane-resizer-left, .outline-collapsed > .pane-resizer-right { display: none; }
 .side-header { height: var(--workspace-side-header-height); min-height: var(--workspace-side-header-height); flex: 0 0 var(--workspace-side-header-height); padding: var(--safe-area-top) max(var(--workspace-spacing), var(--safe-area-right)) 0 max(var(--workspace-spacing), var(--safe-area-left)); display: flex; align-items: center; gap: 10px; border-bottom: 0; background: transparent; }
-.side-header > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 14px; font-weight: 600; }
+.tree-pane > .side-header { --brand-header-height: calc(56px + var(--safe-area-top)); height: var(--brand-header-height); min-height: var(--brand-header-height); flex: 0 0 var(--brand-header-height); padding: var(--safe-area-top) max(14px, var(--safe-area-right)) 0 max(18px, var(--safe-area-left)); }
+.side-header > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
 .side-header > button { margin-left: auto; }
 .side-header > .mobile-outline-close { display: none; }
 .brand-small, .brand-mark { display: block; object-fit: contain; }
-.brand-small { width: 24px; height: 24px; flex: 0 0 24px; }
+.brand-small { width: 32px; height: 32px; flex: 0 0 32px; }
 .brand-mark { width: 68px; height: 68px; margin: 0 auto 16px; }
 
 .search-box { flex: none; width: auto; height: 36px; margin: 4px var(--workspace-spacing) 10px; border-radius: 10px; }
@@ -742,7 +752,7 @@ body {
 .history-preview-banner > div { display: flex; align-items: center; gap: 6px; }
 
 .auth-shell, .loading-shell { height: 100%; min-height: 0; display: grid; place-items: center; padding: calc(24px + var(--safe-area-top)) max(24px, var(--safe-area-right)) calc(24px + var(--safe-area-bottom)) max(24px, var(--safe-area-left)); overflow: auto; color-scheme: light; background: var(--chrome-background); }
-.auth-shell { --auth-card-width: min(430px, 100%); }
+.auth-shell { --auth-card-width: min(430px, 100%); animation: fade-in 260ms var(--ease-out); }
 .auth-entry { grid-template-columns: var(--auth-card-width); place-content: safe center; gap: 12px; }
 :root[data-theme="dark"] :is(.auth-shell, .loading-shell) { color-scheme: dark; background: var(--surface); }
 /* 认证卡片采用无边框浮层色块，输入框采用内嵌凹陷色块。 */
@@ -869,6 +879,10 @@ body {
 .loading-shell > .spinner { align-self: end; }
 .loading-shell > .spinner + p { align-self: start; }
 .loading-shell > p { margin: 0; text-align: center; }
+.loading-splash, :root[data-theme="dark"] .loading-splash { position: fixed; inset: 0; z-index: 60; display: grid; place-content: center; padding: 0; overflow: hidden; background: var(--chrome-background); opacity: 1; transition: opacity 260ms var(--ease-out); }
+.loading-splash .brand { display: flex; align-items: center; gap: 10px; color: var(--text-strong); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; transition: opacity 220ms var(--ease-out), transform 260ms var(--ease-out); }
+.loading-splash.is-leaving { opacity: 0; pointer-events: none; }
+.loading-splash.is-leaving .brand { opacity: 0; transform: scale(0.97); }
 
 .modal { width: min(860px, 100%); max-height: min(760px, calc(100dvh - 40px)); overflow: hidden; padding: 0; border: 0; color: var(--text); background: var(--surface-raised); }
 .modal > header { height: 54px; flex: 0 0 54px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 0; }
@@ -1069,6 +1083,7 @@ body {
   .editor-area { margin-inline: 0; border-radius: 14px; }
   .note-pane .live-editor-document { --editor-document-top: 26px; --editor-document-bottom: 64px; }
   .pane-resizer { display: none; }
+  .tree-pane > .side-header { --brand-header-height: calc(64px + var(--safe-area-top)); padding: var(--safe-area-top) max(16px, var(--safe-area-right)) 0 max(16px, var(--safe-area-left)); }
   .side-header > .tree-pane-collapse { display: none; }
   .tree-main { padding-right: var(--workspace-button-size); }
   /* 固定的上下栏由窗格统一定位，安全区域计入其高度与正文留白。 */
