@@ -14,7 +14,6 @@ import { submitFormOnEnter } from "./formKeyboard";
 import { AuthBackButton } from "./session/AuthBackButton";
 import { useAuthFlow } from "./useAuthFlow";
 import { TotpBackupCodes, TotpSetupForm } from "./TotpSetup";
-import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
 import type { BrowserSession } from "../types";
 
 interface Props {
@@ -57,7 +56,7 @@ export function AuthScreen({
   const [onboardingPasskeyName, setOnboardingPasskeyName] = useState("");
 
   const flow = useAuthFlow({ onUnlocked, getWorker, runAuthentication, offlineUnavailable });
-  const { authConfig, busy, error, setError, notice, setNotice, diagnostic, configDiagnostic } = flow;
+  const { authConfig, busy, error, setError, notice, setNotice } = flow;
   const config = authConfig.status === "ready" ? authConfig.value : null;
 
   const openRegistration = async () => {
@@ -277,7 +276,6 @@ export function AuthScreen({
             {showConfirmHint && <p className="settings-help" role="status">{t("auth.passwordMismatch")}</p>}
           </Field>}
           {error && <p className={notice ? "notice" : "error"}>{error}</p>}
-          {error && !notice && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
           <Button type="submit" size="lg" disabled={busy}>
             <AppIcon icon={submitAction.icon} data-icon="inline-start" />
             {t(busy ? "auth.processingKeys" : submitAction.label)}
@@ -291,7 +289,6 @@ export function AuthScreen({
         </form>
         {mode === "login" && offlineUnavailable && <p className="auth-config-error">{t("auth.offlineUnavailable")}</p>}
         {mode === "login" && !offlineUnavailable && authConfig.status === "error" && <p className="auth-config-error">{t("auth.configError")}</p>}
-        {mode === "login" && !offlineUnavailable && authConfig.status === "error" && configDiagnostic && <DiagnosticCopyButton key={configDiagnostic.at} event={configDiagnostic} />}
         <div className="auth-actions">
           {mode === "login" && (
             <Button variant="ghost" size="lg" disabled={authConfig.status === "loading"} onClick={() => void openRegistration()}>

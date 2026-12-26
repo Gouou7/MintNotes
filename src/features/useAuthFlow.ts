@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, api, apiFailureDiagnostic } from "../api";
+import { ApiError, api } from "../api";
 import type { CryptoClient, RegistrationCrypto } from "../crypto/client";
 import { authenticatePasskey, createPasskey, supportsPasskeys, type PasskeyEnvelope } from "../crypto/passkey";
 import { translateError, useI18n, UserFacingError } from "../i18n";
 import type { AuthParameters, BrowserSession } from "../types";
-import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
 import { confirmPasskeyGrant, stagePasskeyGrant } from "./session/deviceSession";
 import { readSelection } from "./session/browserCoordinator";
 import type { TotpSetup } from "./TotpSetup";
@@ -56,8 +55,6 @@ export function useAuthFlow({
   const [authConfig, setAuthConfig] = useState<AuthConfigState>({ status: "loading" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [diagnostic, setDiagnostic] = useState<DiagnosticEvent>();
-  const [configDiagnostic, setConfigDiagnostic] = useState<DiagnosticEvent>();
   const [notice, setNotice] = useState(false);
   const [onboarding, setOnboarding] = useState<RegistrationOnboarding | null>(null);
   const [totpPending, setTotpPending] = useState(false);
@@ -86,13 +83,11 @@ export function useAuthFlow({
 
   const loadAuthConfig = useCallback(async (): Promise<AuthConfig | null> => {
     setAuthConfig({ status: "loading" });
-    setConfigDiagnostic(undefined);
     try {
       const value = await api<AuthConfig>("/api/auth/config");
       setAuthConfig({ status: "ready", value });
       return value;
-    } catch (error) {
-      setConfigDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(error, "UNEXPECTED_ERROR") }));
+    } catch {
       setAuthConfig({ status: "error" });
       return null;
     }
@@ -105,7 +100,6 @@ export function useAuthFlow({
   const runAction = useCallback(async (action: () => Promise<void>, coordinate = true, preserveWorker = false) => {
     setBusy(true);
     setError("");
-    setDiagnostic(undefined);
     setNotice(false);
     try {
       if (coordinate) await runAuthentication(action);
@@ -113,9 +107,6 @@ export function useAuthFlow({
       return true;
     } catch (value) {
       if (value instanceof DOMException && ["AbortError", "NotAllowedError"].includes(value.name)) return false;
-      if (!(value instanceof UserFacingError)) {
-        setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(value, "UNEXPECTED_ERROR") }));
-      }
       setError(translateError(value, t, "auth.operationFailed"));
       if (mounted.current && !preserveWorker) await getWorker().lock().catch(() => undefined);
       return false;
@@ -133,7 +124,6 @@ export function useAuthFlow({
     if (!active || busy) return;
     setBusy(true);
     setError("");
-    setDiagnostic(undefined);
     try {
       if (active.onboardingTicket) {
         void api("/api/account/reauth/onboarding/finish", {
@@ -145,7 +135,6 @@ export function useAuthFlow({
       await runAuthentication(() => open(active.session));
       setOnboarding(null);
     } catch (reason) {
-      setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
       setError(translateError(reason, t, "auth.operationFailed"));
     } finally {
       setBusy(false);
@@ -384,8 +373,6 @@ export function useAuthFlow({
     authConfig,
     busy,
     error,
-    diagnostic,
-    configDiagnostic,
     setError,
     notice,
     setNotice,

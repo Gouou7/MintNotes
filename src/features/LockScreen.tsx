@@ -11,9 +11,6 @@ import { hasPlatformAuthenticator } from "../crypto/passkey";
 import { translateError, useI18n } from "../i18n";
 import { submitFormOnEnter } from "./formKeyboard";
 import type { User } from "../types";
-import { apiFailureDiagnostic } from "../api";
-import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
-import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
 
 const DISMISS_REARM_HIDDEN_MS = 3_000;
 
@@ -44,7 +41,6 @@ export function LockScreen({
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [diagnostic, setDiagnostic] = useState<DiagnosticEvent>();
   const [logoutConfirming, setLogoutConfirming] = useState(false);
 
   const onPasskeyRef = useRef(onPasskey);
@@ -69,11 +65,9 @@ export function LockScreen({
     event.preventDefault();
     setBusy(true);
     setError("");
-    setDiagnostic(undefined);
     try {
       if (await onPin(pin) === "invalid") setError(t("lock.invalidPin"));
     } catch (reason) {
-      setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
       setError(translateError(reason, t, "lock.cannotUnlock"));
     } finally { setBusy(false); }
   };
@@ -110,7 +104,6 @@ export function LockScreen({
       } else {
         userDismissedRef.current = false;
         setError("");
-        setDiagnostic(undefined);
       }
 
       setBusy(true);
@@ -182,7 +175,6 @@ export function LockScreen({
       <form onSubmit={unlock}>
         {hasPin && <Field><FieldLabel>{t("lock.devicePin")}<Input type="password" value={pin} onChange={(event) => setPin(event.target.value)} onKeyDown={submitFormOnEnter} enterKeyHint="done" autoFocus required /></FieldLabel></Field>}
         {error && <Alert className="error" variant="destructive">{error}</Alert>}
-        {error && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
         {hasPin && <Button type="submit" size="lg" disabled={busy}><AppIcon icon={LockKeyholeOpen} data-icon="inline-start" />{busy ? t("lock.unlocking") : t("lock.unlockWithPin")}</Button>}
         {onPasskey && <Button type="button" size="lg" variant={hasPin ? "secondary" : "default"} disabled={busy} onClick={() => void unlockWithPasskey(false)}>
           <AppIcon icon={KeyRound} data-icon="inline-start" />{t("lock.unlockWithPasskey")}

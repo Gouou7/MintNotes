@@ -1,16 +1,14 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, KeyRound, LogIn, RefreshCw } from "lucide-react";
-import { api, ApiError, apiFailureDiagnostic } from "../api";
+import { api, ApiError } from "../api";
 import { AppIcon } from "../components/AppIcon";
 import { LanguageSelect } from "../components/LanguageSelect";
 import { Button } from "../components/ui/button";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Input } from "../components/ui/input";
 import type { CryptoClient } from "../crypto/client";
-import { translateError, useI18n, UserFacingError } from "../i18n";
+import { translateError, useI18n } from "../i18n";
 import type { VaultEnvelopeBinding } from "../types";
-import { DiagnosticCopyButton } from "./diagnostics/DiagnosticCopyButton";
-import { diagnosticEvent, type DiagnosticEvent } from "./diagnostics/events";
 import { submitFormOnEnter } from "./formKeyboard";
 import { setPendingRecoveryRotate } from "./recoveryKey";
 import { AuthBackButton } from "./session/AuthBackButton";
@@ -54,7 +52,6 @@ export function AccountRecoveryFlow({
   const [completed, setCompleted] = useState<CompletedRecovery | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [diagnostic, setDiagnostic] = useState<DiagnosticEvent>();
 
   const resetToVerify = async (message?: string) => {
     await getWorker().lock().catch(() => undefined);
@@ -64,7 +61,6 @@ export function AccountRecoveryFlow({
     setTotpMode(null);
     setTotpSetup(null);
     setError(message ?? "");
-    setDiagnostic(undefined);
   };
 
   const verifyRecoveryKey = async (event: FormEvent) => {
@@ -72,7 +68,6 @@ export function AccountRecoveryFlow({
     if (busy) return;
     setBusy(true);
     setError("");
-    setDiagnostic(undefined);
     try {
       await runAuthentication(async () => {
         const normalizedUsername = username.trim().toLowerCase();
@@ -108,9 +103,6 @@ export function AccountRecoveryFlow({
       });
     } catch (reason) {
       await getWorker().lock().catch(() => undefined);
-      if (!(reason instanceof UserFacingError)) {
-        setDiagnostic(diagnosticEvent({ phase: "auth", outcome: "failed", ...apiFailureDiagnostic(reason, "UNEXPECTED_ERROR") }));
-      }
       setError(translateError(reason, t, "auth.operationFailed"));
     } finally {
       setBusy(false);
@@ -130,7 +122,6 @@ export function AccountRecoveryFlow({
     }
     setBusy(true);
     setError("");
-    setDiagnostic(undefined);
     try {
       if (totpMode === "replace") {
         const setup = await api<Omit<TotpSetup, "ticket">>("/api/auth/recovery/totp/setup", {
@@ -186,7 +177,6 @@ export function AccountRecoveryFlow({
     if (!verified || busy) return;
     setBusy(true);
     setError("");
-    setDiagnostic(undefined);
     try {
       await commitRecovery("replace", code);
     } catch (reason) {
@@ -370,7 +360,6 @@ export function AccountRecoveryFlow({
           />
         </FieldLabel></Field>
         {error && <p className="error" role="alert">{error}</p>}
-        {error && diagnostic && <DiagnosticCopyButton key={diagnostic.at} event={diagnostic} />}
         <Button type="submit" size="lg" disabled={busy}>
           <AppIcon icon={KeyRound} data-icon="inline-start" />
           {t(busy ? "auth.processingKeys" : "accountRecovery.verify")}

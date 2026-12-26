@@ -123,6 +123,17 @@ describe("AuthScreen account entry points", () => {
     expect(requestSubmit).toHaveBeenCalledWith(submit);
   });
 
+  it("shows only a user-facing error when login fails", async () => {
+    const container = await renderAuth({ allowRegistration: true, bootstrapAllowed: false });
+    await setInputValue(container.querySelector<HTMLInputElement>("form input[autocomplete='username']")!, "test-user");
+    await setInputValue(container.querySelector<HTMLInputElement>("input[type='password']")!, "test-password");
+    vi.mocked(api).mockRejectedValueOnce(new Error("internal failure"));
+    vi.mocked(cryptoClient.lock).mockResolvedValueOnce(undefined);
+    await click(button(container, "登录"));
+    expect(container.textContent).toContain("操作失败");
+    expect(container.textContent).not.toMatch(/诊断|internal failure/);
+  });
+
   it("switches the login interface language immediately", async () => {
     const container = await renderAuth({ allowRegistration: true, bootstrapAllowed: false });
     const language = container.querySelector<HTMLElement>("[role='combobox'][aria-label='界面语言']")!;
@@ -211,6 +222,7 @@ describe("AuthScreen account entry points", () => {
     const container = await renderAuth(new Error("offline"));
     expect(container.querySelector("h1")?.textContent).toBe("Mint Notes");
     expect(container.textContent).toContain("无法加载注册设置。请选择“注册”重试。");
+    expect(container.textContent).not.toContain("诊断");
     vi.mocked(api).mockResolvedValueOnce({ allowRegistration: true, bootstrapAllowed: false });
     await click(button(container, "注册"));
     expect(container.querySelector("h1")?.textContent).toBe("创建加密账户");
