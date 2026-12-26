@@ -145,6 +145,7 @@ describe("VaultTree drag feedback", () => {
 
     const row = container.querySelector<HTMLElement>(".tree-row");
     expect(row).not.toBeNull();
+    expect(row?.dataset.dragging).toBeUndefined();
     Object.defineProperty(row, "getBoundingClientRect", {
       value: () => ({ top: 100, bottom: 140, left: 0, right: 240, width: 240, height: 40, x: 0, y: 100, toJSON: () => ({}) })
     });
@@ -158,12 +159,14 @@ describe("VaultTree drag feedback", () => {
     expect(row?.dataset.dropPosition).toBe("after");
 
     await act(async () => root.render(<TreeFixture manualSort draggingIds={new Set([note.objectId])} />));
+    expect(row?.dataset.dragging).toBe("true");
     act(() => dragOver(row!, 104, note.objectId));
     expect(row?.classList.contains("drop-before")).toBe(false);
     expect(row?.classList.contains("drop-after")).toBe(false);
     expect(row?.dataset.dropPosition).toBeUndefined();
 
     await act(async () => root.render(<TreeFixture />));
+    expect(row?.dataset.dragging).toBeUndefined();
     act(() => expect(dragOver(row!, 104)).toEqual({ dropEffect: "none", accepted: false }));
     expect(row?.dataset.dropPosition).toBeUndefined();
 

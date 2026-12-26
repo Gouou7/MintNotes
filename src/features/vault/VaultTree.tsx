@@ -101,13 +101,13 @@ export function TreeLevel(props: {
     const dropPosition = dropTarget?.objectId === entry.objectId && (manualSort || dropTarget.position === "inside")
       ? dropTarget.position : null;
     const menuButtonProps = menuActions ? { "aria-haspopup": "menu" as const, "aria-keyshortcuts": "Shift+F10" } : {};
+    const isDragged = draggingIds.has(entry.objectId);
     const positionAtPointer = (event: DragEvent<HTMLDivElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
       return treeDropPosition(entry.kind, (event.clientY - rect.top) / rect.height, manualSort);
     };
     const updateDropTarget = (event: DragEvent<HTMLDivElement>) => {
       const position = positionAtPointer(event);
-      const isDragged = draggingIds.has(entry.objectId);
       if (acceptTreeDrag(event, position !== null && (position !== "inside" || !isDragged))) {
         onDropTarget(isDragged || !position ? null : { objectId: entry.objectId, position });
       }
@@ -118,6 +118,7 @@ export function TreeLevel(props: {
         data-tree-kind={entry.kind}
         data-tree-parent={entry.parentId ?? undefined}
         data-tree-next={children[entryIndex + 1]?.objectId}
+        data-dragging={isDragged || undefined}
         data-drop-position={dropPosition ?? undefined}
         role="treeitem"
         aria-selected={selectedIds.has(entry.objectId)}
@@ -141,7 +142,7 @@ export function TreeLevel(props: {
           const position = positionAtPointer(event);
           if (!position) return;
           if (position === "inside") {
-            if (!draggingIds.has(entry.objectId)) onMove(ids, entry.objectId);
+            if (!isDragged) onMove(ids, entry.objectId);
           } else {
             onMove(ids, entry.parentId, position === "before" ? entry.objectId : (children[entryIndex + 1]?.objectId ?? null));
           }
