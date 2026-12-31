@@ -1,0 +1,295 @@
+{
+  "commit": "317fdb0f89a38cfc98a0bba753deec979c6722e6",
+  "patches": [
+    {
+      "id": "01-integration",
+      "reason": "受限 Mint 控制器、渲染上下文、独立源码只读权限及代码区域保护",
+      "patch": "integration/upstream.patch",
+      "additions": {
+        "src/mint/context.ts": "integration/context.ts",
+        "src/mint/editor.ts": "integration/editor.ts",
+        "src/mint/widgets.ts": "integration/widgets.ts"
+      },
+      "tests": [
+        "src/editor/tests/engine.test.ts"
+      ],
+      "requires": [
+        "ProseMirror",
+        "markdown-it"
+      ]
+    },
+    {
+      "id": "02-data-integrity",
+      "reason": "保留所有引用定义，禁止可执行链接；允许上游格式规范化",
+      "patch": "data-integrity/upstream.patch",
+      "additions": {
+        "src/mint/references.ts": "data-integrity/references.ts"
+      },
+      "tests": [
+        "src/editor/tests/engine.test.ts"
+      ],
+      "requires": [
+        "01-integration"
+      ]
+    },
+    {
+      "id": "03-safe-images",
+      "reason": "关闭上游 Blob URL 正文插入和额外探测，采用附件解析及 HTTPS 展示；只读任务不可修改",
+      "patch": "safe-images/upstream.patch",
+      "additions": {},
+      "tests": [
+        "src/editor/tests/engine.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "01-integration"
+      ]
+    },
+    {
+      "id": "04-mint-syntax",
+      "reason": "在上游解析前保护产品语法，不生成正文私有标记",
+      "patch": "syntax/upstream.patch",
+      "additions": {
+        "src/mint/syntax.ts": "syntax/syntax.ts",
+        "src/mint/blocks.ts": "syntax/blocks.ts",
+        "src/mint/escapes.ts": "syntax/escapes.ts"
+      },
+      "tests": [
+        "src/editor/tests/features.test.ts"
+      ],
+      "requires": [
+        "01-integration"
+      ]
+    },
+    {
+      "id": "05-math",
+      "reason": "公式共用语法与 KaTeX 预览，行内源码装饰及独行公式创建、换行、导航与输入法保护",
+      "patch": "math/upstream.patch",
+      "additions": {
+        "src/mint/math.ts": "math/math.ts",
+        "src/mint/math-syntax.ts": "math/syntax.ts",
+        "src/mint/math-inline.ts": "math/inline.ts",
+        "src/mint/math-block.ts": "math/block.ts",
+        "src/mint/math-behavior.ts": "math/behavior.ts",
+        "src/mint/math-view.ts": "math/view.ts",
+        "src/mint/math-preview.ts": "math/preview.ts",
+        "src/mint/math-widget.ts": "math/widget.ts"
+      },
+      "tests": [
+        "src/editor/tests/math.test.ts",
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/math.spec.ts"
+      ],
+      "requires": [
+        "04-mint-syntax",
+        "KaTeX"
+      ]
+    },
+    {
+      "id": "06-wikilink",
+      "reason": "WikiLink、别名及嵌入入口",
+      "patch": "wikilink/upstream.patch",
+      "additions": {
+        "src/mint/wikilink.ts": "wikilink/wikilink.ts"
+      },
+      "tests": [
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "04-mint-syntax"
+      ]
+    },
+    {
+      "id": "07-comments",
+      "reason": "Mint 注释显隐",
+      "patch": "comments/upstream.patch",
+      "additions": {
+        "src/mint/comment.ts": "comments/comment.ts"
+      },
+      "tests": [
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "04-mint-syntax"
+      ]
+    },
+    {
+      "id": "08-footnotes",
+      "reason": "引用及行内脚注",
+      "patch": "footnotes/upstream.patch",
+      "additions": {
+        "src/mint/footnote.ts": "footnotes/footnote.ts"
+      },
+      "tests": [
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "04-mint-syntax"
+      ]
+    },
+    {
+      "id": "09-callouts",
+      "reason": "Callout 类型、标题、折叠与嵌套；创建后正文回车留在块内，键盘导航经过名称与正文，标记行仅用于保存",
+      "patch": "callouts/upstream.patch",
+      "additions": {
+        "src/mint/callout.ts": "callouts/callout.ts",
+        "src/mint/callout-behavior.ts": "callouts/behavior.ts"
+      },
+      "tests": [
+        "src/editor/tests/callout-interaction.test.ts",
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "04-mint-syntax"
+      ]
+    },
+    {
+      "id": "10-code",
+      "reason": "代码语言图标与标签、高亮和复制",
+      "patch": "code/upstream.patch",
+      "additions": {
+        "src/mint/code.ts": "code/code.ts"
+      },
+      "tests": [
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/editor.spec.ts",
+        "tests/editor/browser/design.spec.ts"
+      ],
+      "requires": [
+        "01-integration",
+        "highlight.js"
+      ]
+    },
+    {
+      "id": "11-mermaid",
+      "reason": "Mermaid 预览，普通代码块继续使用上游 NodeView",
+      "patch": "mermaid/upstream.patch",
+      "additions": {
+        "src/mint/mermaid.ts": "mermaid/mermaid.ts"
+      },
+      "tests": [
+        "src/editor/tests/features.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "04-mint-syntax",
+        "Mermaid"
+      ]
+    },
+    {
+      "id": "12-product-controls",
+      "reason": "Mint 图标、三语表格控件及只读工具栏隔离",
+      "patch": "product-controls/upstream.patch",
+      "additions": {},
+      "tests": [
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "01-integration",
+        "11-mermaid",
+        "Lucide React"
+      ]
+    },
+    {
+      "id": "13-upstream-test-expectations",
+      "reason": "仅调整图片 specs：移除直接 Blob 文件选择入口，相对图片 URL 被安全边界阻止；保留全部检查点",
+      "patch": "upstream-test-expectations/upstream.patch",
+      "additions": {},
+      "tests": [
+        ".generated/typora-web/tests/features/image.test.ts"
+      ],
+      "requires": [
+        "03-safe-images",
+        "12-product-controls"
+      ]
+    },
+    {
+      "id": "14-blockquote-input",
+      "reason": "停止自动转义引用符号，保留手写引用转义；补齐浏览器合并输入的引用触发，沿用上游引用行为",
+      "patch": "blockquote/upstream.patch",
+      "additions": {
+        "src/mint/blockquote.ts": "blockquote/blockquote.ts"
+      },
+      "tests": [
+        "src/editor/tests/blockquote.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "01-integration"
+      ]
+    },
+    {
+      "id": "15-block-controls",
+      "reason": "代码语言与 Callout 标题直接编辑、原生类型选单及右侧折叠控件；回车或失焦提交，代码导航遵循头部在正文之前的顺序",
+      "patch": "block-controls/upstream.patch",
+      "additions": {
+        "src/mint/inline-edit.ts": "block-controls/inline-edit.ts"
+      },
+      "tests": [
+        "src/editor/tests/block-controls.test.ts",
+        "src/editor/product/calloutMarker.test.ts",
+        "src/editor/tests/callout-interaction.test.ts",
+        "tests/editor/browser/editor.spec.ts",
+        "tests/editor/browser/design.spec.ts"
+      ],
+      "requires": [
+        "09-callouts",
+        "10-code",
+        "11-mermaid",
+        "12-product-controls"
+      ]
+    },
+    {
+      "id": "16-block-controls-tests",
+      "reason": "代码语言编辑框移到顶部后，调整上下键导航的 specs；保留原有检查点并补齐从上方进入头部的检查",
+      "patch": "block-controls/test-expectations.patch",
+      "additions": {},
+      "tests": [
+        ".generated/typora-web/tests/features/fenced-code.test.ts"
+      ],
+      "requires": [
+        "15-block-controls"
+      ]
+    },
+    {
+      "id": "17-image-presentation",
+      "reason": "图片点击进入上方 Markdown 源码行尾，文本选区保持源码展开与主题色描边；收紧独立图片段落空隙，阅读模式不进入编辑",
+      "patch": "image-presentation/upstream.patch",
+      "additions": {
+        "src/mint/image-widget.ts": "image-presentation/widget.ts",
+        "src/mint/image-behavior.ts": "image-presentation/behavior.ts"
+      },
+      "tests": [
+        "src/editor/tests/images.test.ts",
+        "tests/editor/browser/images.spec.ts"
+      ],
+      "requires": [
+        "03-safe-images",
+        "05-math",
+        "12-product-controls"
+      ]
+    },
+    {
+      "id": "18-block-draft-ime",
+      "reason": "同段落选区不提交标题、分隔线与代码围栏草稿；组合期间推迟结构转换并映射延期位置，结束后安全提交",
+      "patch": "block-draft-ime/upstream.patch",
+      "additions": {},
+      "tests": [
+        "src/editor/tests/block-draft.test.ts",
+        "src/editor/tests/engine.test.ts",
+        ".generated/typora-web/tests/block-draft.test.ts",
+        ".generated/typora-web/tests/features/heading.test.ts",
+        ".generated/typora-web/tests/features/hr.test.ts",
+        ".generated/typora-web/tests/features/fenced-code.test.ts",
+        "tests/editor/browser/editor.spec.ts"
+      ],
+      "requires": [
+        "01-integration"
+      ]
+    }
+  ]
+}

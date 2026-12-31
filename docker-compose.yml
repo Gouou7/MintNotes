@@ -1,0 +1,56 @@
+services:
+  notes:
+    # Pull the published multi-platform image from Docker Hub.
+    image: gouou7/mint-notes:latest
+    # Or build locally from the current source tree instead:
+    # build: .
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Match these numeric IDs to the owner of the host-side data directory.
+    # This keeps the application non-root while permitting SQLite writes on Linux.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      # Listen on every container interface; host exposure is restricted by
+      # the loopback-only port mapping below.
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      # Select json for log collectors. Raise the level to debug temporarily for diagnosis.
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-pretty}
+      # Public registration after the bootstrap administrator is opt-in.
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      # Server attachment limit and per-user encrypted object/chunk quota (MiB).
+      MAX_ATTACHMENT_SIZE_MB: ${MAX_ATTACHMENT_SIZE_MB:-25}
+      USER_STORAGE_QUOTA_MB: ${USER_STORAGE_QUOTA_MB:-2048}
+      # Independent quota for encrypted note history (MiB).
+      USER_HISTORY_QUOTA_MB: ${USER_HISTORY_QUOTA_MB:-256}
+      # Ordinary session lifetime in hours.
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
+      NOTE_BODY_CHUNKING: ${NOTE_BODY_CHUNKING:-true}
+      NOTE_CATALOG_SYNC: ${NOTE_CATALOG_SYNC:-true}
+      # Advanced: the standard HTTPS proxy overwrites forwarded headers;
+      # the loopback-only port below prevents public backend access.
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      # Use a fixed HTTPS origin to enable passkeys. Empty enables automatic same-origin checks.
+      APP_ORIGIN: ${APP_ORIGIN:-}
+    ports:
+      # Bind only to host loopback. Put an HTTPS reverse proxy in front for
+      # access from other devices or a public network.
+      - "127.0.0.1:${HOST_PORT:-8787}:8787"
+    volumes:
+      # The container path is fixed at /data. Change only the host path on the
+      # left when selecting another storage location. Do not commit its data.
+      - ./notes-data:/data
+    healthcheck:
+      # Probe the HTTP server from inside the container without depending on
+      # the host port or an external reverse proxy.
+      test: ["CMD", "node", "server-dist/healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
