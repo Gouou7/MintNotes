@@ -59,6 +59,27 @@ export interface Operation {
   result: MutationResult;
 }
 
+export interface FolderWritePlan {
+  folderId: string;
+  action: "create" | "update" | "trash" | "restore";
+  requestHash: string;
+  epoch: string;
+  scope: Array<[objectId: string, revision: number]>;
+  writes: ObjectWrite[];
+}
+
+export interface FolderWriteProgress {
+  completed: number;
+  inFlight: boolean;
+  status: "pending" | "blocked" | "committed";
+  errorCode?: string;
+}
+
+export interface FolderOperation extends FolderWritePlan {
+  operationId: string;
+  progress: FolderWriteProgress;
+}
+
 interface EpochRecovery {
   recoveryId: string;
   object: EncryptedObject;
@@ -75,7 +96,7 @@ export class ApplicationStore {
     const path = join(directory, `${originHash}-${connectionId}.sqlite`);
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version > 4) { this.db.close(); throw new ApplicationError("CACHE_VERSION_UNSUPPORTED", "Unsupported cache version"); }
+    if (version > 5) { this.db.close(); throw new ApplicationError("CACHE_VERSION_UNSUPPORTED", "Unsupported cache version"); }
     chmodSync(path, 0o600);
     this.db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -86,11 +107,13 @@ export class ApplicationStore {
       CREATE TABLE IF NOT EXISTS reconciliation_objects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
         body TEXT, result TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS folder_operations (id TEXT PRIMARY KEY, plan TEXT NOT NULL,
+        progress TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS body_blocks (note_id TEXT NOT NULL, block_id TEXT NOT NULL,
         data TEXT NOT NULL, uploaded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(note_id, block_id));
       CREATE TABLE IF NOT EXISTS epoch_recoveries (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE,
         data TEXT NOT NULL, attachments TEXT NOT NULL, operation_id TEXT);
-      PRAGMA user_version = 4;`);
+      PRAGMA user_version = 5;`);
   }
 
   transaction<T>(operation: () => T): T {
@@ -234,6 +257,27 @@ export class ApplicationStore {
       this.saveOperation({ ...operation, body: null, result });
     });
   }
+  folderOperation(id: string): FolderOperation | null {
+    const row = this.db.prepare("SELECT plan, progress FROM folder_operations WHERE id = ?").get(id);
+    return row ? { operationId: id, ...JSON.parse(String(row.plan)) as FolderWritePlan,
+      progress: JSON.parse(String(row.progress)) as FolderWriteProgress } : null;
+  }
+  pendingFolderOperations(): FolderOperation[] {
+    return this.db.prepare("SELECT id FROM folder_operations WHERE json_extract(progress, '$.status') != 'committed' ORDER BY created_at, id").all()
+      .map((row) => this.folderOperation(String(row.id))!);
+  }
+  stageFolderOperation(operation: FolderOperation): void {
+    const { operationId, progress, ...plan } = operation;
+    this.db.prepare("INSERT INTO folder_operations VALUES (?, ?, ?, ?)")
+      .run(operationId, JSON.stringify(plan), JSON.stringify(progress), Date.now());
+  }
+  saveFolderProgress(operation: FolderOperation, accepted?: EncryptedObject): void {
+    this.transaction(() => {
+      if (accepted) this.putObject(accepted);
+      this.db.prepare("UPDATE folder_operations SET progress = ? WHERE id = ?")
+        .run(JSON.stringify(operation.progress), operation.operationId);
+    });
+  }
   chunk(id: string, index: number): EncryptedAttachmentChunk | null {
     const row = this.db.prepare("SELECT * FROM chunks WHERE attachment_id = ? AND chunk_index = ?").get(id, index);
     if (!row) return null;
@@ -263,7 +307,9 @@ export class ApplicationStore {
     }
   }
   pruneOperations(now = Date.now()): number {
-    return Number(this.db.prepare("DELETE FROM operations WHERE body IS NULL AND created_at <= ?").run(now - 90 * 86_400_000).changes);
+    const cutoff = now - 90 * 86_400_000;
+    this.db.prepare("DELETE FROM folder_operations WHERE json_extract(progress, '$.status') = 'committed' AND created_at <= ?").run(cutoff);
+    return Number(this.db.prepare("DELETE FROM operations WHERE body IS NULL AND created_at <= ?").run(cutoff).changes);
   }
   close(): void { this.db.close(); }
   bodyBlock(noteId: string, blockId: string): EncryptedNoteBodyBlock | null {

@@ -271,7 +271,7 @@ try {
 
 | 工具名 | 参数与返回说明 |
 | --- | --- |
-| `mint_notes_status` | 无参数；返回连接策略、离线状态、最近同步时间、待提交操作及旧时间线可恢复版本 |
+| `mint_notes_status` | 无参数；返回连接策略、最近同步时间、待提交操作、未完成的 `folderOperations` 及旧时间线可恢复版本 |
 | `mint_notes_list` | 可选 `parentId`（`null` 表示根目录）、`tag`、`favorite`、`offset`、`limit`（1–100）；返回笔记／文件夹元数据（不含正文） |
 | `mint_notes_search` | 必填 `query`，其余过滤同 `list`；检索标题、标签与正文，返回最长 240 字符摘要片段 |
 | `mint_notes_get` | `noteId` 或 `recoveryId`；返回完整 Markdown、修订号、`canRead`、`canWrite` 与 `pending` 标记 |
@@ -281,10 +281,21 @@ try {
 | `mint_notes_trash` | 必填 `noteId, expectedRevision`，可选 `operationId`；仅软删除移入回收站 |
 | `mint_notes_recover` | `operationId` 或 `recoveryId`；在用户明确要求后，将保留提案或旧时间线版本恢复为新 UUID 的独立笔记 |
 | `mint_notes_read_attachment` | `noteId, attachmentId`；原生客户端返回经校验的 `ArrayBuffer`，OpenClaw 转换为图像工具内容 |
+| `mint_notes_list_folders` | 可选 `state`（`active` 默认或 `trashed`）、`parentId`、分页参数；返回文件夹 ID、父级 ID 和修订号 |
+| `mint_notes_create_folder` | `title`，可选 `parentId`、`operationId`；新建遇同级重名自动编号 |
+| `mint_notes_update_folder` | `folderId, expectedRevision`，以及 `title`、`parentId` 至少一项，可选 `operationId`；`parentId: null` 表示移到根目录 |
+| `mint_notes_preview_folder_trash` | `folderId, action`（`trash` 或 `restore`）；在线预检子树，返回待改变状态的条目和 `previewToken` |
+| `mint_notes_trash_folder` / `mint_notes_restore_folder` | `folderId, previewToken, operationId`；用户确认后执行整棵子树的回收操作 |
+
+### 文件夹回收站
+
+- 恢复包括当前子树内所有已删除的项目和所属附件，也包括早先单独进入回收站的子项。目录恢复到原位置。遇到不可用父级、同级重名或活跃保护笔记阻止入站时，预检返回错误。
+- 确认后的写入按对象提交，其他设备可能在操作期间看到部分结果。结果包含 `completed`、`total`、`remaining` 和状态 `pending`、`blocked` 或 `committed`。出现 `uncertainObjectId` 时，最近一次上传的结果尚未确认。
+- 网络中断后，使用同一连接、状态目录、工具和参数继续。客户端先同步确认已有结果，再重试原密文及幂等键。范围变化、修订冲突或同步世代变化时暂停并保留进度。先查看实际目录，再为仍需处理的内容重新预览并请求用户确认。文件夹工具使用现有应用连接 API。
 
 ### 写入状态、幂等与恢复规则
 
-普通读取返回均附带 `offline` 与 `lastSyncedAt`。写入操作返回 `{ operationId, objectId, status, revision?, conflictNoteId?, errorCode? }`：
+普通读取返回均附带 `offline` 与 `lastSyncedAt`。笔记写入操作返回 `{ operationId, objectId, status, revision?, conflictNoteId?, errorCode? }`：
 
 - `committed`：服务器已确认，回执与新对象已原子落库。
 - `pending`：请求已加密持久化但尚未获服务器确认；此时不能告知用户已同步成功，后续在线调用将串行重试（可通过 `mint_notes_status` 查看）。

@@ -15,10 +15,11 @@ import { AttachmentCloneService } from "../attachmentClone.js";
 import { ATTACHMENT_URL_PATTERN } from "../attachmentFormat.js";
 import { detectImageMime } from "../attachmentFormat.js";
 import { makeDocument } from "../documentFactory.js";
-import { nameKey, uniqueSiblingTitle } from "../siblingNames.js";
+import { nameKey, nextManualOrder, uniqueSiblingTitle } from "../siblingNames.js";
 import type { EncryptedAttachmentChunk, EncryptedObject, OpenAttachment, OpenDocument, SyncChange, VaultAttachment, VaultDocument, NoteHistoryPayload } from "../types.js";
-import { ApplicationStore, type ConflictDraft, type HistoryWrite, type MutationResult, type ObjectWrite, type Operation, type PendingWrite } from "./store.js";
+import { ApplicationStore, type ConflictDraft, type FolderOperation, type FolderWritePlan, type HistoryWrite, type MutationResult, type ObjectWrite, type Operation, type PendingWrite } from "./store.js";
 import { ApplicationTransport, normalizeApplicationUrl } from "./transport.js";
+import { assertFolderNames, folderAncestors, folderById, folderTree, type FolderTreeAction } from "./folders.js";
 
 export interface ApplicationClientOptions {
   baseUrl: string;
@@ -28,6 +29,10 @@ export interface ApplicationClientOptions {
 }
 type Arguments = Record<string, unknown>;
 type ReadState = { offline: boolean; lastSyncedAt: string | null };
+const folderWrites = new Map<string, FolderWritePlan["action"]>([
+  ["mint_notes_create_folder", "create"], ["mint_notes_update_folder", "update"],
+  ["mint_notes_trash_folder", "trash"], ["mint_notes_restore_folder", "restore"]
+]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function argumentId(value: unknown): string {
@@ -43,6 +48,23 @@ function text(value: unknown, field: string, max = 1_000_000): string {
   return value;
 }
 function operationCode(error: unknown): string { return error instanceof ApplicationError ? error.code : "CLIENT_FAILED"; }
+function assertFields(args: Arguments, allowed: readonly string[]): void {
+  if (Object.keys(args).some((key) => !allowed.includes(key))) {
+    throw new ApplicationError("INVALID_ARGUMENT", "Unsupported folder argument");
+  }
+}
+function folderSnapshot(documents: readonly (OpenDocument | OpenAttachment)[]): FolderWritePlan["scope"] {
+  return documents.map((entry): [string, number] => [entry.objectId, entry.serverRevision]).sort(([left], [right]) => left.localeCompare(right));
+}
+function folderReceipt(operation: FolderOperation) {
+  const { operationId, folderId, action, progress, writes } = operation;
+  return { operationId, folderId, action, status: progress.status, completed: progress.completed,
+    total: writes.length, remaining: writes.length - progress.completed,
+    ...(progress.completed < writes.length ? { nextObjectId: writes[progress.completed]!.objectId } : {}),
+    ...(progress.inFlight ? { uncertainObjectId: writes[progress.completed]!.objectId } : {}),
+    ...(progress.status === "committed" ? { revision: writes.find((entry) => entry.objectId === folderId)?.revision } : {}),
+    ...(progress.errorCode ? { errorCode: progress.errorCode } : {}) };
+}
 
 /** All plaintext and keys live in the caller's worker, never in SQLite. */
 export class ApplicationClient {
@@ -122,7 +144,7 @@ export class ApplicationClient {
     this.serverVerified = true;
   }
 
-  private async prepare(synchronize = true, allowOffline = true): Promise<ReadState> {
+  private async prepare(synchronize = true, allowOffline = true, flushNotes = true): Promise<ReadState> {
     this.serverVerified = false;
     const rejected = this.store.get<string>("rejected");
     if (rejected) throw new ApplicationError(rejected, "Application connection requires new credentials", 401);
@@ -131,9 +153,8 @@ export class ApplicationClient {
       if (synchronize) {
         await this.reconcile();
         this.store.pruneOperations();
-        for (const operation of this.store.pending()) {
-          if (this.bootstrap!.connection.access !== "read-write") break;
-          await this.flush(operation);
+        if (flushNotes && this.bootstrap!.connection.access === "read-write") {
+          for (const operation of this.store.pending()) await this.flush(operation);
         }
         await this.pull();
         await this.refreshBootstrap();
@@ -284,8 +305,14 @@ export class ApplicationClient {
   private async dispatch(tool: string, args: Arguments): Promise<unknown> {
     if (tool === "mint_notes_status") {
       const state = await this.prepare(false);
-      return { ...state, connection: this.bootstrap!.connection, historyPaused: this.store.get<boolean>("historyPaused") ?? false, pendingOperations: this.store.pending().map((operation) => operation.result), recoverableVersions: this.store.recoveries() };
+      return { ...state, connection: this.bootstrap!.connection, historyPaused: this.store.get<boolean>("historyPaused") ?? false,
+        pendingOperations: this.store.pending().map((operation) => operation.result),
+        folderOperations: this.store.pendingFolderOperations().map(folderReceipt), recoverableVersions: this.store.recoveries() };
     }
+    if (tool === "mint_notes_list_folders") return this.listFolders(args);
+    if (tool === "mint_notes_preview_folder_trash") return this.previewFolderTrash(args);
+    const folderAction = folderWrites.get(tool);
+    if (folderAction) return this.mutateFolder(folderAction, args);
     if (tool === "mint_notes_recover") {
       await this.prepare(true, false);
       if (this.bootstrap!.connection.access !== "read-write") throw new ApplicationError("APPLICATION_READ_ONLY", "Application is read-only", 403);
@@ -368,6 +395,7 @@ export class ApplicationClient {
     if (operationExpired(operationId)) throw new ApplicationError("OPERATION_EXPIRED", "Operation expired; inspect the retained local proposal before creating a recovery copy", 409);
     const { operationId: _ignored, ...authored } = args;
     const requestHash = await this.cipher!.fingerprint({ tool, args: authored });
+    if (this.store.folderOperation(operationId)) throw new ApplicationError("IDEMPOTENCY_CONFLICT", "Operation ID was used by a folder operation", 409);
     const prior = this.store.operation(operationId);
     if (prior) {
       if (prior.requestHash !== requestHash) throw new ApplicationError("IDEMPOTENCY_CONFLICT", "Operation ID was used with a different request", 409);
@@ -406,6 +434,7 @@ export class ApplicationClient {
     if (document.parentId && !documents.some((entry) => entry.objectId === document.parentId && entry.kind === "folder" && !entry.deleted)) {
       throw new ApplicationError("FOLDER_NOT_FOUND", "Destination folder is unavailable", 404);
     }
+    this.assertNoFolderOverlap([document.objectId, ...(document.parentId ? [document.parentId] : [])], [document.objectId]);
     document.title = uniqueSiblingTitle(documents.filter((entry) => entry.objectId !== document.objectId), document.title, document.parentId);
     if (original && (document.title !== original.title || document.markdown !== original.markdown)) {
       document.updatedAt = new Date().toISOString();
@@ -442,6 +471,210 @@ export class ApplicationClient {
     const result = await this.flush(operation);
     this.store.evictAttachments();
     return result;
+  }
+
+  private async listFolders(args: Arguments) {
+    assertFields(args, ["parentId", "state", "offset", "limit"]);
+    const parentId = args.parentId === undefined || args.parentId === null ? args.parentId : argumentId(args.parentId);
+    const requestedState = args.state ?? "active";
+    const offset = args.offset ?? 0, limit = args.limit ?? 50;
+    if (!["active", "trashed"].includes(String(requestedState)) || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0
+      || typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new ApplicationError("INVALID_ARGUMENT", "Invalid folder state or pagination");
+    }
+    const state = await this.prepare(true, true, false);
+    const pendingFolders = new Set(this.store.pendingFolderOperations().filter((entry) => entry.progress.status === "pending").map((entry) => entry.folderId));
+    const folders = [];
+    for (const object of this.store.visibleObjects()) {
+      if (object.objectType !== "folder" || object.deleted !== (requestedState === "trashed")) continue;
+      const folder = await this.decryptObject(object) as VaultDocument;
+      if (parentId !== undefined && folder.parentId !== parentId) continue;
+      folders.push({ folderId: object.objectId, title: folder.title, parentId: folder.parentId,
+        revision: object.revision, pending: pendingFolders.has(object.objectId) });
+    }
+    folders.sort((a, b) => nameKey(a.title).localeCompare(nameKey(b.title)) || a.folderId.localeCompare(b.folderId));
+    return { ...state, items: folders.slice(offset, offset + limit), total: folders.length,
+      nextOffset: offset + limit < folders.length ? offset + limit : null };
+  }
+
+  private async planFolderTrash(folderId: string, action: FolderTreeAction) {
+    return folderTree(await this.documents(), [...this.store.objects()], folderId, action, (object) => this.decryptObject(object));
+  }
+
+  private async folderPreviewToken(folderId: string, action: FolderTreeAction, scope: FolderWritePlan["scope"]) {
+    return this.cipher!.fingerprint({ tool: "folder-trash-preview", folderId, action, epoch: this.store.get("epoch"), scope });
+  }
+
+  private assertFolderTrashState(folder: OpenDocument, action: FolderTreeAction): void {
+    if (folder.deleted !== (action === "restore")) {
+      throw new ApplicationError("FOLDER_STATE_CHANGED", "The folder is no longer in the expected trash state", 409);
+    }
+  }
+
+  private async previewFolderTrash(args: Arguments) {
+    assertFields(args, ["folderId", "action"]);
+    const folderId = argumentId(args.folderId), action = args.action;
+    if (action !== "trash" && action !== "restore") throw new ApplicationError("INVALID_ARGUMENT", "Invalid folder trash action");
+    await this.prepare(true, false, false);
+    const tree = await this.planFolderTrash(folderId, action);
+    this.assertFolderTrashState(tree.root, action);
+    return { folderId, action, revision: tree.root.serverRevision,
+      previewToken: await this.folderPreviewToken(folderId, action, folderSnapshot(tree.scope)),
+      items: tree.changes.map((entry) => ({ objectId: entry.objectId, kind: entry.kind,
+        title: entry.kind === "attachment" ? entry.originalName : entry.title, revision: entry.serverRevision })) };
+  }
+
+  private async mutateFolder(action: FolderWritePlan["action"], args: Arguments) {
+    const treeAction = action === "trash" || action === "restore" ? action : undefined;
+    const allowed = treeAction ? ["folderId", "previewToken", "operationId"]
+      : action === "create" ? ["title", "parentId", "operationId"] : ["folderId", "expectedRevision", "title", "parentId", "operationId"];
+    assertFields(args, allowed);
+    const operationId = args.operationId === undefined && !treeAction ? newOperationId() : text(args.operationId, "operationId", 80);
+    if (operationTime(operationId) === null) throw new ApplicationError("INVALID_ARGUMENT", "Use v2.<created_ms>.<UUID> as operationId");
+    await this.prepare(true, false, false);
+    if (this.bootstrap!.connection.access !== "read-write") throw new ApplicationError("APPLICATION_READ_ONLY", "Application is read-only", 403);
+    const { operationId: _ignored, ...authored } = args;
+    const requestHash = await this.cipher!.fingerprint({ tool: "folder", action, args: authored });
+    const prior = this.store.folderOperation(operationId);
+    if (prior) {
+      if (prior.requestHash !== requestHash) throw new ApplicationError("IDEMPOTENCY_CONFLICT", "Operation ID was used with a different request", 409);
+      return this.continueFolderOperation(prior);
+    }
+    if (operationExpired(operationId)) throw new ApplicationError("OPERATION_EXPIRED", "Folder operation expired", 409);
+    if (this.store.operation(operationId)) throw new ApplicationError("IDEMPOTENCY_CONFLICT", "Operation ID was used by a note operation", 409);
+
+    const plan = treeAction ? await this.newFolderTreePlan(treeAction, args) : await this.newFolderEditPlan(action === "create", args);
+    this.assertNoFolderOverlap(plan.scope.map(([id]) => id), plan.writes.map((write) => write.objectId));
+    const operation: FolderOperation = { ...plan, operationId, requestHash, action, epoch: this.store.get<string>("epoch")!,
+      progress: { completed: 0, inFlight: false, status: "pending" } };
+    if (this.activeSignal?.aborted || this.lifetime.signal.aborted) throw new ApplicationError("CANCELLED", "Request cancelled");
+    this.store.stageFolderOperation(operation);
+    return this.continueFolderOperation(operation);
+  }
+
+  private assertNoFolderOverlap(scope: string[], writes: string[]): void {
+    const scopedIds = new Set(scope), writtenIds = new Set(writes);
+    if (this.store.pendingFolderOperations().some((entry) => entry.progress.status === "pending"
+      && (entry.scope.some(([id]) => writtenIds.has(id)) || entry.writes.some((write) => scopedIds.has(write.objectId))))) {
+      throw new ApplicationError("FOLDER_PENDING", "An overlapping folder operation is pending", 409);
+    }
+  }
+
+  private async newFolderTreePlan(action: FolderTreeAction, args: Arguments) {
+    const folderId = argumentId(args.folderId);
+    const token = text(args.previewToken, "previewToken", 128);
+    const tree = await this.planFolderTrash(folderId, action);
+    this.assertFolderTrashState(tree.root, action);
+    const scope = folderSnapshot(tree.scope);
+    if (token !== await this.folderPreviewToken(folderId, action, scope)) {
+      throw new ApplicationError("FOLDER_PREVIEW_CHANGED", "Preview the current subtree before proceeding", 409);
+    }
+    const writes: ObjectWrite[] = [];
+    for (const entry of tree.changes) writes.push(await this.objectWrite(entry, entry.serverRevision));
+    return { folderId, scope, writes };
+  }
+
+  private async newFolderEditPlan(create: boolean, args: Arguments) {
+    const documents = await this.documents();
+    const original = create ? null : folderById(documents, argumentId(args.folderId));
+    if (original?.deleted) throw new ApplicationError("FOLDER_NOT_FOUND", "Folder is unavailable", 404);
+    if (original && original.serverRevision !== revision(args.expectedRevision)) {
+      throw new ApplicationError("REVISION_CONFLICT", "Read the current folder before editing", 409);
+    }
+    if (!create && args.title === undefined && args.parentId === undefined) {
+      throw new ApplicationError("INVALID_ARGUMENT", "Supply a new title or parent");
+    }
+    const parentId = args.parentId === undefined ? original?.parentId ?? null : args.parentId === null ? null : argumentId(args.parentId);
+    const title = args.title === undefined && original ? original.title : text(args.title, "title", 2048).trim();
+    if (!title) throw new ApplicationError("INVALID_ARGUMENT", "Folder title is required");
+    const folder = original ? { ...original, title, parentId,
+      manualOrder: original.parentId === parentId ? original.manualOrder : nextManualOrder(documents, parentId),
+      updatedAt: original.title === title ? original.updatedAt : new Date().toISOString() }
+      : makeDocument(documents, "folder", uniqueSiblingTitle(documents, title, parentId), parentId);
+    const scope = this.folderEditScope(documents, folder, original);
+    return { folderId: folder.objectId, scope: folderSnapshot(scope), writes: [await this.objectWrite(folder, folder.serverRevision)] };
+  }
+
+  private folderEditScope(documents: OpenDocument[], folder: OpenDocument, original: OpenDocument | null) {
+    const ancestors = folderAncestors(new Map(documents.map((entry) => [entry.objectId, entry])), folder.parentId, folder.objectId);
+    const scope = original ? [...ancestors, original] : ancestors;
+    if (scope.some((entry) => entry.dirty)) throw new ApplicationError("FOLDER_PENDING", "An affected document has a pending write", 409);
+    assertFolderNames(documents, [folder]);
+    return scope;
+  }
+
+  private async validateFolderScope(operation: FolderOperation): Promise<void> {
+    const expected = new Map(operation.scope);
+    for (const object of operation.writes.slice(0, operation.progress.completed)) expected.set(object.objectId, object.revision);
+    let scope: Array<OpenDocument | OpenAttachment>;
+    if (operation.action === "trash" || operation.action === "restore") {
+      scope = (await this.planFolderTrash(operation.folderId, operation.action)).scope;
+    } else {
+      const documents = await this.documents();
+      const written = operation.writes[0]!;
+      const proposed = await this.decryptObject(written) as VaultDocument;
+      const original = documents.find((entry) => entry.objectId === written.objectId) ?? null;
+      const folder: OpenDocument = { ...proposed, objectId: written.objectId, serverRevision: written.revision, dirty: false };
+      scope = this.folderEditScope(documents, folder, original);
+    }
+    if (expected.size !== scope.length || scope.some((entry) => expected.get(entry.objectId) !== entry.serverRevision)) {
+      throw new ApplicationError("FOLDER_PREVIEW_CHANGED", "The confirmed folder scope has changed", 409);
+    }
+  }
+
+  private async continueFolderOperation(operation: FolderOperation) {
+    if (operation.progress.status !== "pending") return folderReceipt(operation);
+    try {
+      if (operation.epoch !== this.store.get("epoch")) throw new ApplicationError("SYNC_EPOCH_CHANGED", "The server epoch changed", 409);
+      if (operation.progress.inFlight) {
+        const write = operation.writes[operation.progress.completed]!;
+        const actual = this.store.object(write.objectId);
+        // A lost response can leave the exact committed ciphertext in the newly pulled mirror.
+        if (actual?.revision === write.revision && actual.ciphertext === write.ciphertext && actual.nonce === write.nonce) {
+          operation.progress = { completed: operation.progress.completed + 1, inFlight: false, status: "pending" };
+          this.store.saveFolderProgress(operation);
+        }
+      }
+      const remaining = operation.writes.slice(operation.progress.completed);
+      if (remaining.length && (operationExpired(operation.operationId) || remaining.some((write) => operationExpired(write.idempotencyKey)))) {
+        throw new ApplicationError("OPERATION_EXPIRED", "The confirmed folder operation expired", 409);
+      }
+      await this.validateFolderScope(operation);
+      for (const write of remaining) {
+        if (this.lifetime.signal.aborted || this.activeSignal?.aborted) throw new ApplicationError("CANCELLED", "Request cancelled");
+        operation.progress = { ...operation.progress, inFlight: true };
+        this.store.saveFolderProgress(operation);
+        try { await this.sendObject(write); }
+        catch (error) {
+          if (error instanceof ApplicationError && error.status && error.status >= 400 && error.status < 500) {
+            operation.progress.inFlight = false;
+            this.store.saveFolderProgress(operation);
+          }
+          throw error;
+        }
+        operation.progress = { completed: operation.progress.completed + 1, inFlight: false, status: "pending" };
+        this.store.saveFolderProgress(operation, write);
+      }
+      await this.pull();
+      await this.validateFolderScope(operation);
+      operation.progress.status = "committed";
+    } catch (error) {
+      const code = operationCode(error);
+      if (error instanceof ApplicationError && error.status === 401) {
+        this.store.set("rejected", error.code);
+        this.cipher?.dispose(); this.cipher = null;
+        throw error;
+      }
+      if (isVersionMismatchError(error)) {
+        this.cipher?.dispose(); this.cipher = null;
+        throw error;
+      }
+      const retryable = ["NETWORK_UNAVAILABLE", "CANCELLED", "SYNC_RECONCILE_REQUIRED", "INVALID_RESPONSE"].includes(code);
+      operation.progress = { ...operation.progress, status: retryable ? "pending" : "blocked",
+        errorCode: code === "HTTP_409" ? "REVISION_CONFLICT" : code };
+    }
+    this.store.saveFolderProgress(operation);
+    return folderReceipt(operation);
   }
 
   private async objectWrite(document: OpenDocument | OpenAttachment, baseRevision: number): Promise<ObjectWrite> {

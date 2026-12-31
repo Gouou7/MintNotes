@@ -79,12 +79,41 @@ afterEach(async () => {
   await client?.close(); cipher?.dispose(); await app?.close(); db?.close();
   vi.unstubAllGlobals(); rmSync(directory, { recursive: true, force: true });
 });
-async function putNote(title: string, markdown = "body", locked = false) {
-  const note = makeDocument([], "note", title, null, markdown); note.locked = locked;
+async function putNote(title: string, markdown = "body", locked = false, parentId: string | null = null, deleted = false) {
+  const note = makeDocument([], "note", title, parentId, markdown); note.locked = locked; note.deleted = deleted;
+  await putDocument(note);
+  return note;
+}
+
+async function putDocument(note: ReturnType<typeof makeDocument>) {
   const sealed = await cipher.encryptObject(note.objectId, "note", 1, note);
   const result = await appInject({ method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer },
-    payload: { ...sealed, objectType: "note", baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } });
-  expect(result.statusCode).toBe(200); return note;
+    payload: { ...sealed, objectType: "note", baseRevision: 0, deleted: note.deleted, idempotencyKey: newOperationId() } });
+  expect(result.statusCode).toBe(200);
+}
+
+async function putImage(noteId: string, attachmentId: string, image: ArrayBuffer) {
+  const attachment = await encryptAttachmentBytes({ userId, attachmentId, ownerNoteId: noteId,
+    originalName: "secret.png", mime: "image/png", data: image, chunkSize: 1024 * 1024 });
+  for (const chunk of attachment.chunks) {
+    expect((await appInject({ method: "PUT", url: `/api/apps/v3/attachments/${attachmentId}/chunks/${chunk.chunkIndex}`,
+      headers: { authorization: bearer, "content-type": "application/octet-stream", "x-webmd-nonce": chunk.nonce,
+        "x-webmd-total-chunks": String(chunk.totalChunks), "x-webmd-owner-note": noteId, "x-webmd-encryption-version": "1", "x-webmd-idempotency-key": newOperationId() },
+      payload: Buffer.from(chunk.ciphertext) })).statusCode).toBe(200);
+  }
+  const sealed = await cipher.encryptObject(attachmentId, "attachment", 1, attachment.metadata);
+  expect((await appInject({ method: "PUT", url: `/api/apps/v3/objects/${attachmentId}`, headers: { authorization: bearer },
+    payload: { ...sealed, objectType: "attachment", ownerNoteId: noteId, baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } })).statusCode).toBe(200);
+}
+
+async function createFolder(title: string, parentId: string | null = null) {
+  return await client.execute("mint_notes_create_folder", { title, parentId }) as { folderId: string; status: string; revision: number };
+}
+
+async function previewFolder(folderId: string, action: "trash" | "restore") {
+  return await client.execute("mint_notes_preview_folder_trash", { folderId, action }) as {
+    previewToken: string; items: Array<{ objectId: string; kind: string }>;
+  };
 }
 
 describe("application grants and encrypted adapters", () => {
@@ -217,6 +246,142 @@ describe("application grants and encrypted adapters", () => {
     await expect(client.execute("mint_notes_update", { noteId: unlocked.objectId, expectedRevision: 1, markdown: `![x](webmd-attachment:${crypto.randomUUID()})` })).rejects.toMatchObject({ code: "ATTACHMENT_REFERENCE_CHANGE" });
   });
 
+  it("creates, lists and moves folders with the shared sibling and revision rules", async () => {
+    const parent = await createFolder("Project");
+    const child = await createFolder("Child", parent.folderId);
+    await putNote("É", "body", false, parent.folderId);
+    const numbered = await createFolder("e\u0301", parent.folderId);
+    expect(parent).toMatchObject({ status: "committed", revision: 1 });
+    expect(await client.execute("mint_notes_list_folders", { parentId: parent.folderId })).toMatchObject({
+      items: [{ folderId: child.folderId, revision: 1 }, { folderId: numbered.folderId, title: "e\u0301 2" }]
+    });
+    await expect(client.execute("mint_notes_update_folder", { folderId: child.folderId, expectedRevision: 1, title: " É " }))
+      .rejects.toMatchObject({ code: "NAME_CONFLICT" });
+    await expect(client.execute("mint_notes_update_folder", { folderId: parent.folderId, expectedRevision: 1, parentId: child.folderId }))
+      .rejects.toMatchObject({ code: "FOLDER_CYCLE" });
+    expect(await client.execute("mint_notes_update_folder", { folderId: child.folderId, expectedRevision: 1, parentId: null, title: "Renamed" }))
+      .toMatchObject({ status: "committed", revision: 2 });
+    await expect(client.execute("mint_notes_update_folder", { folderId: child.folderId, expectedRevision: 1, parentId: parent.folderId }))
+      .rejects.toMatchObject({ code: "REVISION_CONFLICT" });
+    expect(await client.execute("mint_notes_list_folders", { parentId: null })).toMatchObject({
+      items: [{ folderId: parent.folderId }, { folderId: child.folderId, title: "Renamed", parentId: null }]
+    });
+  });
+
+  it("checks a recursive trash preview and blocks changed or protected subtrees before writing", async () => {
+    const { folderId } = await createFolder("Project");
+    const preview = await previewFolder(folderId, "trash");
+    const note = await putNote("New child", "body", false, folderId);
+    const args = { folderId, previewToken: preview.previewToken, operationId: newOperationId() };
+    await expect(client.execute("mint_notes_trash_folder", args)).rejects.toMatchObject({ code: "FOLDER_PREVIEW_CHANGED" });
+    const fresh = await previewFolder(folderId, "trash");
+    await putNote("Protected child", "body", true, folderId);
+    await expect(client.execute("mint_notes_trash_folder", { ...args, previewToken: fresh.previewToken })).rejects.toMatchObject({ code: "NOTE_LOCKED" });
+    expect(db.prepare("SELECT deleted FROM objects WHERE object_id = ?").get(note.objectId)).toEqual({ deleted: 0 });
+    offline = true;
+    await expect(client.execute("mint_notes_trash_folder", args)).rejects.toMatchObject({ code: "OFFLINE_WRITE_DISABLED" });
+    offline = false;
+    db.prepare("UPDATE application_connections SET access = 'read' WHERE connection_id = ?").run(credential.connectionId);
+    await expect(client.execute("mint_notes_create_folder", { title: "Denied" })).rejects.toMatchObject({ code: "APPLICATION_READ_ONLY" });
+  });
+
+  it("resumes recursive trash after a committed response is lost and restores all deleted descendants", async () => {
+    const { folderId } = await createFolder("CONFIDENTIAL_FOLDER_3842");
+    const child = await createFolder("Child", folderId);
+    const markdown = "CONFIDENTIAL_LONG_BODY_7269\r\n".repeat(4_000);
+    const long = await client.execute("mint_notes_create", { title: "Long", markdown, parentId: child.folderId }) as { objectId: string };
+    const older = await putNote("Earlier trash", "body", false, child.folderId, true);
+    const originalBlocks = db.prepare("SELECT body_block_ids FROM objects WHERE object_id = ?").get(long.objectId);
+    expect(originalBlocks?.body_block_ids).toBeTruthy();
+    const preview = await previewFolder(folderId, "trash");
+    expect(preview.items.map((entry) => entry.objectId)).toEqual([long.objectId, child.folderId, folderId]);
+
+    const args = { folderId, previewToken: preview.previewToken, operationId: newOperationId() };
+    let writes = 0;
+    const objectPath = `/api/apps/v3/objects/${child.folderId}`;
+    beforeFetch = async (path, init) => {
+      if (init.method !== "PUT" || !path.includes("/objects/")) return;
+      if (++writes !== 2) return;
+      expect(path).toBe(objectPath);
+      const accepted = await appInject({ method: "PUT", url: path, headers: init.headers as Record<string, string>, payload: init.body as string });
+      expect(accepted.statusCode).toBe(200);
+      throw new TypeError("response lost after commit");
+    };
+    expect(await client.execute("mint_notes_trash_folder", args)).toMatchObject({
+      status: "pending", completed: 1, remaining: 2, uncertainObjectId: child.folderId
+    });
+    await client.close();
+    client = await ApplicationClient.open({ baseUrl: origin, applicationKey: credential.applicationKey, stateDir: directory });
+    const savedFiles = (await import("node:fs")).readdirSync(join(directory, "mint-notes"));
+    for (const file of savedFiles) {
+      const bytes = readFileSync(join(directory, "mint-notes", file));
+      expect(bytes.includes(Buffer.from("CONFIDENTIAL_FOLDER_3842"))).toBe(false);
+      expect(bytes.includes(Buffer.from("CONFIDENTIAL_LONG_BODY_7269"))).toBe(false);
+    }
+    expect(await client.execute("mint_notes_status")).toMatchObject({ folderOperations: [{ operationId: args.operationId, completed: 1 }] });
+    expect(await client.execute("mint_notes_trash_folder", args)).toMatchObject({ status: "committed", completed: 3, remaining: 0 });
+    expect(writes).toBe(3);
+    await expect(client.execute("mint_notes_trash_folder", { ...args, previewToken: "different" })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(await client.execute("mint_notes_trash_folder", args)).toMatchObject({ status: "committed", completed: 3 });
+    expect(writes).toBe(3);
+    beforeFetch = null;
+    expect(await client.execute("mint_notes_list_folders", { state: "trashed", parentId: null })).toMatchObject({ items: [{ folderId, revision: 2 }] });
+    const restore = await previewFolder(folderId, "restore");
+    expect(restore.items.map((entry) => entry.objectId)).toContain(older.objectId);
+    expect(await client.execute("mint_notes_restore_folder", { folderId, previewToken: restore.previewToken, operationId: newOperationId() }))
+      .toMatchObject({ status: "committed", completed: 4 });
+    expect(await client.execute("mint_notes_get", { noteId: long.objectId })).toMatchObject({ markdown, revision: 3 });
+    expect(await client.execute("mint_notes_get", { noteId: older.objectId })).toMatchObject({ revision: 2 });
+    expect(db.prepare("SELECT body_block_ids FROM objects WHERE object_id = ?").get(long.objectId)).toEqual(originalBlocks);
+  });
+
+  it("does not expand a pending subtree operation after a different client adds a descendant", async () => {
+    const { folderId } = await createFolder("Project");
+    const existing = await putNote("Existing", "body", false, folderId);
+    const { previewToken } = await previewFolder(folderId, "trash");
+    const args = { folderId, previewToken, operationId: newOperationId() };
+    beforeFetch = async (path, init) => {
+      if (init.method === "PUT" && path.endsWith(existing.objectId)) throw new TypeError("disconnected before commit");
+    };
+    expect(await client.execute("mint_notes_trash_folder", args)).toMatchObject({ status: "pending", completed: 0 });
+    beforeFetch = null;
+    const added = await putNote("New", "body", false, folderId);
+    expect(await client.execute("mint_notes_trash_folder", args)).toMatchObject({
+      status: "blocked", completed: 0, errorCode: "FOLDER_PREVIEW_CHANGED"
+    });
+    for (const id of [folderId, existing.objectId, added.objectId]) {
+      expect(db.prepare("SELECT deleted FROM objects WHERE object_id = ?").get(id)).toEqual({ deleted: 0 });
+    }
+  });
+
+  it("restores existing attachments before their notes and refuses a restore with an unavailable parent or name", async () => {
+    const parent = await createFolder("Parent");
+    const root = await createFolder("Project", parent.folderId);
+    const attachmentId = crypto.randomUUID();
+    const image = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]).buffer;
+    const note = makeDocument([], "note", "With image", root.folderId, `![image](webmd-attachment:${attachmentId})`);
+    note.attachmentIds = [attachmentId];
+    await putImage(note.objectId, attachmentId, image);
+    await putDocument(note);
+    const trash = await previewFolder(parent.folderId, "trash");
+    expect(trash.items.map((entry) => entry.objectId)).toEqual([note.objectId, attachmentId, root.folderId, parent.folderId]);
+    expect(await client.execute("mint_notes_trash_folder", { folderId: parent.folderId, previewToken: trash.previewToken, operationId: newOperationId() }))
+      .toMatchObject({ status: "committed", completed: 4 });
+    expect(db.prepare("SELECT deleted FROM objects WHERE object_id = ?").get(attachmentId)).toEqual({ deleted: 1 });
+    await expect(previewFolder(root.folderId, "restore")).rejects.toMatchObject({ code: "FOLDER_NOT_FOUND" });
+    const collision = await createFolder("Parent");
+    await expect(previewFolder(parent.folderId, "restore")).rejects.toMatchObject({ code: "NAME_CONFLICT" });
+    await client.execute("mint_notes_update_folder", { folderId: collision.folderId, expectedRevision: 1, title: "Other parent" });
+    const restore = await previewFolder(parent.folderId, "restore");
+    expect(restore.items.map((entry) => entry.objectId)).toEqual([parent.folderId, root.folderId, attachmentId, note.objectId]);
+    expect(await client.execute("mint_notes_restore_folder", { folderId: parent.folderId, previewToken: restore.previewToken, operationId: newOperationId() }))
+      .toMatchObject({ status: "committed", completed: 4 });
+    const restored = await client.execute("mint_notes_read_attachment", { noteId: note.objectId, attachmentId }) as { data: ArrayBuffer };
+    expect(new Uint8Array(restored.data)).toEqual(new Uint8Array(image));
+    expect(db.prepare("SELECT owner_note_id, deleted FROM objects WHERE object_id = ?").get(attachmentId))
+      .toEqual({ owner_note_id: note.objectId, deleted: 0 });
+  });
+
   it("preserves the modification time for metadata updates and advances it for a body edit", async () => {
     const note = await putNote("note", "original");
     const noteId = note.objectId;
@@ -314,18 +479,9 @@ describe("application grants and encrypted adapters", () => {
     const note = makeDocument([], "note", "with image", null, "");
     const attachmentId = crypto.randomUUID();
     const image = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]).buffer;
-    const attachment = await encryptAttachmentBytes({ userId, attachmentId, ownerNoteId: note.objectId, originalName: "secret.png", mime: "image/png", data: image, chunkSize: 1024 * 1024 });
-    for (const chunk of attachment.chunks) {
-      expect((await appInject({ method: "PUT", url: `/api/apps/v3/attachments/${attachmentId}/chunks/${chunk.chunkIndex}`,
-        headers: { authorization: bearer, "content-type": "application/octet-stream", "x-webmd-nonce": chunk.nonce,
-          "x-webmd-total-chunks": String(chunk.totalChunks), "x-webmd-owner-note": note.objectId, "x-webmd-encryption-version": "1", "x-webmd-idempotency-key": newOperationId() },
-        payload: Buffer.from(chunk.ciphertext) })).statusCode).toBe(200);
-    }
-    const sealedAttachment = await cipher.encryptObject(attachmentId, "attachment", 1, attachment.metadata);
-    expect((await appInject({ method: "PUT", url: `/api/apps/v3/objects/${attachmentId}`, headers: { authorization: bearer }, payload: { ...sealedAttachment, objectType: "attachment", ownerNoteId: note.objectId, baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } })).statusCode).toBe(200);
+    await putImage(note.objectId, attachmentId, image);
     note.markdown = `![image](WEBMD-ATTACHMENT:${attachmentId.toUpperCase()})`; note.attachmentIds = [attachmentId];
-    const sealed = await cipher.encryptObject(note.objectId, "note", 1, note);
-    await appInject({ method: "PUT", url: `/api/apps/v3/objects/${note.objectId}`, headers: { authorization: bearer }, payload: { ...sealed, objectType: "note", baseRevision: 0, deleted: false, idempotencyKey: newOperationId() } });
+    await putDocument(note);
     let raced = false;
     beforeFetch = async (path, init) => {
       if (!raced && path === `/api/apps/v3/objects/${note.objectId}` && init.method === "PUT") {

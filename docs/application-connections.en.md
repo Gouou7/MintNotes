@@ -271,7 +271,7 @@ try {
 
 | Tool | Arguments & Return Value |
 | --- | --- |
-| `mint_notes_status` | No arguments; returns connection policy, offline state, last sync time, pending ops, and recoverable legacy timeline versions |
+| `mint_notes_status` | No arguments. Returns connection policy, last sync time, pending writes, unfinished `folderOperations`, and recoverable legacy timeline versions |
 | `mint_notes_list` | Optional `parentId` (`null` for root), `tag`, `favorite`, `offset`, `limit` (1–100); returns note/folder metadata (no body) |
 | `mint_notes_search` | Required `query`, same filters as `list`; searches titles, tags, and bodies, returning snippets up to 240 chars |
 | `mint_notes_get` | `noteId` or `recoveryId`; returns full Markdown, revision, `canRead`, `canWrite`, and `pending` flag |
@@ -281,10 +281,21 @@ try {
 | `mint_notes_trash` | Required `noteId, expectedRevision`; optional `operationId`; soft-deletes to Trash only |
 | `mint_notes_recover` | `operationId` or `recoveryId`; only upon explicit user request, restores a retained proposal or legacy version as a new-UUID copy |
 | `mint_notes_read_attachment` | `noteId, attachmentId`; native client returns verified `ArrayBuffer`, OpenClaw converts to image tool content |
+| `mint_notes_list_folders` | Optional `state` (`active` by default or `trashed`), `parentId`, and pagination. Returns folder IDs, parent IDs, and revisions |
+| `mint_notes_create_folder` | `title`, optional `parentId` and `operationId`. A numeric suffix resolves duplicate sibling names on creation |
+| `mint_notes_update_folder` | `folderId, expectedRevision` and at least one of `title` or `parentId`. Optional `operationId`. Pass `parentId: null` to move to the root |
+| `mint_notes_preview_folder_trash` | `folderId, action` (`trash` or `restore`). Checks the subtree online and returns the items that would change and a `previewToken` |
+| `mint_notes_trash_folder` / `mint_notes_restore_folder` | `folderId, previewToken, operationId`. Applies Trash or restore to the subtree after user confirmation |
+
+### Folder Trash and Restore
+
+- Restore includes every deleted item in the current subtree and its owned attachments, including items previously trashed on their own. The folder returns to its original location. Preflight rejects an unavailable parent, a sibling name conflict, or an active protected note that would be trashed.
+- The client submits confirmed changes one object at a time. Other devices may see partial results in progress. Results include `completed`, `total`, `remaining`, and a status of `pending`, `blocked`, or `committed`. When `uncertainObjectId` is present, the result of the most recent upload is unconfirmed.
+- After a disconnect, resume with the same connection, state directory, tool, and arguments. The client synchronizes to check previous results before retrying the original ciphertext and idempotency keys. A scope change, revision conflict, or new sync epoch stops the operation and retains progress. Check the current folders, preview the remaining work, and request fresh user confirmation. Folder tools use the existing application connections API.
 
 ### Write Statuses, Idempotency, and Recovery
 
-Read results include `offline` and `lastSyncedAt`. Write results return `{ operationId, objectId, status, revision?, conflictNoteId?, errorCode? }`:
+Read results include `offline` and `lastSyncedAt`. Note writes return `{ operationId, objectId, status, revision?, conflictNoteId?, errorCode? }`:
 
 - `committed`: Confirmed by the server; receipt and new object persisted atomically.
 - `pending`: Encrypted and persisted locally, awaiting server confirmation. Do **not** report sync success; subsequent online calls retry serially (inspectable via `mint_notes_status`).

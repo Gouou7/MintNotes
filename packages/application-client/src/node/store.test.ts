@@ -15,19 +15,21 @@ function fixture() {
 }
 afterEach(() => { for (const resource of resources.splice(0)) { resource.store.close(); rmSync(resource.directory, { recursive: true, force: true }); } });
 describe("native encrypted cache compatibility", () => {
-  it.each([1, 2])("preserves cache v%i proposals, operation identity and cursor", (version) => {
+  it.each([1, 2, 4])("preserves cache v%i proposals, operation identity and cursor", (version) => {
     const { resource, connection } = fixture();
     const note = { objectId: crypto.randomUUID(), objectType: "note" as const, ciphertext: "original encrypted body", nonce: "nonce",
       encryptionVersion: 1, revision: 1, baseRevision: 0, idempotencyKey: "unchanged-operation", deleted: false };
     const operation: Operation = { operationId: "unchanged-operation", requestHash: "unchanged-hash", body: { note, sourceAttachments: [] }, result: { operationId: "unchanged-operation", objectId: note.objectId, status: "pending" } };
     resource.store.stage(operation); resource.store.set("cursor", 42);
-    resource.store.db.exec(`DROP TABLE body_blocks; PRAGMA user_version = ${version}`);
+    resource.store.db.exec("DROP TABLE folder_operations");
+    if (version < 4) resource.store.db.exec("DROP TABLE body_blocks");
+    resource.store.db.exec(`PRAGMA user_version = ${version}`);
     resource.store.close();
     resource.store = new ApplicationStore(resource.directory, "https://notes.example.test", connection);
     expect(resource.store.operation(operation.operationId)).toEqual(operation);
     expect(resource.store.object(note.objectId)).toEqual(note);
     expect(resource.store.get("cursor")).toBe(42);
-    expect(resource.store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    expect(resource.store.db.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
   });
   it("compares immutable ciphertext independently of JSON property order", () => {
     const { resource } = fixture();
