@@ -134,12 +134,18 @@ Only accounts signed in with **Remember this device** enabled on the current dev
 
 Contributions of any kind are welcome!
 
-Bug reports & feature requests: open an [Issue](https://github.com/gouou7/MintNotes/issues).
-
-Code contributions: fork the repo, make your changes, and submit a PR.
+- Bug reports & feature requests: open an [Issue](https://github.com/gouou7/MintNotes/issues).
+- Code contributions: fork the repo, make your changes, and submit a PR.
 
 ## License & Acknowledgments
 
 Mint Notes is open-source under the [MIT License](LICENSE). Full third-party license texts are included in [`public/THIRD_PARTY_NOTICES.txt`](public/THIRD_PARTY_NOTICES.txt).
 
-Built with thanks to [typora-web](https://github.com/Yuyz0112/typora-web) (MIT), [KaTeX](https://katex.org/) (MIT), [Mermaid](https://mermaid.js.org/) (MIT), [highlight.js](https://highlightjs.org/) (BSD 3-Clause), [shadcn/ui](https://ui.shadcn.com/) (MIT), and [Lucide React](https://lucide.dev/) (ISC).
+This project uses the following open-source projects. Special thanks to:
+
+- [typora-web](https://github.com/Yuyz0112/typora-web) (MIT)
+- [KaTeX](https://katex.org/) (MIT)
+- [Mermaid](https://mermaid.js.org/) (MIT)
+- [highlight.js](https://highlightjs.org/) (BSD 3-Clause)
+- [shadcn/ui](https://ui.shadcn.com/) (MIT)
+- [Lucide React](https://lucide.dev/) (ISC)

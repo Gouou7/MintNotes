@@ -134,12 +134,17 @@ curl http://127.0.0.1:8787/api/health
 
 欢迎任何形式的贡献！
 
-发现 Bug 或新功能建议：提交 [Issue](https://github.com/gouou7/MintNotes/issues)。
-
-贡献代码：Fork 本仓库，修改后提交 PR。
+- 发现 Bug 或新功能建议：提交 [Issue](https://github.com/gouou7/MintNotes/issues)。
+- 贡献代码：Fork 本仓库，修改后提交 PR。
 
 ## 开源许可与致谢
 
 Mint Notes 基于 [MIT 许可证](LICENSE) 开源。完整第三方许可文本见 [`public/THIRD_PARTY_NOTICES.txt`](public/THIRD_PARTY_NOTICES.txt)。
 
-感谢以下开源项目：[typora-web](https://github.com/Yuyz0112/typora-web)（MIT）、[KaTeX](https://katex.org/)（MIT）、[Mermaid](https://mermaid.js.org/)（MIT）、[highlight.js](https://highlightjs.org/)（BSD 3-Clause）、[shadcn/ui](https://ui.shadcn.com/)（MIT）与 [Lucide React](https://lucide.dev/)（ISC）。
+本项目使用了以下开源项目，特此致谢：
+- [typora-web](https://github.com/Yuyz0112/typora-web)（MIT）
+- [KaTeX](https://katex.org/)（MIT）
+- [Mermaid](https://mermaid.js.org/)（MIT）
+- [highlight.js](https://highlightjs.org/)（BSD 3-Clause）
+- [shadcn/ui](https://ui.shadcn.com/)（MIT）
+- [Lucide React](https://lucide.dev/)（ISC）。
