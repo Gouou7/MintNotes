@@ -130,6 +130,14 @@ curl http://127.0.0.1:8787/api/health
 
 </details>
 
+## 贡献
+
+欢迎任何形式的贡献！
+
+发现 Bug 或新功能建议：提交 [Issue](https://github.com/gouou7/MintNotes/issues)。
+
+贡献代码：Fork 本仓库，修改后提交 PR。
+
 ## 开源许可与致谢
 
 Mint Notes 基于 [MIT 许可证](LICENSE) 开源。完整第三方许可文本见 [`public/THIRD_PARTY_NOTICES.txt`](public/THIRD_PARTY_NOTICES.txt)。

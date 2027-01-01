@@ -130,6 +130,14 @@ Only accounts signed in with **Remember this device** enabled on the current dev
 
 </details>
 
+## Contributing
+
+Contributions of any kind are welcome!
+
+Bug reports & feature requests: open an [Issue](https://github.com/gouou7/MintNotes/issues).
+
+Code contributions: fork the repo, make your changes, and submit a PR.
+
 ## License & Acknowledgments
 
 Mint Notes is open-source under the [MIT License](LICENSE). Full third-party license texts are included in [`public/THIRD_PARTY_NOTICES.txt`](public/THIRD_PARTY_NOTICES.txt).
