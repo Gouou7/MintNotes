@@ -1113,7 +1113,7 @@ const messages = {
 
   "history.title": { en: "History", "zh-CN": "历史", "zh-TW": "歷史" },
   "history.list": { en: "Note history", "zh-CN": "笔记历史", "zh-TW": "筆記歷史" },
-  "history.saveNow": { en: "Save history version", "zh-CN": "保存历史版本", "zh-TW": "儲存歷史版本" },
+  "history.saveNow": { en: "Save version", "zh-CN": "保存版本", "zh-TW": "儲存版本" },
   "history.clearNote": { en: "Clear history", "zh-CN": "清空历史", "zh-TW": "清空歷史" },
   "history.empty": { en: "No history saved for this note.", "zh-CN": "此笔记暂无历史版本。", "zh-TW": "此筆記暫無歷史版本。" },
   "history.loading": { en: "Loading history…", "zh-CN": "正在加载历史…", "zh-TW": "正在載入歷史…" },

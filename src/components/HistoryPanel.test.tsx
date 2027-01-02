@@ -64,9 +64,9 @@ async function openHistoryMenu(container: HTMLElement) {
 
 describe("HistoryPanel", () => {
   it.each([
-    ["en", "Save history version", "Clear history"],
-    ["zh-CN", "保存历史版本", "清空历史"],
-    ["zh-TW", "儲存歷史版本", "清空歷史"]
+    ["en", "Save version", "Clear history"],
+    ["zh-CN", "保存版本", "清空历史"],
+    ["zh-TW", "儲存版本", "清空歷史"]
   ])("labels and connects both snapshot actions in %s", async (locale, createLabel, clearLabel) => {
     localStorage.setItem("webmd-notes-language", locale);
     const { container, props } = await renderHistory();

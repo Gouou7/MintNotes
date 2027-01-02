@@ -15,7 +15,7 @@ for (const [name, width, height] of [["desktop", 1445, 956], ["tablet", 834, 111
     for (const theme of ["dark", "light"] as const) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await page.mouse.move(width / 2, height - 50);
-      await expect(panel.getByRole("button", { name: "保存历史版本", exact: true })).toHaveCSS("height", "36px");
+      await expect(panel.getByRole("button", { name: "保存版本", exact: true })).toHaveCSS("height", "36px");
       await expect(panel.getByRole("button", { name: "清空历史", exact: true })).toHaveCSS("height", "36px");
       await expect(panel.locator(".history-panel-actions button").first()).toHaveCSS("border-radius", "10px");
       await expect(panel.locator(".history-day h3")).toHaveText("2000-01-01");
@@ -114,7 +114,7 @@ test("long press opens snapshot actions in a narrow drawer", async ({ browser, b
     await expect(row.locator(".history-protection")).toHaveCount(0);
     await expect(menu).toBeHidden();
     await longPress();
-    await page.getByRole("button", { name: "保存历史版本", exact: true }).tap();
+    await page.getByRole("button", { name: "保存版本", exact: true }).tap();
     await expect(menu).toBeHidden();
     await expect(page.locator(".history-row")).toHaveCount(4);
   } finally {

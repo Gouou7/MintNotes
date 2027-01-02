@@ -36,7 +36,7 @@ test("protected history follows a note through trash, restore and permanent clea
     await page.getByRole("tab", { name: "History", exact: true }).click();
   };
   await openHistory();
-  await page.getByRole("button", { name: "Save history version", exact: true }).click();
+  await page.getByRole("button", { name: "Save version", exact: true }).click();
   await expect(page.locator(".history-row .history-protection")).not.toHaveCount(0);
   const historyRename = page.locator(".history-rename-input");
   if (await historyRename.isVisible()) await historyRename.press("Enter");

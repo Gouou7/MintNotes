@@ -79,8 +79,8 @@ export function HistoryPanel({
 
   return <div className="history-panel" ref={panel}>
     <div className="history-panel-actions">
-      <Button disabled={disabled} onClick={onSave}><AppIcon icon={ClockPlus} data-icon="inline-start" />{t("history.saveNow")}</Button>
-      <Button variant="destructive" disabled={disabled || !items.length} onClick={onClear}><AppIcon icon={Trash2} data-icon="inline-start" />{t("history.clearNote")}</Button>
+      <Button disabled={disabled} onClick={onSave}><AppIcon icon={ClockPlus} data-icon="inline-start" /><span className="truncate">{t("history.saveNow")}</span></Button>
+      <Button variant="destructive" disabled={disabled || !items.length} onClick={onClear}><AppIcon icon={Trash2} data-icon="inline-start" /><span className="truncate">{t("history.clearNote")}</span></Button>
     </div>
     <ScrollArea className="history-scroll" header={null} viewport={{ className: "history-list", "aria-label": t("history.list") }} contentClassName="history-scroll-content">
       {groups.map((group) => <section className="history-day" key={group.day}>
