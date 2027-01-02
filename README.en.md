@@ -15,6 +15,7 @@
   </p>
 
   <p>
+    <a href="#screenshots">Screenshots</a> ·
     <a href="#features">Features</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#security-notes">Security Notes</a> ·
@@ -24,6 +25,16 @@
 </div>
 
 Mint Notes runs as a single-process Node.js server backed by SQLite, with no Redis, object storage, or external search service required. Desktop and mobile devices access and edit notes offline through a browser or lightweight PWA, encrypting everything on the client before syncing to the server.
+
+## Screenshots
+
+| Desktop · Light (Code, Math & History) | Desktop · Dark (Markdown & Outline) |
+| :---: | :---: |
+| ![Desktop light theme](docs/images/desktop-light.png) | ![Desktop dark theme](docs/images/desktop-dark.png) |
+
+| Mobile · Light (Sidebar & Search) | Mobile · Dark (Code & Math) |
+| :---: | :---: |
+| <img src="docs/images/mobile-light.png" alt="Mobile light theme" width="260" /> | <img src="docs/images/mobile-dark.png" alt="Mobile dark theme" width="260" /> |
 
 ## Features
 

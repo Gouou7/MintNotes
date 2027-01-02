@@ -15,6 +15,7 @@
   </p>
 
   <p>
+    <a href="#界面预览">界面预览</a> ·
     <a href="#核心特性">核心特性</a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="#安全须知">安全须知</a> ·
@@ -24,6 +25,16 @@
 </div>
 
 Mint Notes 采用单进程 Node.js 服务与 SQLite 存储，无需 Redis、对象存储或外部搜索服务即可自托管部署。桌面与移动设备通过浏览器或轻量 PWA 即可访问并离线编辑，所有内容在客户端加密后再同步至服务器。
+
+## 界面预览
+
+| 桌面端 · 浅色主题（代码、公式与历史版本） | 桌面端 · 深色主题（Markdown 渲染与大纲） |
+| :---: | :---: |
+| ![桌面端浅色主题](docs/images/desktop-light.png) | ![桌面端深色主题](docs/images/desktop-dark.png) |
+
+| 移动端 · 浅色主题（目录树与搜索） | 移动端 · 深色主题（代码与公式阅读） |
+| :---: | :---: |
+| <img src="docs/images/mobile-light.png" alt="移动端浅色主题" width="260" /> | <img src="docs/images/mobile-dark.png" alt="移动端深色主题" width="260" /> |
 
 ## 核心特性
 
@@ -135,7 +146,7 @@ curl http://127.0.0.1:8787/api/health
 欢迎任何形式的贡献！
 
 - 发现 Bug 或新功能建议：提交 [Issue](https://github.com/gouou7/MintNotes/issues)。
-- 贡献代码：Fork 本仓库，修改后提交 PR。
+- 贡献代码：Fork 本仓库，修改后提交 PR（非常需要大佬带飞）。
 
 ## 开源许可与致谢
 
