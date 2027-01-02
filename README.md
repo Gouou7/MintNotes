@@ -28,13 +28,35 @@ Mint Notes 采用单进程 Node.js 服务与 SQLite 存储，无需 Redis、对�
 
 ## 界面预览
 
-| 桌面端 · 浅色主题（代码、公式与历史版本） | 桌面端 · 深色主题（Markdown 渲染与大纲） |
-| :---: | :---: |
-| ![桌面端浅色主题](docs/images/desktop-light.png) | ![桌面端深色主题](docs/images/desktop-dark.png) |
+<table>
+  <thead>
+    <tr>
+      <th width="50%" align="center">桌面端 · 浅色主题（代码、公式与历史版本）</th>
+      <th width="50%" align="center">桌面端 · 深色主题（Markdown 渲染与大纲）</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="50%" align="center"><img src="docs/images/desktop-light.png" alt="桌面端浅色主题" /></td>
+      <td width="50%" align="center"><img src="docs/images/desktop-dark.png" alt="桌面端深色主题" /></td>
+    </tr>
+  </tbody>
+</table>
 
-| 移动端 · 浅色主题（目录树与搜索） | 移动端 · 深色主题（代码与公式阅读） |
-| :---: | :---: |
-| <img src="docs/images/mobile-light.png" alt="移动端浅色主题" width="260" /> | <img src="docs/images/mobile-dark.png" alt="移动端深色主题" width="260" /> |
+<table>
+  <thead>
+    <tr>
+      <th width="50%" align="center">移动端 · 浅色主题（目录树与搜索）</th>
+      <th width="50%" align="center">移动端 · 深色主题（代码与公式阅读）</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="50%" align="center"><img src="docs/images/mobile-light.png" alt="移动端浅色主题" width="260" /></td>
+      <td width="50%" align="center"><img src="docs/images/mobile-dark.png" alt="移动端深色主题" width="260" /></td>
+    </tr>
+  </tbody>
+</table>
 
 ## 核心特性
 

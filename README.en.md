@@ -28,13 +28,35 @@ Mint Notes runs as a single-process Node.js server backed by SQLite, with no Red
 
 ## Screenshots
 
-| Desktop · Light (Code, Math & History) | Desktop · Dark (Markdown & Outline) |
-| :---: | :---: |
-| ![Desktop light theme](docs/images/desktop-light.png) | ![Desktop dark theme](docs/images/desktop-dark.png) |
+<table>
+  <thead>
+    <tr>
+      <th width="50%" align="center">Desktop · Light (Code, Math &amp; History)</th>
+      <th width="50%" align="center">Desktop · Dark (Markdown &amp; Outline)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="50%" align="center"><img src="docs/images/desktop-light.png" alt="Desktop light theme" /></td>
+      <td width="50%" align="center"><img src="docs/images/desktop-dark.png" alt="Desktop dark theme" /></td>
+    </tr>
+  </tbody>
+</table>
 
-| Mobile · Light (Sidebar & Search) | Mobile · Dark (Code & Math) |
-| :---: | :---: |
-| <img src="docs/images/mobile-light.png" alt="Mobile light theme" width="260" /> | <img src="docs/images/mobile-dark.png" alt="Mobile dark theme" width="260" /> |
+<table>
+  <thead>
+    <tr>
+      <th width="50%" align="center">Mobile · Light (Sidebar &amp; Search)</th>
+      <th width="50%" align="center">Mobile · Dark (Code &amp; Math)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="50%" align="center"><img src="docs/images/mobile-light.png" alt="Mobile light theme" width="260" /></td>
+      <td width="50%" align="center"><img src="docs/images/mobile-dark.png" alt="Mobile dark theme" width="260" /></td>
+    </tr>
+  </tbody>
+</table>
 
 ## Features
 
