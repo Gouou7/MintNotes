@@ -662,8 +662,8 @@ body {
   gap: 0;
   padding-inline: max(var(--workspace-spacing), var(--safe-area-left), var(--safe-area-right));
 }
-.right-panel-tabs { grid-area: 1 / 2; position: relative; isolation: isolate; min-width: 0; max-width: 100%; gap: 2px; border-radius: 10px; background: var(--surface); padding: 3px; }
-.right-panel-tabs [role="tab"] { font-size: max(11px, calc(13px + var(--font-adjust))); border-radius: 7px; padding-inline: 12px; }
+.right-panel-tabs { grid-area: 1 / 2; position: relative; isolation: isolate; min-width: 0; max-width: 100%; height: var(--workspace-button-size); gap: 2px; border-radius: 10px; background: var(--surface); padding: 3px; }
+.right-panel-tabs [role="tab"] { min-height: 0; height: 100%; font-size: max(11px, calc(13px + var(--font-adjust))); border-radius: 7px; padding-inline: 12px; }
 .right-panel-tabs [role="tab"][data-active] { background: transparent; box-shadow: none; }
 .right-panel-tab-indicator {
   position: absolute;
@@ -739,8 +739,8 @@ body {
 .history-context-menu { z-index: 170; }
 @media (pointer: coarse) {
   :root { --workspace-button-size: 36px; }
-  :is(.note-toolbar, .side-header, .side-footer-actions, .tree-actions, .search-box) button,
-  :is(.outline-toggle, .settings-header > button) {
+  :is(.note-toolbar, .side-footer-actions, .tree-actions, .search-box) button,
+  :is(.side-header > button, .outline-toggle, .settings-header > button) {
     min-width: var(--workspace-button-size);
     min-height: var(--workspace-button-size);
   }
